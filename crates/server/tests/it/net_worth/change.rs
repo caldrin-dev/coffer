@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use super::{World, money, on, world};
 
+mod doubts;
+
 const OCTOBER: &str = "from=2026-09-30&to=2026-10-31";
 const FROM: &str = "2026-09-30";
 const LAST: &str = "2026-10-31";
@@ -139,7 +141,7 @@ fn investment(answer: &Value, holder: AccountId) -> &Value {
 }
 
 fn split(line: &Value) -> [&Value; 3] {
-    [&line["paid_in"], &line["earned"], &line["not_filed"]].map(|amount| &amount["minor_units"])
+    [&line["paid_in"], &line["earned"], &line["not_split"]].map(|amount| &amount["minor_units"])
 }
 
 fn reasons(answer: &Value) -> Vec<&str> {

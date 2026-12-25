@@ -18,17 +18,20 @@ use crate::transactions::CategoryKind;
 /// a report, it is given visible accounts only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetWorthChangeInput {
-    /// What a report of these accounts reads, whose `rows` hold the two days compared: `from`,
-    /// and the earliest of `to`, today and `through`.
+    /// What a report of these accounts reads, whose `rows` hold the two days compared, `from`
+    /// and the earliest of `to`, today and `through`, and each closing day between them.
     pub report: NetWorthInput,
     /// What the report doesn't read of each of its accounts.
     pub details: BTreeMap<AccountId, ChangeAccount>,
-    /// What posted between the two balances of each account and isn't in `links`, summed.
+    /// What posted in each account's [`super::ChangeWindow`] or near the period, and isn't in
+    /// `links`, summed.
     pub lines: Vec<ChangeLine>,
     /// The transfer links that stand with both sides on accounts whose transactions may be
-    /// read. No other link may be here: such a transaction is in `lines`, as if not linked.
+    /// read, and one in its account's window. No other link may be here: such a transaction is
+    /// in `lines`, as if not linked.
     pub links: Vec<ChangeLink>,
-    /// The rates of the two days and of the days the links across currencies posted.
+    /// The rates of the last day and of the days the links across currencies posted; with
+    /// accounts in several currencies, of every day of the period and near its start.
     pub rates: RateBook,
 }
 
@@ -42,19 +45,35 @@ pub struct ChangeAccount {
     pub first_balance: Option<i64>,
     /// The day of its first posted transaction, whenever it was; `None` when not `readable`.
     pub first_payment_on: Option<Date>,
+    /// Something posted after its window and by the last day; `false` when not `readable`.
+    pub posted_since: bool,
 }
 
-/// What posted on one account and is filed the same way, after the balance `from` shows (or its
-/// first balance, when it has none by then) and by the last day.
+/// What posted on one account, stands against its window alike and is filed the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChangeLine {
     pub account: AccountId,
     /// `None` when filed nowhere, or when its provider revised it away from its splits.
     pub filed: Option<CategoryKind>,
-    /// It posted after the day of the balance the last day shows, so it isn't in it.
-    pub late: bool,
-    pub minor: i64,
+    pub posted: ChangePosted,
+    /// Each may be another transaction listed again, and nobody said yet.
+    pub doubted: bool,
+    /// What came in, and what went out as a negative amount.
+    pub minor_in: i64,
+    pub minor_out: i64,
     pub count: u32,
+}
+
+/// When a transaction posted, against the window of its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ChangePosted {
+    /// The last balance shows it, and the first doesn't.
+    Shown,
+    /// After the last balance of an account that closed, and by its closing day.
+    Swept,
+    /// Outside the window, and at most [`super::NEARBY_DAYS`] outside the period. It is in no
+    /// part: it may be the other side of a transfer that is.
+    Nearby,
 }
 
 /// Two transactions a member linked as one movement of money.
@@ -133,18 +152,19 @@ pub struct NetWorthDay {
 pub struct NetWorthChangeParts {
     /// What the parts below add up to: the closing total less the opening one.
     pub total: Money,
-    /// Income less spending outside investments, loans, homes and the like, less what was sent
-    /// to loans, plus what reached investments without passing through another account.
+    /// Income less spending outside investments, loans, homes and the like, less what loans
+    /// were paid by a link, plus what reached investments that no other account can have sent.
     pub saved: Money,
     /// How much less loans and mortgages owe; negative when they owe more.
     pub paid_down: Money,
-    /// What investments changed by, less what was paid in and what isn't filed.
+    /// What investments are sure to have earned, or lost: their change less what was paid in
+    /// and what may have been.
     pub earned: Money,
     /// What homes, vehicles and the like changed by, less what was moved in by a link.
     pub revalued: Money,
-    /// What the change of rates did to the opening balances, what moving money between
-    /// currencies gained or lost against the last day's rates, and the rounding of each
-    /// conversion. Zero when every account is in the display currency.
+    /// What the change of rates did to the opening balances and, from the day it posted, to
+    /// money moved between currencies, and the rounding of each conversion. Zero when every
+    /// account is in the display currency.
     pub exchange_rates: Money,
     /// Accounts whose first balance falls in the period, less those that closed in it.
     pub added_or_closed: Money,
@@ -164,7 +184,8 @@ pub struct CurrencyChange {
     pub paid_down: Money,
     pub earned: Money,
     pub revalued: Money,
-    /// What came from accounts in another currency, less what went to them, by links.
+    /// What came from accounts in another currency, less what went to them, by links and at the
+    /// rate of the day.
     pub exchanged: Money,
     pub added_or_closed: Money,
     pub on_its_way: Money,
@@ -177,7 +198,8 @@ pub struct CurrencyChange {
 pub struct UnexplainedAmount {
     pub account: AccountId,
     pub reason: UnexplainedReason,
-    /// In the account's own currency. It can be zero for amounts that cancel out.
+    /// In the account's own currency. It can be zero, for amounts that cancel out or an
+    /// investment whose transactions aren't filed and whose balance didn't move.
     pub amount: Money,
 }
 
@@ -188,19 +210,24 @@ pub struct UnexplainedAmount {
 pub enum UnexplainedReason {
     /// Transactions with no category and no link.
     NotFiled,
-    /// Filed as a transfer without a link, outside investments. If it went to an investment
-    /// that counts it as paid in, `saved` is too high by as much.
+    /// Transactions that may be others listed again.
+    PossibleDuplicate,
+    /// Filed as a transfer without a link. On an investment, only as much as other accounts
+    /// can't explain either: it may have come from them or gone to them.
     TransferNotLinked,
-    /// Linked to an account net worth doesn't count, or that has no balance.
+    /// Linked to an account net worth doesn't count.
     MovedOutside,
     /// The two sides of a link in one currency differ, and the difference isn't filed.
     LinkedSidesDiffer,
-    /// The two sides of a link across currencies don't fit the rate of their day, or there was
-    /// no rate to check them at.
+    /// The two sides of a link across currencies differ at the rate of their day, and the
+    /// difference isn't filed: a fee, or the bank's own rate.
+    ExchangeSidesDiffer,
+    /// The two sides of a link across currencies are too far from the rate of their day, or
+    /// there was no rate to check them at.
     ExchangeNotChecked,
     /// The balance changed by more or less than the transactions say.
     BalanceDiffers,
-    /// The account has balances and no transactions.
+    /// The account has balances and, by the last one, no transactions.
     BalancesOnly,
     /// This token reads the account's balances and not its transactions.
     TransactionsNotVisible,
@@ -220,6 +247,10 @@ pub enum NetWorthChangeCaution {
         account: AccountId,
         balance_on: Date,
     },
+    /// Transactions posted after the account closed on `closed_on`: they are in no part.
+    PostedAfterClosing { account: AccountId, closed_on: Date },
+    /// Some of the account's transactions may be others listed again.
+    PossibleDuplicate { account: AccountId },
     /// The last day has no rate for this currency, so `change` is `null`.
     RateMissing {
         currency: Currency,
@@ -251,8 +282,7 @@ pub struct InvestmentsTotal {
     /// The sum of the accounts', so what moved between two of them cancels out.
     pub paid_in: Money,
     pub earned: Money,
-    pub not_filed: Money,
-    /// The change of accounts whose `paid_in` is `null`: paid in or earned, nobody can say.
+    /// Paid in or earned, nobody can say.
     pub not_split: Money,
     pub added_or_closed: Money,
 }
@@ -263,7 +293,7 @@ pub struct InvestmentsTotal {
 pub struct InvestmentChange {
     pub account: AccountId,
     pub name: String,
-    /// `firm`, `provisional` (`not_filed` or `cautions` say why) or, with no split,
+    /// `firm`, `provisional` (`earned_from` or `cautions` say why) or, with no split,
     /// `unavailable`.
     pub status: NetWorthStatus,
     /// What it counted for on the first day; `null` when it didn't count yet.
@@ -272,21 +302,27 @@ pub struct InvestmentChange {
     /// What it counted for on the last day; `null` when it no longer counted.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub closing: Option<Money>,
-    /// `closing` less `opening`: with a split, `paid_in`, `earned`, `not_filed` and
-    /// `added_or_closed` add up to it.
+    /// `closing` less `opening`: `paid_in`, `earned`, `not_split` and `added_or_closed` add up
+    /// to it.
     pub change: Money,
     /// The net of what crossed this account's own border: its transactions linked to any other
     /// account, and those filed as a transfer without a link. `null` when its transactions
     /// aren't known.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub paid_in: Option<Money>,
-    /// The rest of the change: gains, losses, dividends and fees. An estimate.
+    /// Gains, losses, dividends and fees, as far as they are sure: of what it can have earned,
+    /// the amount nearest zero. An estimate; `null` with `paid_in`.
     #[cfg_attr(feature = "openapi", schema(required))]
     pub earned: Option<Money>,
-    /// Transactions with no category and no link, which could be paid in or earned.
+    /// The least and the most it can have earned, when transactions that aren't filed, or that
+    /// may be others listed again, leave that open; otherwise both `null`.
     #[cfg_attr(feature = "openapi", schema(required))]
-    pub not_filed: Option<Money>,
-    /// How many transactions `not_filed` is the net of.
+    pub earned_from: Option<Money>,
+    #[cfg_attr(feature = "openapi", schema(required))]
+    pub earned_to: Option<Money>,
+    /// The rest of the change: paid in or earned, nobody can say. It is in `unexplained`.
+    pub not_split: Money,
+    /// How many of its transactions have no category and no link.
     pub not_filed_count: u32,
     /// What it already held when it was added, or still held when it closed, negative.
     pub added_or_closed: Money,

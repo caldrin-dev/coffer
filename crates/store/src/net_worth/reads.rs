@@ -189,7 +189,7 @@ pub(crate) async fn fetch_net_worth(
     to: Date,
     interval: NetWorthInterval,
 ) -> Result<NetWorthData, StoreError> {
-    let days_by = |through: Date| {
+    let days_by = |through: Date, _: &[AccountRecord]| {
         let end = to.min(through);
         if from > end {
             return Ok(Vec::new());
@@ -202,11 +202,11 @@ pub(crate) async fn fetch_net_worth(
 }
 
 /// As [`fetch_net_worth`], with the rows of the days that `days_by` names once it is told the
-/// last day filled.
+/// last day filled and the accounts.
 pub(super) async fn fetch_on_days(
     conn: &mut SqliteConnection,
     scope: &AccountScope,
-    days_by: impl FnOnce(Date) -> Result<Vec<Date>, StoreError>,
+    days_by: impl FnOnce(Date, &[AccountRecord]) -> Result<Vec<Date>, StoreError>,
 ) -> Result<NetWorthData, StoreError> {
     let state = fetch_state(&mut *conn).await?;
     let display = fetch_display_currency(&mut *conn).await?;
@@ -220,7 +220,7 @@ pub(super) async fn fetch_on_days(
                 .map(|one| one.id)
                 .collect();
             let every: Vec<AccountId> = accounts.iter().map(|one| one.id).collect();
-            let dates = days_by(through)?;
+            let dates = days_by(through, &accounts)?;
             (
                 fetch_rows(&mut *conn, &included, &dates, display).await?,
                 fetch_firsts(&mut *conn, &every, through).await?,

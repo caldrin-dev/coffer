@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use jiff::ToSpan as _;
 use jiff::civil::{Date, date};
 use proptest::collection::vec;
 use proptest::prelude::{Just, Strategy, any, prop_assert_eq, prop_oneof, proptest};
@@ -14,9 +15,12 @@ use crate::fx::{Conversion, RateBook, convert};
 use crate::ids::{AccountId, TransferLinkId};
 use crate::money::Money;
 use crate::net_worth::{
-    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, NetWorthChange, NetWorthChangeCaution,
-    NetWorthChangeInput, NetWorthChangeParts, NetWorthStatus, UnexplainedReason, net_worth_change,
+    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, ChangeWindow, NEARBY_DAYS,
+    NetWorthChange, NetWorthChangeCaution, NetWorthChangeInput, NetWorthChangeParts,
+    NetWorthStatus, UnexplainedReason, change_window, net_worth_change,
 };
+
+mod known;
 use crate::transactions::CategoryKind::{self, Expense, Income, Transfer};
 
 const FROM: Date = date(2026, 9, 30);
@@ -55,11 +59,24 @@ fn change_input(
     let mut report = input(holdings, Some("USD"), book);
     report.from = FROM;
     report.to = LAST;
+    let windows: Vec<Option<ChangeWindow>> = holdings
+        .iter()
+        .map(|held| {
+            let mut firsts = report.first_on.iter();
+            let first_on = firsts
+                .find(|(id, _)| *id == held.line.id)
+                .map(|(_, on)| *on);
+            let (id, closed_on) = (held.line.id, held.line.closed_on);
+            change_window((FROM, LAST), id, closed_on, first_on, &report.rows)
+        })
+        .collect();
     let details = holdings
         .iter()
         .enumerate()
         .map(|(at, held)| {
             let own = payments.iter().filter(|payment| payment.at == at);
+            let until = windows[at].map(|window| window.until);
+            let since = |on: Date| until.is_some_and(|until| on > until && on <= LAST);
             let details = ChangeAccount {
                 kind: match held.line.liquidity {
                     LiquidityClass::Cash => AccountKind::Checking,
@@ -74,6 +91,7 @@ fn change_input(
                     .iter()
                     .min_by_key(|one| one.on)
                     .map(|one| one.balance_minor),
+                posted_since: own.clone().any(|payment| since(payment.on)),
                 first_payment_on: own.map(|payment| payment.on).min(),
             };
             (held.line.id, details)
@@ -106,14 +124,25 @@ fn change_input(
         .filter(|(place, _)| !is_linked(*place))
         .filter_map(|(_, payment)| {
             let held = &holdings[payment.at];
-            let days = || held.snapshots.iter().map(|one| one.on);
-            let since = days().filter(|on| *on <= FROM).max().or(days().min())?;
-            let shown = days().filter(|on| *on <= LAST).max()?;
-            (payment.on > since && payment.on <= LAST).then_some(ChangeLine {
+            let near =
+                FROM.saturating_sub(NEARBY_DAYS.days())..=LAST.saturating_add(NEARBY_DAYS.days());
+            let posted = windows[payment.at].and_then(|window| {
+                let since = window.arrived_on.unwrap_or(window.after);
+                let own = payment.on > since && payment.on <= window.until;
+                own.then_some(if payment.on <= window.shown {
+                    ChangePosted::Shown
+                } else {
+                    ChangePosted::Swept
+                })
+            });
+            let nearby = near.contains(&payment.on).then_some(ChangePosted::Nearby);
+            Some(ChangeLine {
                 account: held.line.id,
                 filed: payment.filed,
-                late: payment.on > shown,
-                minor: payment.minor,
+                posted: posted.or(nearby)?,
+                doubted: false,
+                minor_in: payment.minor.max(0),
+                minor_out: payment.minor.min(0),
                 count: 1,
             })
         })
@@ -528,7 +557,7 @@ proptest! {
         for one in &answer.investments.accounts {
             prop_assert_eq!(one.change.minor_units, minor(one.closing) - minor(one.opening));
             if one.paid_in.is_some() {
-                let sum = minor(one.paid_in) + minor(one.earned) + minor(one.not_filed)
+                let sum = minor(one.paid_in) + minor(one.earned) + one.not_split.minor_units
                     + one.added_or_closed.minor_units;
                 prop_assert_eq!(sum, one.change.minor_units, "one investment's split");
             }

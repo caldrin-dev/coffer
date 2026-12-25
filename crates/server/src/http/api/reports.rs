@@ -178,17 +178,21 @@ pub(super) async fn net_worth(
     description = "Why net worth moved between the ends of two days, and what was paid into \
                    investments against what they earned. `opening` and `closing` are what \
                    `getNetWorth` answers for those days, and `change` is in the display currency: \
-                   its parts add up to `total` exactly.\n\n\
+                   its parts add up to `total` exactly, and what isn't known is in \
+                   `not_explained`, never in another part.\n\n\
                    `saved` is income less spending as filed, without what sits on investments, \
-                   loans, homes and the like, less what was sent to loans by a transfer link, plus \
+                   loans, homes and the like, less what loans were paid by a transfer link, plus \
                    what reached investments filed as a transfer with no link, such as a \
-                   contribution taken from pay. It isn't the monthly saving of `getFuture`, which \
+                   contribution taken from pay. Such a transfer is saved only beyond what other \
+                   accounts leave unexplained the other way within 5 days of the period, since they \
+                   may have sent it. It isn't the monthly saving of `getFuture`, which \
                    averages 12 whole months and can count loan payments as saved: here they are \
                    `paid_down`, how much less loans and mortgages owe. `earned` is what \
-                   investments changed by less what was paid in and what isn't filed, an estimate. \
+                   investments changed by less what was paid in, as far as it is sure, an estimate. \
                    `revalued` is homes, vehicles and the like. `exchange_rates` is what rates did \
-                   to the opening balances and to money moved between currencies, with the rounding: \
-                   every other part is converted at the last day's rate. `added_or_closed` is \
+                   to the opening balances and, since the day it posted, to money moved between \
+                   currencies, with the rounding: what an exchange lost on its own day isn't there. \
+                   Every other part is converted at the last day's rate. `added_or_closed` is \
                    accounts arriving, which nobody earned, or closing. `on_its_way` left one account \
                    and reaches the other outside these days, or the reverse. `not_explained` is the \
                    rest, never spread over the others: `unexplained` lists it by account and \
@@ -196,14 +200,19 @@ pub(super) async fn net_worth(
                    from or went to other currencies.\n\n\
                    Each account is compared between its latest balances by the two days, so a \
                    transaction counts from the balance that shows it: one dated after the last \
-                   balance is in no part yet, and `balance_behind` says so. Pending transactions \
-                   and those a provider took back don't count.\n\n\
+                   balance is in no part yet, and `balance_behind` says so. After an account closed \
+                   nothing counts (`posted_after_closing`). Pending transactions and those a \
+                   provider took back don't count. One that may be another listed again \
+                   (`possible_duplicate`) is in no part until someone says.\n\n\
                    In `investments`, `paid_in` is the net of what crossed that account's own border: \
                    transactions linked to any other account, and those filed as a transfer with no \
                    link. In `total` a move between two investments cancels out. `earned` keeps \
-                   dividends and fees inside the account. `not_filed` could be either, and makes \
-                   the split `provisional`. `paid_in` is `null` for an account with balances and no \
-                   transactions, whose change is then in `not_split` and `not_explained`.\n\n\
+                   dividends and fees inside the account. A transaction that isn't filed could be \
+                   either, or shares bought with cash already there, so `earned` is then the amount \
+                   nearest zero between `earned_from` and `earned_to`, the split is `provisional` and \
+                   the rest is in `not_split`. `paid_in` is `null` for an account with no \
+                   transactions by its last balance, whose change is then in `not_split` and \
+                   `not_explained`.\n\n\
                    `status` is `unavailable` when `change` is `null`: `blockers`, or the `cautions` \
                    of `opening` or `closing`, say why. It is `provisional` with anything \
                    `unexplained` or a caution. An account's flags, its class and whose money it is \

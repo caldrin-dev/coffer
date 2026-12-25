@@ -2,31 +2,36 @@
 //! earned (the app API design §7.4).
 //!
 //! The two totals are those of [`net_worth_report`] on the two days. Each account's change is
-//! cut in pieces in its own currency (`pieces.rs`), which add up to it exactly; what no
-//! transaction says is a piece of its own, under the account and the reason, and never goes to
-//! another part. The pieces are added per currency, then each sum is converted once at the
-//! last day's rate. What the rates themselves did is what is left of the change shown.
+//! cut in pieces in its own currency (`pieces.rs`), which add up to it exactly. A part never
+//! holds what isn't known: that is a piece of its own, under the account and the reason. Where
+//! only the bounds of an amount are known, the part takes the one nearest zero. The pieces are
+//! added per currency, then each sum is converted once at the last day's rate. What the rates
+//! themselves did is what is left of the change shown.
 
 mod links;
 mod pieces;
 mod stay;
 mod types;
+mod unlinked;
 
 use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
+pub use stay::{ChangeWindow, change_window};
 pub use types::{
-    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, CurrencyChange, InvestmentChange,
-    InvestmentsChange, InvestmentsTotal, NetWorthChange, NetWorthChangeCaution,
+    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, CurrencyChange,
+    InvestmentChange, InvestmentsChange, InvestmentsTotal, NetWorthChange, NetWorthChangeCaution,
     NetWorthChangeInput, NetWorthChangeParts, NetWorthDay, UnexplainedAmount, UnexplainedReason,
 };
+pub use unlinked::NEARBY_DAYS;
 
 use self::pieces::{Pieces, Settled, Split, settle};
 use self::stay::{Class, Place, Stay, places};
 use super::periods::NetWorthInterval;
 use super::report::{missing_reason, money, net_worth_report};
 use super::types::{NetWorthBlocker, NetWorthError, NetWorthInput, NetWorthReport, NetWorthStatus};
+use crate::accounts::BelongsTo;
 use crate::fx::{Conversion, convert};
 use crate::ids::AccountId;
 use crate::money::{Currency, Money};
@@ -35,8 +40,8 @@ use crate::money::{Currency, Money};
 #[derive(Default)]
 struct InCurrency {
     pieces: Pieces,
-    split: Split,
-    /// The change of investments with no split.
+    /// Of investments alone, whose `earned` is that of `pieces`.
+    paid_in: i128,
     not_split: i128,
     investments_added_or_closed: i128,
 }
@@ -69,11 +74,10 @@ pub fn net_worth_change(input: &NetWorthChangeInput) -> Result<NetWorthChange, N
     let closing = on_one_day(asked, last, asked.to)?;
 
     // A day without all its values has no change to explain, in any currency.
-    let whole = [&opening, &closing]
-        .iter()
-        .all(|day| !lacks_values(day, &asked.first_on));
+    let whole =
+        has_every_value(asked, &opening, asked.from) && has_every_value(asked, &closing, last);
     let moved = if whole {
-        moved(input, &opening, &closing)?
+        moved(input, last)?
     } else {
         Moved::default()
     };
@@ -156,17 +160,24 @@ fn on_one_day(asked: &NetWorthInput, on: Date, to: Date) -> Result<NetWorthRepor
     net_worth_report(&input)
 }
 
-/// The report couldn't be made, or an account has no value on its day though it had before.
-fn lacks_values(report: &NetWorthReport, first_on: &[(AccountId, Date)]) -> bool {
-    report.blockers.contains(&NetWorthBlocker::Rebuilding)
-        || report.through.is_none_or(|through| through < report.from)
-        || report.accounts.iter().any(|one| {
-            one.counted
-                && one.points.is_empty()
-                && first_on
-                    .iter()
-                    .any(|(id, first)| *id == one.account && *first <= report.from)
-        })
+/// The report of `on` could be made, and no account lacks its value though it had one before.
+/// By the rows themselves: the report has no point for a day when everything had closed.
+fn has_every_value(asked: &NetWorthInput, report: &NetWorthReport, on: Date) -> bool {
+    let had_one = |account: AccountId| {
+        let mut firsts = asked.first_on.iter();
+        firsts.any(|(id, first)| *id == account && *first <= on)
+    };
+    let has_one = |account: AccountId| {
+        let mut rows = asked.rows.iter();
+        rows.any(|row| row.account == account && row.on == on)
+    };
+    !report.blockers.contains(&NetWorthBlocker::Rebuilding)
+        && report.through.is_some_and(|through| through >= on)
+        && asked
+            .accounts
+            .iter()
+            .filter(|one| one.belongs_to == BelongsTo::Household && one.include_in_net_worth)
+            .all(|one| !had_one(one.id) || has_one(one.id))
 }
 
 /// Nothing counts on the day of `report`, though it could be made.
@@ -214,28 +225,29 @@ fn blockers(opening: &NetWorthReport, closing: &NetWorthReport) -> Vec<NetWorthB
         .collect()
 }
 
-fn moved(
-    input: &NetWorthChangeInput,
-    opening: &NetWorthReport,
-    closing: &NetWorthReport,
-) -> Result<Moved, NetWorthError> {
-    let places = places(input, opening, closing);
+fn moved(input: &NetWorthChangeInput, last: Date) -> Result<Moved, NetWorthError> {
+    let places = places(input, last);
     let legs = links::judge(&input.links, &places, &input.rates);
     let mut lines: BTreeMap<AccountId, Vec<ChangeLine>> = BTreeMap::new();
     for line in &input.lines {
         lines.entry(line.account).or_default().push(*line);
     }
-    let mut moved = Moved::default();
+    let lines_of = |account| lines.get(&account).map_or(&[][..], Vec::as_slice);
     // In the accounts' own order, as every other list of them.
+    let mut settled: Vec<(&Stay<'_>, Settled)> = Vec::new();
     for account in &input.report.accounts {
-        let Some(Place::In(stay)) = places.get(&account.id) else {
-            continue;
-        };
-        let own_lines = lines.get(&account.id).map_or(&[][..], Vec::as_slice);
-        let own_legs = legs.get(&account.id).map_or(&[][..], Vec::as_slice);
-        let settled = settle(stay, own_lines, own_legs);
-        let cautions = cautions_of(stay, own_lines, input);
-        for (&reason, &minor) in &settled.pieces.unexplained {
+        if let Some(Place::In(stay)) = places.get(&account.id) {
+            let legs = legs.get(&account.id).map_or(&[][..], Vec::as_slice);
+            settled.push((stay, settle(stay, lines_of(account.id), legs)));
+        }
+    }
+    unlinked::place_transfers(&mut settled, input, &places, last);
+
+    let mut moved = Moved::default();
+    for (stay, one) in &settled {
+        let account = stay.holder;
+        let cautions = cautions_of(stay, lines_of(account.id), input.report.from);
+        for (&reason, &minor) in &one.pieces.unexplained {
             moved.unexplained.push(UnexplainedAmount {
                 account: account.id,
                 reason,
@@ -243,19 +255,12 @@ fn moved(
             });
         }
         let sums = moved.by_currency.entry(account.currency).or_default();
-        sums.pieces.add(&settled.pieces);
+        sums.pieces.add(&one.pieces);
         if stay.class == Class::Invested {
-            let answer = investment(stay, &settled, !cautions.is_empty())?;
-            let added = settled.pieces.added_or_closed;
-            sums.investments_added_or_closed += added;
-            match settled.split {
-                Some(split) => {
-                    sums.split.paid_in += split.paid_in;
-                    sums.split.earned += split.earned;
-                    sums.split.not_filed += split.not_filed;
-                }
-                None => sums.not_split += i128::from(answer.change.minor_units) - added,
-            }
+            let answer = investment(stay, one, !cautions.is_empty())?;
+            sums.paid_in += one.split.map_or(0, |split| split.paid_in);
+            sums.not_split += i128::from(answer.not_split.minor_units);
+            sums.investments_added_or_closed += one.pieces.added_or_closed;
             moved.investments.push(answer);
         }
         moved.cautions.extend(cautions);
@@ -269,66 +274,61 @@ fn investment(
     has_cautions: bool,
 ) -> Result<InvestmentChange, NetWorthError> {
     let currency = stay.holder.currency;
-    let of_split = |part: fn(&Split) -> i128| {
-        settled
-            .split
-            .as_ref()
-            .map(|split| money(part(split), currency))
-            .transpose()
+    let (split, added) = (settled.split, settled.pieces.added_or_closed);
+    let is_open = |split: &Split| split.earned_from != split.earned_to;
+    let shown = |split: Option<Split>, part: fn(&Split) -> i128| {
+        let part = split.as_ref().map(part);
+        part.map(|minor| money(minor, currency)).transpose()
     };
-    let status = match settled.split {
+    let status = match &split {
         None => NetWorthStatus::Unavailable,
-        Some(split) if split.not_filed_count > 0 || has_cautions => NetWorthStatus::Provisional,
+        Some(split) if is_open(split) || has_cautions => NetWorthStatus::Provisional,
         Some(_) => NetWorthStatus::Firm,
     };
-    let opening = stay.opening.map(|point| point.balance);
-    let closing = stay.counted_at_end.then_some(stay.closing.balance);
     let minor = |balance: Option<Money>| balance.map_or(0, |one| i128::from(one.minor_units));
+    let change = minor(stay.closing) - minor(stay.opening);
+    let said = split.map_or(0, |split| split.paid_in + split.earned);
     Ok(InvestmentChange {
         account: stay.holder.id,
         name: stay.holder.name.clone(),
         status,
-        opening,
-        closing,
-        change: money(minor(closing) - minor(opening), currency)?,
-        paid_in: of_split(|split| split.paid_in)?,
-        earned: of_split(|split| split.earned)?,
-        not_filed: of_split(|split| split.not_filed)?,
-        not_filed_count: settled.split.map_or(0, |split| split.not_filed_count),
-        added_or_closed: money(settled.pieces.added_or_closed, currency)?,
+        opening: stay.opening,
+        closing: stay.closing,
+        change: money(change, currency)?,
+        paid_in: shown(split, |split| split.paid_in)?,
+        earned: shown(split, |split| split.earned)?,
+        earned_from: shown(split.filter(is_open), |split| split.earned_from)?,
+        earned_to: shown(split.filter(is_open), |split| split.earned_to)?,
+        not_split: money(change - said - added, currency)?,
+        not_filed_count: split.map_or(0, |split| split.not_filed_count),
+        added_or_closed: money(added, currency)?,
     })
 }
 
 /// What stops an account's part being firm, whatever its amounts.
-fn cautions_of(
-    stay: &Stay<'_>,
-    lines: &[ChangeLine],
-    input: &NetWorthChangeInput,
-) -> Vec<NetWorthChangeCaution> {
+fn cautions_of(stay: &Stay<'_>, lines: &[ChangeLine], from: Date) -> Vec<NetWorthChangeCaution> {
     let account = stay.holder.id;
     let mut cautions = Vec::new();
     let split_by_payments = matches!(stay.class, Class::Everyday | Class::Invested);
     if let Some(first_on) = stay.details.first_payment_on
         && split_by_payments
+        && stay.is_covered()
         && stay.opening.is_some()
-        && first_on > input.report.from
+        && first_on > from
     {
         cautions.push(NetWorthChangeCaution::TransactionsBeginLate { account, first_on });
     }
-    let late_leg = input
-        .links
-        .iter()
-        .flat_map(|link| [&link.outflow, &link.inflow])
-        .any(|leg| {
-            leg.account == account
-                && !leg.pending
-                && stay.is_late(leg.on)
-                && leg.on <= stay.closing.on
-        });
-    if stay.counted_at_end && (late_leg || lines.iter().any(|line| line.late)) {
-        cautions.push(NetWorthChangeCaution::BalanceBehind {
-            account,
-            balance_on: stay.end_on,
+    let doubted = |line: &ChangeLine| line.doubted && line.posted != ChangePosted::Nearby;
+    if split_by_payments && lines.iter().any(doubted) {
+        cautions.push(NetWorthChangeCaution::PossibleDuplicate { account });
+    }
+    if stay.details.posted_since {
+        cautions.push(match stay.holder.closed_on.filter(|_| stay.window.closed) {
+            Some(closed_on) => NetWorthChangeCaution::PostedAfterClosing { account, closed_on },
+            None => NetWorthChangeCaution::BalanceBehind {
+                account,
+                balance_on: stay.window.shown,
+            },
         });
     }
     cautions
@@ -354,8 +354,7 @@ fn converted(
             (&mut all.pieces.added_or_closed, one.pieces.added_or_closed),
             (&mut all.pieces.on_its_way, one.pieces.on_its_way),
             (&mut not_explained, one.pieces.not_explained()),
-            (&mut all.split.paid_in, one.split.paid_in),
-            (&mut all.split.not_filed, one.split.not_filed),
+            (&mut all.paid_in, one.paid_in),
             (&mut all.not_split, one.not_split),
             (
                 &mut all.investments_added_or_closed,
@@ -388,19 +387,13 @@ fn converted(
         on_its_way: shown(all.pieces.on_its_way)?,
         not_explained: shown(not_explained)?,
     };
+    let added_or_closed = all.investments_added_or_closed;
     let investments = InvestmentsTotal {
-        change: shown(
-            all.split.paid_in
-                + all.pieces.earned
-                + all.split.not_filed
-                + all.not_split
-                + all.investments_added_or_closed,
-        )?,
-        paid_in: shown(all.split.paid_in)?,
+        change: shown(all.paid_in + all.pieces.earned + all.not_split + added_or_closed)?,
+        paid_in: shown(all.paid_in)?,
         earned: shown(all.pieces.earned)?,
-        not_filed: shown(all.split.not_filed)?,
         not_split: shown(all.not_split)?,
-        added_or_closed: shown(all.investments_added_or_closed)?,
+        added_or_closed: shown(added_or_closed)?,
     };
     Ok(Ok((parts, investments)))
 }

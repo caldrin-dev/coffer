@@ -10,11 +10,14 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::super::types::{AccountPoint, NetWorthReport, ReportAccount};
+use super::super::daily::DailyValue;
+use super::super::report::counts_while_open;
+use super::super::types::ReportAccount;
 use super::types::{ChangeAccount, NetWorthChangeInput};
 use crate::accounts::{AccountKind, BelongsTo, LiquidityClass};
 use crate::future::is_loan;
 use crate::ids::AccountId;
+use crate::money::Money;
 
 /// What an account is, for saying why it moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,19 +45,109 @@ impl Class {
     }
 }
 
+/// The days between which one account's transactions are part of a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeWindow {
+    /// The day of the balance the change starts from; the first day of the change, for an
+    /// account that has no balance by then.
+    pub after: Date,
+    /// The day of its first balance, when that is after the first day. That balance shows what
+    /// posted by then.
+    pub arrived_on: Option<Date>,
+    /// The day of the last balance that counts here.
+    pub shown: Date,
+    /// The last day that counts: `shown` or, for an account that closed, its closing day, so
+    /// that what emptied it is seen.
+    pub until: Date,
+    /// It stopped counting by the last day.
+    pub closed: bool,
+}
+
+/// What the change from the end of `from` to the end of `last` reads of `account`, by its
+/// `rows`: those of the two days and, when it closed between them, of its closing day. `None`
+/// when it has no balance by the last day, or stopped counting by the first.
+#[must_use]
+pub fn change_window(
+    (from, last): (Date, Date),
+    account: AccountId,
+    closed_on: Option<Date>,
+    first_on: Option<Date>,
+    rows: &[DailyValue],
+) -> Option<ChangeWindow> {
+    let (opening, end) = ends((from, last), account, closed_on, rows)?;
+    let closed = !counts_while_open(closed_on, end);
+    let counted_before = opening.is_some_and(|row| counts_while_open(closed_on, row));
+    if closed && !counted_before && closed_on.is_some_and(|on| on <= from) {
+        return None;
+    }
+    let (after, arrived_on) = match opening {
+        Some(row) => (row.balance_on, None),
+        None => (from, Some(first_on?)),
+    };
+    let shown = end.balance_on;
+    let until = closed_on
+        .filter(|_| closed)
+        .map_or(shown, |on| on.min(last).max(shown));
+    Some(ChangeWindow {
+        after,
+        arrived_on,
+        shown,
+        until,
+        closed,
+    })
+}
+
+/// The rows the change starts from, if any, and ends at. An account that closed ends on its
+/// closing day: a balance entered since isn't what it closed with.
+fn ends(
+    (from, last): (Date, Date),
+    account: AccountId,
+    closed_on: Option<Date>,
+    rows: &[DailyValue],
+) -> Option<(Option<&DailyValue>, &DailyValue)> {
+    let row = |on: Date| {
+        rows.iter()
+            .find(|row| row.account == account && row.on == on)
+    };
+    let latest = row(last)?;
+    let closing_day = closed_on.filter(|on| *on > from && !counts_while_open(closed_on, latest));
+    let end = match closing_day {
+        None => latest,
+        Some(on) => {
+            // Without a balance by then it never counted.
+            let at_closing = row(on)?;
+            // One that still owed went on counting until it was paid.
+            let owed = counts_while_open(closed_on, at_closing);
+            if owed { latest } else { at_closing }
+        }
+    };
+    Some((row(from), end))
+}
+
 /// Where an account stands against net worth over the period. One that isn't here is outside:
-/// not counted, or without a balance by the last day.
+/// net worth never counts it.
 pub(super) enum Place<'a> {
     In(Box<Stay<'a>>),
-    /// It had closed by the first day, so it holds nothing on either.
-    ClosedBefore(Class),
+    /// Net worth counts it, on neither day: it waits for its first balance, or had closed.
+    NotShown {
+        class: Class,
+        closed_on: Option<Date>,
+    },
 }
 
 impl Place<'_> {
     pub(super) fn class(&self) -> Class {
         match self {
             Self::In(stay) => stay.class,
-            Self::ClosedBefore(class) => *class,
+            Self::NotShown { class, .. } => *class,
+        }
+    }
+
+    /// It had stopped counting before `on`, so net worth never shows what posted then.
+    pub(super) fn had_closed_by(&self, on: Date) -> bool {
+        match self {
+            Self::In(stay) => stay.window.closed && on > stay.window.until,
+            Self::NotShown { closed_on, .. } => closed_on.is_some_and(|closed_on| on > closed_on),
         }
     }
 }
@@ -64,104 +157,82 @@ pub(super) struct Stay<'a> {
     pub(super) holder: &'a ReportAccount,
     pub(super) details: ChangeAccount,
     pub(super) class: Class,
+    pub(super) window: ChangeWindow,
     /// The balance its movements start from: the first day's, or its first one.
     pub(super) start: i64,
-    pub(super) counted_at_start: bool,
-    /// The day of its first balance, when that is after the first day.
-    pub(super) arrived_on: Option<Date>,
-    /// The balance the last day shows.
+    /// The balance they end at.
     pub(super) end: i64,
-    pub(super) counted_at_end: bool,
-    /// The day of that balance.
-    pub(super) end_on: Date,
-    /// Linked transactions are its own after this day, and up to `until`.
-    after: Date,
-    until: Date,
     /// What each day counted, for the answer.
-    pub(super) opening: Option<AccountPoint>,
-    pub(super) closing: AccountPoint,
+    pub(super) opening: Option<Money>,
+    pub(super) closing: Option<Money>,
 }
 
 impl Stay<'_> {
     /// A transaction posted on `on` is part of what this account did in the period.
     pub(super) fn holds(&self, on: Date) -> bool {
-        on > self.after && on <= self.until
+        on > self.window.after && on <= self.window.until
     }
 
     /// It posted before the first balance, which already shows it.
     pub(super) fn is_early(&self, on: Date) -> bool {
-        self.arrived_on.is_some_and(|arrived| on <= arrived)
+        self.window.arrived_on.is_some_and(|arrived| on <= arrived)
     }
 
-    /// It posted after the last balance, which doesn't show it. Only an account that closed
-    /// holds such a transaction: what emptied it.
-    pub(super) fn is_late(&self, on: Date) -> bool {
-        on > self.end_on
+    /// Its transactions are known, for some of the period at least.
+    pub(super) fn is_covered(&self) -> bool {
+        let first_on = self.details.first_payment_on;
+        first_on.is_some_and(|first_on| first_on <= self.window.until)
     }
 }
 
-/// The place of each household account that has one, by what the two days' reports say of it.
-pub(super) fn places<'a>(
-    input: &'a NetWorthChangeInput,
-    opening: &NetWorthReport,
-    closing: &NetWorthReport,
-) -> BTreeMap<AccountId, Place<'a>> {
-    let (starts, ends) = (points_of(opening), points_of(closing));
+/// The place of each account net worth counts, over the period that ends on `last`.
+pub(super) fn places(input: &NetWorthChangeInput, last: Date) -> BTreeMap<AccountId, Place<'_>> {
     let first_on: BTreeMap<_, _> = input.report.first_on.iter().copied().collect();
     input
         .report
         .accounts
         .iter()
-        .filter(|one| one.belongs_to == BelongsTo::Household)
+        .filter(|one| one.belongs_to == BelongsTo::Household && one.include_in_net_worth)
         .filter_map(|holder| {
-            let details = *input.details.get(&holder.id)?;
-            let class = Class::of(holder.liquidity, details.kind);
-            let closing = *ends.get(&holder.id)?;
-            let opening = starts.get(&holder.id).copied();
-            let (from, to) = (input.report.from, closing.on);
-            if !closing.counted && holder.closed_on.is_some_and(|closed_on| closed_on <= from) {
-                let counted_before = opening.is_some_and(|point| point.counted);
-                if !counted_before {
-                    return Some((holder.id, Place::ClosedBefore(class)));
-                }
-            }
-            let (start, after, arrived_on) = match opening {
-                Some(point) => (point.balance.minor_units, point.balance_on, None),
-                None => (
-                    details.first_balance?,
-                    from,
-                    Some(*first_on.get(&holder.id)?),
-                ),
-            };
-            let stay = Stay {
-                holder,
-                details,
-                class,
-                start,
-                counted_at_start: opening.is_some_and(|point| point.counted),
-                arrived_on,
-                end: closing.balance.minor_units,
-                counted_at_end: closing.counted,
-                end_on: closing.balance_on,
-                after,
-                until: if closing.counted {
-                    closing.balance_on
-                } else {
-                    to
-                },
-                opening: opening.filter(|point| point.counted),
-                closing,
-            };
-            Some((holder.id, Place::In(Box::new(stay))))
+            let first_on = first_on.get(&holder.id).copied();
+            Some((holder.id, place(input, holder, first_on, last)?))
         })
         .collect()
 }
 
-/// Each account's value on the one day of `report`.
-fn points_of(report: &NetWorthReport) -> BTreeMap<AccountId, AccountPoint> {
-    report
-        .accounts
-        .iter()
-        .filter_map(|series| Some((series.account, *series.points.last()?)))
-        .collect()
+fn place<'a>(
+    input: &NetWorthChangeInput,
+    holder: &'a ReportAccount,
+    first_on: Option<Date>,
+    last: Date,
+) -> Option<Place<'a>> {
+    let details = *input.details.get(&holder.id)?;
+    let class = Class::of(holder.liquidity, details.kind);
+    let (days, closed_on) = ((input.report.from, last), holder.closed_on);
+    let rows = &input.report.rows;
+    let Some(window) = change_window(days, holder.id, closed_on, first_on, rows) else {
+        let closed_on = closed_on.filter(|closed_on| *closed_on <= last);
+        return Some(Place::NotShown { class, closed_on });
+    };
+    let (opening, end) = ends(days, holder.id, closed_on, rows)?;
+    let start = match opening {
+        Some(row) => row.balance_minor,
+        None => details.first_balance?,
+    };
+    let counted = |row: &DailyValue| {
+        counts_while_open(closed_on, row).then_some(Money {
+            minor_units: row.balance_minor,
+            currency: holder.currency,
+        })
+    };
+    Some(Place::In(Box::new(Stay {
+        holder,
+        details,
+        class,
+        window,
+        start,
+        end: end.balance_minor,
+        opening: opening.and_then(counted),
+        closing: counted(end),
+    })))
 }

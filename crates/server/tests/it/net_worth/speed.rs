@@ -17,6 +17,8 @@ use serde_json::json;
 use super::{REPORT, World, code, world};
 
 const FIRST: Date = date(2021, 11, 1);
+/// The day before the month asked.
+const RECENT: Date = date(2026, 9, 30);
 const LAST: Date = date(2026, 10, 31);
 const DAYS: i64 = 1826;
 const TRANSACTIONS: i32 = 20_000;
@@ -207,4 +209,64 @@ async fn why_net_worth_moved_after_five_years() {
         let time = median(&world, &format!("{REPORT}-change?{query}")).await;
         println!("why it moved, {range}: {time:.1?}");
     }
+}
+
+/// 100,000 linked moves over 20 years between 20 accounts, one of which has had no balance
+/// since the first day: a month reads its own moves and not that history.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn why_net_worth_moved_in_a_month_after_twenty_years_of_links() {
+    const MOVES: i32 = 100_000;
+    const YEARS_20: i64 = 7305;
+    let world = world().await;
+    world.display("USD").await;
+    let mut accounts = Vec::new();
+    for at in 0..20 {
+        let kind = if at % 2 == 0 { "checking" } else { "brokerage" };
+        let name = format!("Account {at}");
+        accounts.push(world.holding_with(&name, kind, "USD", json!({})).await);
+    }
+    let first = LAST.checked_sub(YEARS_20.days()).unwrap();
+    let now = world.server.clock.now();
+    let mut tx = world.server.store.begin().await.unwrap();
+    for (at, account) in accounts.iter().enumerate() {
+        let days = if at == 1 {
+            vec![first]
+        } else {
+            vec![first, RECENT, LAST]
+        };
+        for on in days {
+            tx.upsert_balance(BalanceSnapshot {
+                account: *account,
+                on,
+                balance_minor: 1_000_000,
+                source: BalanceSource::Manual,
+                recorded_at: now,
+            })
+            .await
+            .unwrap();
+        }
+    }
+    for at in 0..MOVES {
+        let after = i64::from(at) * YEARS_20 / i64::from(MOVES);
+        let on = first.checked_add(after.days()).unwrap();
+        let from = usize::try_from(at % 20).unwrap();
+        let outflow = add(&mut tx, accounts[from], "USD", on, -10_000, now).await;
+        let to = accounts[(from + 1) % 20];
+        let inflow = add(&mut tx, to, "USD", on, 10_000, now).await;
+        let link = NewTransferLink {
+            outflow,
+            inflow,
+            by: alice(&world, now),
+        };
+        tx.insert_transfer_link(link).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    world.rebuild(super::TODAY).await;
+
+    let query = "from=2026-09-30&to=2026-10-31";
+    let time = median(&world, &format!("{REPORT}-change?{query}")).await;
+
+    println!("why it moved, a month after 100,000 links: {time:.1?}");
 }

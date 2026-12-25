@@ -51,7 +51,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods, the report and, in `net_worth/change.rs`, why it moved between two days (`change/stay.rs` which balances of an account are compared,
-  `change/links.rs` what each side of a link means, `change/pieces.rs` one account's change in pieces that add up in its own currency); `bills`, which payment paid which bill by links and answers
+  `change/links.rs` what each side of a link means, `change/pieces.rs` one account's change in pieces that add up in its own currency, `change/unlinked.rs` how much of the transfers investments got without a link is saved); `bills`, which payment paid which bill by links and answers
   (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), whose `Bills` the forecast's readers read, still built by today's rules (`forecast/todays_bills.rs`)
   until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of

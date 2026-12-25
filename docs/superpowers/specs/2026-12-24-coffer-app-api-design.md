@@ -378,18 +378,19 @@ occurrences, not a second calculation.
 
 **`GET /api/v1/reports/net-worth-change?from=…&to=…`** in the display currency: the value at the end of both days and
 the parts between them, which add up exactly. Each account's change is cut up in its own currency, and what no
-transaction says stays *not explained*, listed by account and reason (`unexplained`). So adding up proves little: the
-tests state each part's amount. `by_currency` has the same parts with no rate.
+transaction says stays *not explained*, listed by account and reason (`unexplained`). **A part never holds what isn't
+known.** Where only the bounds of an amount are known, the part takes the one nearest zero. Adding up proves little, so
+the tests state each part's amount, and make random households from known events, then take links and filings away. `by_currency` has the same parts with no rate.
 
 | Part | From | Sure? |
 |---|---|---|
-| Saved | Income less spending outside investments and loans, less what was sent to loans, plus what reached investments without passing through another account | As sure as the filing |
+| Saved | Income less spending outside investments and loans, less what loans were paid by a link, plus what reached investments without passing through another account, see below | As sure as the filing |
 | Paid down | Change of what loans and mortgages owe, without money borrowed that a link shows arriving in another account: it only moved | Yes |
-| Earned | Investments' change less what was paid in and what isn't filed | An estimate, see below |
+| Earned | Investments' change less what was paid in, as far as it is sure | An estimate, see below |
 | Revalued | Change of homes, vehicles and the like, entered by hand, less what a link moved in | Yes, on the days entered |
-| Exchange rates | Each opening balance in another currency, times the change of its rate. Also what a linked move between two currencies gained or lost by the last day, when its sides fit the rate of their day (spec §8.12 T8), and the rounding of the conversions. Every other part is converted at the last day's rate | Yes |
+| Exchange rates | Each opening balance in another currency, times the change of its rate. Also what a linked move between two currencies gained or lost from the day it posted to the last, when its sides fit the rate of their day (spec §8.12 T8), and the rounding of the conversions. What the two sides differ by on their own day is a fee if filed so, and otherwise not explained. Every other part is converted at the last day's rate | Yes |
 | Accounts added or closed | An account whose first value falls in the period: it arrived, nobody earned it. What a link moved into it by then is left out, being the household's already. Less what an account still held when it closed | Yes |
-| On its way | Linked moves only one side of which shows by the last day, or showed by the first | Yes |
+| On its way | Linked moves only one side of which shows by the last day, or showed by the first; loan payments too, and moves to an account waiting for its first balance | Yes |
 | Not explained | The rest | Shown, never spread over the others |
 
 *Saved* is close to the monthly saving of `getFuture` but can't be it: that one averages 12 whole months and can count
@@ -398,11 +399,19 @@ The answer says so.
 
 **Which transactions count.** Each account is compared between its latest balance by the first day and its latest by the
 last, and its transactions are read between those two balances. One dated after the last balance isn't in the change
-shown, so it is in no part, and `balance_behind` says so: counting it would make a false loss. Pending transactions and
+shown, so it is in no part, and `balance_behind` says so: counting it would make a false loss. After an account closed
+nothing counts, neither a transaction (`posted_after_closing`) nor a balance; what emptied it by that day does. One that
+may be another listed again counts once. Pending transactions and
 those a provider took back don't count. Flags, class and whose money it is apply as they stand now, to both days.
 
-**A limited token** gets the change of the accounts it sees at `balances`. Without `transactions` on one, its change isn't
-split. A link with a side it can't see is as if it weren't there.
+**Transfers nobody linked.** A contribution from pay and an unlinked move from checking look alike on the investment. So
+it is saved only beyond what the other accounts leave unexplained the other way: unlinked transfers, transactions that
+aren't filed, up to 5 days outside the period, and changes no transaction says. Between currencies, that is at the best
+rate of those days and 5% more. 10,000 from checking to a brokerage: 0 saved, −10,000 and +10,000 not explained. With
+4,000 of it seen leaving checking, 6,000 is saved.
+
+**A limited token** gets the change of the accounts it sees at `balances`. Without `transactions` on one, its change is
+*not explained*, whatever the account is; only a home's or a car's stays *revalued*. A link with a side it can't see is as if it weren't there.
 
 **Paid in and earned, per investment account,** in the same answer:
 
@@ -411,11 +420,14 @@ split. A link with a side it can't see is as if it weren't there.
 - *Over all investments*, paid in is the sum of the accounts', so a move between two of them cancels: 10,000 moved is
   −10,000 paid in on one, +10,000 on the other, zero in all, and nothing earned anywhere. While only one side falls in
   the period it stays in the sum, since the money left one balance and hasn't reached the other: *on its way*.
-- *Earned* is the change of the balance less paid in and not filed. Dividends and fees inside the account, once filed,
-  are part of it.
+- *Earned* is the change of the balance less paid in. Dividends and fees inside the account are part of it.
 - *Not filed* is what sits on the account with no category and no link. It could be a pay contribution or a dividend.
-  While there is any the split is `provisional`, with the amount, which is *not explained* and in neither of the two.
-- An account known only by balances, with no transactions, answers its change and `paid_in: null`. Its change is *not
+  Or shares bought with cash already there, which changes nothing. So what was earned lies between the change less paid
+  in and less all that came in unfiled, and the same plus all that went out: `earned_from` and `earned_to`. *Earned* is
+  the one nearest zero, the rest is `not_split` and *not explained*, and the split is `provisional`. A brokerage flat at
+  10,000 with an unfiled purchase of 4,000 earned 0; one up 10,000 with an unfiled dividend of 5 earned 9,995. A possible
+  duplicate of a contribution is uncertain the same way, and paid in once.
+- An account known only by balances, with no transactions by its last one, answers its change and `paid_in: null`. Its change is *not
   explained*, and `not_split` over all investments.
 
 **This one needs a person or an agent as well as code.** Nothing links contributions taken from pay: someone files

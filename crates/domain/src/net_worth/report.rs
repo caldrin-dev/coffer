@@ -285,9 +285,12 @@ fn gather<'a>(
 
 /// N9: closed, it counts up to the day before it closed, unless it still owes.
 fn counts_on_its_day(holder: &ReportAccount, row: &DailyValue) -> bool {
-    holder
-        .closed_on
-        .is_none_or(|closed_on| row.on < closed_on || row.balance_minor < 0)
+    counts_while_open(holder.closed_on, row)
+}
+
+/// As [`counts_on_its_day`], for an account known by its closing day alone.
+pub(super) fn counts_while_open(closed_on: Option<Date>, row: &DailyValue) -> bool {
+    closed_on.is_none_or(|closed_on| row.on < closed_on || row.balance_minor < 0)
 }
 
 /// The row's amount, only if it is in the currency being summed: the store

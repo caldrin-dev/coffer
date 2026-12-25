@@ -24,7 +24,7 @@ use coffer_domain::net_worth::{
 };
 use coffer_domain::plan::{strict_date, validate_as_of};
 use coffer_domain::policy::{AccountLevel, Action, authorize};
-use coffer_store::{AccountRecord, NetWorthData};
+use coffer_store::{AccountRecord, NetWorthData, StoreError};
 use jiff::ToSpan as _;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -299,10 +299,14 @@ impl Ledger {
             .net_worth_change_data(
                 &access.scope(AccountLevel::Balances),
                 &access.scope(AccountLevel::Transactions),
-                from,
-                to.min(today),
+                (from, to.min(today)),
+                &zone,
             )
-            .await?;
+            .await
+            .map_err(|err| match err {
+                StoreError::SumTooLarge => refused(NetWorthError::OutOfRange),
+                other => other.into(),
+            })?;
         let asked = ReportRange {
             from,
             to,
