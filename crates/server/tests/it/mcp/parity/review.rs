@@ -127,7 +127,7 @@ async fn a_review_without_an_assignee_neither_says_nobody_nor_takes_it_back() {
         let sent = json!({"operations": [operation], "view": "full"});
         match tool(server, write, "review_transactions", sent).await {
             Answer::Value(answer) => answer["items"][0].clone(),
-            _ => panic!("a review was refused"),
+            Answer::Problem(_) => panic!("a review was refused"),
         }
     };
     let filing = json!({"review": "reviewed",
