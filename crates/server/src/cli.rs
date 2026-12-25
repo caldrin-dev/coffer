@@ -643,7 +643,12 @@ pub async fn serve_within(
     };
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
-    let bills = crate::bills::spawn(state.store.clone(), stop_with_the_server(stopped.clone()));
+    let matcher = crate::bills::Matcher::new(
+        Arc::clone(&state.clock),
+        state.config.default_timezone.clone(),
+    );
+    let stopping = stop_with_the_server(stopped.clone());
+    let bills = crate::bills::spawn(state.store.clone(), matcher, stopping);
     let (sync, ledger) = (Arc::clone(&state.sync), Arc::clone(&state.ledger));
     let store = state.store.clone();
     let connections_stop = stopped.clone();

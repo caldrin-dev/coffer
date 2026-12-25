@@ -92,6 +92,23 @@ pub(in crate::forecast) fn long_budgets_spent(
     month: CalendarMonth,
     record: Option<&MonthsRecord>,
 ) -> Result<BTreeMap<PlannedItemId, i128>, ForecastError> {
+    let mut used = long_budgets_used(asked, month, record)?;
+    for minor in used.values_mut() {
+        *minor = (*minor).max(0);
+    }
+    Ok(used)
+}
+
+/// As [`long_budgets_spent`], and below 0 where more was refunded than spent: what is spent next
+/// makes up for that first.
+///
+/// # Errors
+/// As [`long_budgets_spent`].
+pub(in crate::forecast) fn long_budgets_used(
+    asked: &[LongBudget],
+    month: CalendarMonth,
+    record: Option<&MonthsRecord>,
+) -> Result<BTreeMap<PlannedItemId, i128>, ForecastError> {
     let Some(first_day) = asked.iter().map(|one| one.period.from).min() else {
         return Ok(BTreeMap::new());
     };
@@ -132,7 +149,7 @@ pub(in crate::forecast) fn long_budgets_spent(
         .iter()
         .map(|one| {
             let minor = spent.get(&period_id(one)).copied().unwrap_or_default();
-            (one.item, minor.max(0))
+            (one.item, minor)
         })
         .collect())
 }

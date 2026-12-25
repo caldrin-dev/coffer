@@ -17,11 +17,13 @@ use crate::convert::{corrupt, int, parsed, parsed_opt, text, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+mod first;
 mod matching;
 mod noted;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 
+pub use first::AwaitsFirstMatching;
 pub use matching::{
     BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
     WhyJudged,
