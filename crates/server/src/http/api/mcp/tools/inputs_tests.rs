@@ -1,10 +1,13 @@
 //! That shortening a tool's schema changes its words and never what it accepts, and that what
 //! was cut is still said.
 
-use rmcp::model::JsonObject;
-use serde_json::{Map, Value, json};
+mod accepts;
 
-use super::super::schema::{Operation, shorter, unused_words};
+use accepts::accepts;
+use rmcp::model::JsonObject;
+use serde_json::{Value, json};
+
+use super::super::schema::{Operation, shorter, wrong_words};
 use super::{CATALOGUE, EXCEPT_PLANNED, MONEY, rows};
 
 /// Each tool's name with its arguments as the document has them.
@@ -17,88 +20,19 @@ fn documented() -> Vec<(&'static str, JsonObject)> {
         .collect()
 }
 
-/// Everything `schema` accepts, in one form however it is written: its alternatives, each of
-/// one type and with every constraint but its words. Any keyword this doesn't know stays as it
-/// is, so a difference in one shows.
-fn accepted(schema: &Value, defs: &Value) -> Vec<Value> {
-    let mut rest = schema.as_object().cloned().unwrap_or_default();
-    rest.remove("description");
-    rest.remove("$defs");
-    if rest
-        .get("format")
-        .is_some_and(|format| [json!("int32"), json!("int64")].contains(format))
-    {
-        rest.remove("format");
-    }
-    if let Some(Value::String(target)) = rest.remove("$ref") {
-        assert!(rest.is_empty(), "a reference with constraints beside it");
-        let name = target.trim_start_matches("#/$defs/");
-        return accepted(&defs[name], defs);
-    }
-    if let Some(Value::Array(parts)) = rest.remove("oneOf") {
-        assert!(rest.is_empty(), "alternatives with constraints beside them");
-        return sorted(parts.iter().flat_map(|part| accepted(part, defs)).collect());
-    }
-    if let Some(Value::Object(members)) = rest.get_mut("properties") {
-        for member in members.values_mut() {
-            *member = Value::Array(accepted(member, defs));
-        }
-    }
-    if let Some(items) = rest.get_mut("items") {
-        *items = Value::Array(accepted(items, defs));
-    }
-    if let Some(Value::Array(names)) = rest.remove("required")
-        && !names.is_empty()
-    {
-        rest.insert("required".to_owned(), Value::Array(sorted(names)));
-    }
-    let types = match rest.remove("type") {
-        Some(Value::Array(types)) => types,
-        Some(one) => vec![one],
-        None => return vec![Value::Object(rest)],
-    };
-    let values = rest.remove("enum");
-    let of_type = |kind: Value| {
-        let null = kind == "null";
-        let mut one = if null { Map::new() } else { rest.clone() };
-        if let Some(Value::Array(values)) = &values {
-            let values: Vec<Value> = values
-                .iter()
-                .filter(|value| value.is_null() == null)
-                .cloned()
-                .collect();
-            if values.is_empty() {
-                return None;
-            }
-            if !null {
-                one.insert("enum".to_owned(), Value::Array(sorted(values)));
-            }
-        }
-        one.insert("type".to_owned(), kind);
-        Some(Value::Object(one))
-    };
-    sorted(types.into_iter().filter_map(of_type).collect())
-}
-
-fn sorted(mut values: Vec<Value>) -> Vec<Value> {
-    values.sort_by_key(Value::to_string);
-    values
-}
-
-fn all_accepted(input: &JsonObject) -> Vec<Value> {
-    let defs = input.get("$defs").cloned().unwrap_or(Value::Null);
-    accepted(&Value::Object(input.clone()), &defs)
-}
-
 #[test]
 fn a_shorter_schema_accepts_what_the_documents_does() {
     let documented = documented();
     assert_eq!(documented.len(), rows().count());
     for (name, input) in documented {
-        let made = shorter(input.clone()).map_err(|error| error.0);
-        let made = made.as_ref().map(all_accepted);
-        assert_eq!(made, Ok(all_accepted(&input)), "{name}");
+        let expected = accepts(&input);
+        assert!(expected.is_ok(), "{name} can't be compared: {expected:?}");
+        assert_eq!(accepts(&shorter(name, input)), expected, "{name}");
     }
+}
+
+fn accepted(schema: &Value) -> Result<accepts::Accepts, String> {
+    accepts(&schema.as_object().cloned().unwrap_or_default())
 }
 
 /// The comparison above is worth what it can tell apart.
@@ -106,23 +40,25 @@ fn a_shorter_schema_accepts_what_the_documents_does() {
 fn the_comparison_sees_each_kind_of_difference() {
     let base = json!({"type": "object", "additionalProperties": false, "required": ["a"],
     "properties": {
-        "a": {"type": "integer", "minimum": 1, "maximum": 9},
+        "a": {"type": "integer", "minimum": 1, "maximum": 9, "default": 5},
         "b": {"oneOf": [{"type": "string", "enum": ["x", "y"]}, {"type": "null"}]},
         "c": {"type": "string", "format": "date"},
     }});
-    let of = |schema: &Value| accepted(schema, &Value::Null);
     let changed = |pointer: &str, value: Value| {
         let mut other = base.clone();
         if let Some(place) = other.pointer_mut(pointer) {
             *place = value;
         }
-        other
+        accepted(&other)
     };
+    let expected = accepted(&base);
+    assert!(expected.is_ok(), "{expected:?}");
     for (pointer, value) in [
         ("/additionalProperties", json!(true)),
         ("/required", json!([])),
         ("/properties/a/minimum", json!(0)),
         ("/properties/a/maximum", json!(10)),
+        ("/properties/a/default", json!(6)),
         ("/properties/a/type", json!("number")),
         (
             "/properties/b",
@@ -139,36 +75,107 @@ fn the_comparison_sees_each_kind_of_difference() {
         ("/properties/c/format", json!("uuid")),
         ("/properties/c", json!({"type": "string"})),
     ] {
-        assert_ne!(of(&base), of(&changed(pointer, value)), "{pointer}");
+        assert_ne!(changed(pointer, value), expected, "{pointer}");
     }
     let nullable = json!({"type": ["string", "null"], "enum": ["y", "x", null]});
-    assert_eq!(of(&base), of(&changed("/properties/b", nullable)));
+    assert_eq!(changed("/properties/b", nullable), expected);
 }
 
-fn texts(schema: &Value, found: &mut Vec<String>) {
-    match schema {
-        Value::Object(object) => {
-            for (keyword, value) in object {
-                match value {
-                    Value::String(text) if keyword == "description" => found.push(text.clone()),
-                    _ => texts(value, found),
-                }
-            }
-        }
-        Value::Array(items) => items.iter().for_each(|item| texts(item, found)),
-        _ => {}
-    }
-}
-
-/// A row that matches nothing means the document says something new, which the tools now show
-/// in full: look at the row again.
+/// What a careless rule would make of each shape `schema/shorter.rs` has to leave alone.
 #[test]
-fn every_word_taken_out_is_one_the_document_has() {
-    let mut found = Vec::new();
-    for (_, input) in documented() {
-        texts(&Value::Object(input), &mut found);
+fn the_comparison_refuses_a_wrong_result_of_each_shape() {
+    let or_null = |one: Value| json!({"oneOf": [one, {"type": "null"}]});
+    let few = json!({"$ref": "#/$defs/Few"});
+    for (shape, document, wrong) in [
+        (
+            "a constant or null",
+            or_null(json!({"type": "string", "const": "x"})),
+            json!({"type": ["string", "null"], "const": "x"}),
+        ),
+        (
+            "allOf or null",
+            or_null(json!({"type": "string", "allOf": [{"type": "string"}]})),
+            json!({"type": ["string", "null"], "allOf": [{"type": "string"}]}),
+        ),
+        (
+            "anyOf or null",
+            or_null(json!({"type": "string", "anyOf": [{"type": "string"}]})),
+            json!({"type": ["string", "null"], "anyOf": [{"type": "string"}]}),
+        ),
+        (
+            "null twice",
+            or_null(json!({"type": ["string", "null"]})),
+            json!({"type": ["string", "null"]}),
+        ),
+        (
+            "a choice of null twice",
+            or_null(json!({"type": ["string", "null"], "enum": ["x", null]})),
+            json!({"type": ["string", "null"], "enum": ["x", null]}),
+        ),
+        (
+            "alternatives with null inside alternatives",
+            or_null(or_null(json!({"type": ["string", "null"]}))),
+            json!({"oneOf": [{"type": ["string", "null"]}, {"type": "null"}, {"type": "null"}]}),
+        ),
+        (
+            "a stricter bound beside a reference",
+            json!({"$ref": "#/$defs/Few", "maximum": 5}),
+            json!({"type": "integer", "maximum": 9}),
+        ),
+        (
+            "properties beside a reference to a closed object",
+            json!({"$ref": "#/$defs/Closed", "properties": {"b": {"type": "string"}}}),
+            json!({"type": "object", "additionalProperties": false,
+                   "properties": {"b": {"type": "string"}}}),
+        ),
+        (
+            "a reference in additionalProperties",
+            json!({"type": "object", "additionalProperties": few}),
+            json!({"type": "object", "additionalProperties": {"type": "integer"}}),
+        ),
+        (
+            "a reference in items",
+            json!({"type": "array", "items": few}),
+            json!({"type": "array", "items": {"type": "integer"}}),
+        ),
+    ] {
+        let document = json!({"properties": {"a": document}, "$defs": {
+            "Few": {"type": "integer", "maximum": 9},
+            "Closed": {"type": "object", "additionalProperties": false},
+        }});
+        let expected = accepted(&document);
+        assert!(expected.is_ok(), "{shape}: {expected:?}");
+        let wrong = json!({"properties": {"a": wrong}});
+        assert_ne!(accepted(&wrong), expected, "{shape}");
     }
-    assert_eq!(unused_words(&found), Vec::<&str>::new());
+}
+
+/// Two schemas it can't read must never pass for the same.
+#[test]
+fn what_cannot_be_compared_is_an_error() {
+    for schema in [
+        json!({"$ref": "#/$defs/Tree"}),
+        json!({"$ref": "#/$defs/Gone"}),
+        json!({"type": "object", "additionalProperties": {"$ref": "#/$defs/Gone"}}),
+        json!({"type": "object", "patternProperties": {"^x": {"type": "string"}}}),
+        json!({"not": {"type": "string"}}),
+        json!({"type": "text"}),
+        json!({"type": "string", "enum": ["x"], "const": "x"}),
+        json!({"oneOf": [{"type": "integer"}, {"type": "number"}]}),
+        json!(null),
+    ] {
+        let input = json!({"properties": {"a": schema}, "$defs": {
+            "Tree": {"type": "array", "items": {"$ref": "#/$defs/Tree"}},
+        }});
+        assert!(accepted(&input).is_err(), "{schema}");
+    }
+}
+
+/// A row must hold at every place it names: the document says something else now, so what the
+/// tool says has to be looked at again.
+#[test]
+fn every_text_a_row_names_is_the_documents() {
+    assert_eq!(wrong_words(documented()), Vec::<String>::new());
 }
 
 /// The schemas leave how to read an amount to the tool's description.

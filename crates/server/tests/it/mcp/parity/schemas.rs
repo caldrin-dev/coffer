@@ -192,7 +192,12 @@ async fn every_schema_stands_alone_and_is_an_object() {
         assert_eq!(schema["type"], "object", "{name}");
         let mut found = Vec::new();
         references(schema, &mut found);
-        assert_eq!(found, Vec::<String>::new(), "{name}");
+        for target in found {
+            let def = target
+                .strip_prefix("#/$defs/")
+                .unwrap_or_else(|| panic!("{name}: {target}"));
+            assert!(schema["$defs"].get(def).is_some(), "{name}: {def}");
+        }
 
         for &answer in &answers[name] {
             with_what_it_refers_to(answer);

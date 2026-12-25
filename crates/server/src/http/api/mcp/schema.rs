@@ -1,10 +1,11 @@
 //! A tool's JSON Schemas, read from the `OpenAPI` document, so a tool can't describe an
 //! operation differently from the API. `OpenAPI` 3.1 schemas are JSON Schema 2020-12, the
 //! dialect MCP assumes. All that changes is where they live: a tool's schema has to stand
-//! alone, so what it refers to moves under its own `$defs`. [`shorter`] then writes it in fewer
+//! alone, so what it refers to moves under its own `$defs`. [`shorter()`] then writes it in fewer
 //! characters, for a model to read, accepting the same.
 
 mod shorter;
+mod worded;
 mod words;
 
 use std::sync::LazyLock;
@@ -12,10 +13,6 @@ use std::sync::LazyLock;
 use rmcp::model::JsonObject;
 use serde_json::{Map, Value, json};
 use utoipa::ToSchema;
-
-pub(super) use shorter::shorter;
-#[cfg(test)]
-pub(super) use shorter::unused_words;
 
 use crate::http::api::openapi;
 
@@ -222,6 +219,20 @@ pub(super) fn input_of<T: ToSchema>() -> Result<JsonObject, MissingFromDocument>
         serde_json::to_value(T::schema()).unwrap_or(Value::Null),
         &own,
     )
+}
+
+/// The arguments of `tool`, as `input` has them, in fewer characters. It can't fail: a shape
+/// it doesn't know stays as it is.
+pub(super) fn shorter(tool: &str, input: JsonObject) -> JsonObject {
+    worded::worded(tool, shorter::written_out(input))
+}
+
+/// What is wrong with the rows of `schema/words.rs`, for every tool with its arguments.
+#[cfg(test)]
+pub(super) fn wrong_words(tools: Vec<(&str, JsonObject)>) -> Vec<String> {
+    let written_out = |(tool, input)| (tool, shorter::written_out(input));
+    let schemas: Vec<_> = tools.into_iter().map(written_out).collect();
+    worded::wrong_rows(words::WORDS, &schemas)
 }
 
 /// `schema` as a schema of its own: an object at its root, as MCP asks, with what it

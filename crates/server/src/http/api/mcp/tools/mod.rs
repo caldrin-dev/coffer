@@ -161,7 +161,7 @@ fn tool_of(row: &Row) -> Result<Tool, MissingFromDocument> {
         // Asked again once its run is done, a queued operation queues another.
         .idempotent(!creates && !operation.queues())
         .open_world(false);
-    let input = shorter((row.input)(&operation)?)?;
+    let input = shorter(row.name, (row.input)(&operation)?);
     Ok(Tool::new(row.name, description, input)
         .with_title(row.title)
         .with_annotations(annotations))
