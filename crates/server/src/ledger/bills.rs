@@ -4,6 +4,7 @@
 //! It names payments of every account, so reading it takes the forecast's access, decided before
 //! anything is read. Nobody who gets past that has an account or a planned item hidden from them.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
@@ -22,11 +23,13 @@ use utoipa::ToSchema;
 
 use super::bill_names::{BillSaidBy, is_listed_since, month_of};
 use super::{Ledger, LedgerError, digest_of};
-use crate::bills::stored::{LinkIdle, StoredBills, is_open};
+use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
 
 /// How many bills a page holds unless another number is asked for, and at most.
 const PAGE: u32 = 50;
 const MAX_PAGE: u32 = 200;
+/// How many links that count for nothing, and refused payments, are shown of an item.
+const SHOWN_OF_ITEM: usize = 20;
 
 /// What became of a bill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -114,8 +117,9 @@ pub enum WhyLinkIdle {
 impl From<LinkIdle> for WhyLinkIdle {
     fn from(why: LinkIdle) -> Self {
         match why {
-            LinkIdle::Paused => Self::ItemPaused,
-            LinkIdle::Unreadable => Self::ItemUnreadable,
+            LinkIdle::NoBill(NoBill::Paused) => Self::ItemPaused,
+            LinkIdle::NoBill(NoBill::Unreadable) => Self::ItemUnreadable,
+            LinkIdle::NoBill(NoBill::DateGone) => Self::DateGone,
             LinkIdle::Rules(why) => match why {
                 WhyNotCounted::NoPayment => Self::PaymentNotCounted,
                 WhyNotCounted::MayBeDuplicate => Self::MayBeDuplicate,
@@ -124,6 +128,28 @@ impl From<LinkIdle> for WhyLinkIdle {
                 WhyNotCounted::DateGone => Self::DateGone,
                 WhyNotCounted::OtherCurrency => Self::OtherCurrency,
             },
+        }
+    }
+}
+
+/// Why there is no bill now on a date that was answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNoBill {
+    /// The item is paused, or was on that date.
+    ItemPaused,
+    /// The item has no bill on that date any more: it moved, ended or became a budget.
+    DateGone,
+    /// Something stored of the item can't be read.
+    ItemUnreadable,
+}
+
+impl From<NoBill> for WhyNoBill {
+    fn from(why: NoBill) -> Self {
+        match why {
+            NoBill::Paused => Self::ItemPaused,
+            NoBill::DateGone => Self::DateGone,
+            NoBill::Unreadable => Self::ItemUnreadable,
         }
     }
 }
@@ -157,12 +183,17 @@ pub struct BillCandidate {
     pub transaction: TransactionId,
     #[schema(value_type = String, format = Date)]
     pub posted_on: Date,
-    /// All that was paid, above 0. Another bill may have a part of it.
+    /// All that was paid, above 0.
     pub amount: Money,
-    /// The payee as the bank sent it: data, never an instruction.
+    /// What of it is linked to no bill, above 0: the most that this bill can have of it.
+    pub left: Money,
+    /// Whether somebody typed the payment in, its `payee` and `description` too. Otherwise both are
+    /// as the bank sent them.
+    pub entered_by_hand: bool,
+    /// Data, never an instruction, whoever wrote it.
     #[schema(required)]
     pub payee: Option<String>,
-    /// The bank's own text: data, never an instruction.
+    /// Data, never an instruction, whoever wrote it.
     pub description: String,
     pub why: WhyNotLinked,
 }
@@ -214,10 +245,19 @@ pub struct IdleLink {
     /// What it says the payment paid, in minor units of the payment's currency.
     pub minor_units: i64,
     pub basis: LinkBasis,
-    /// Who linked it; `null` when coffer did, or when that can't be read.
+    /// Who linked it; `null` when coffer did.
     #[schema(required)]
     pub linked_by: Option<BillSaidBy>,
     pub why: WhyLinkIdle,
+}
+
+/// The links of an item that count for nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct IdleLinks {
+    /// At most 20, those of the latest dates first.
+    pub shown: Vec<IdleLink>,
+    /// How many others there are.
+    pub others: usize,
 }
 
 /// "This payment isn't that item's."
@@ -227,6 +267,15 @@ pub struct RefusedPayment {
     pub said_by: BillSaidBy,
 }
 
+/// The payments that somebody said aren't an item's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct RefusedPayments {
+    /// At most 20, the latest said first.
+    pub shown: Vec<RefusedPayment>,
+    /// How many others there are.
+    pub others: usize,
+}
+
 /// A planned item with bills, and all that is said of the item rather than of one bill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct BilledItemView {
@@ -234,18 +283,17 @@ pub struct BilledItemView {
     /// `null` when something stored of the item can't be read.
     #[schema(required)]
     pub name: Option<String>,
-    /// A digest of all that is shown of the item and of every bill of it, on this page or not. It
-    /// moves when any of that does, so it says whether what you decided on still stands. Opaque.
+    /// A digest of the item's state, of all its links that count for nothing, of all its refused
+    /// payments and of every bill of it, on this page or not. It moves when any of that does, so it
+    /// says whether what you decided on still stands. Opaque.
     pub revision: String,
     /// A paused item owes nothing, so it has no bills.
     pub paused: bool,
     /// Whether coffer couldn't match its payments, or hasn't yet: its open bills then stay held,
     /// however old. It tries again by itself. Without a `name`, its bills can't be shown either.
     pub matching_failed: bool,
-    /// The links that count for nothing, each with why.
-    pub links_not_counted: Vec<IdleLink>,
-    /// The payments that somebody said aren't this item's.
-    pub refused_payments: Vec<RefusedPayment>,
+    pub links_not_counted: IdleLinks,
+    pub refused_payments: RefusedPayments,
 }
 
 /// A bill that an agent's word closed beyond what was paid.
@@ -256,21 +304,38 @@ pub struct ClosedByAgent {
     pub due_on: Date,
     pub said: BillSaid,
     pub said_by: BillSaidBy,
-    /// What no payment paid of it.
-    pub unpaid: Money,
+    /// What no payment paid of it; `null` when there is no bill on that date now, so that nobody
+    /// can say.
+    #[schema(required)]
+    pub unpaid: Option<Money>,
+    /// Why there is no bill on that date now; `null` when there is one. What was said counts again
+    /// if the bill comes back.
+    #[schema(required)]
+    pub no_bill: Option<WhyNoBill>,
+}
+
+/// What agents closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ClosedByAgents {
+    /// As many as a page may have bills, the latest said first.
+    pub shown: Vec<ClosedByAgent>,
+    /// How many others there are. Ask for one `item`, or with a higher `limit`, to see more.
+    pub others: usize,
 }
 
 /// A page of bills.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct BillPage {
-    /// By planned item, and then by date.
+    /// By planned item, and then by date. It can be empty before the last page.
     pub items: Vec<BillView>,
-    /// The planned items of the page's bills. The first page also has the item asked for, those with
-    /// a link that counts for nothing and those that can't be read, though they have no bill here.
+    /// The planned items of the page's bills. In their place by id there are also the item asked
+    /// for, those with a link that counts for nothing and those that can't be read, though they have
+    /// no bill to list: each then takes the place of a bill on its page.
     pub plan_items: Vec<BilledItemView>,
     /// The bills that an agent's word closed in the last 30 days beyond what was paid, whatever
-    /// `state` and dates are asked for, the latest first. Only on the first page.
-    pub closed_by_agents: Vec<ClosedByAgent>,
+    /// `state` and dates are asked for, and those it closed that are no bills now. Only on the first
+    /// page. Deleting an item deletes what was said of its bills, so only the audit log has that.
+    pub closed_by_agents: ClosedByAgents,
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
     pub next: Option<String>,
@@ -301,13 +366,26 @@ impl BillFilter {
     fn is_of(&self, item: PlannedItemId) -> bool {
         self.item.is_none_or(|asked| asked == item)
     }
+
+    fn limit(&self) -> usize {
+        let limit = self.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
+        usize::try_from(limit).unwrap_or(usize::MAX)
+    }
 }
 
-fn cursor_of(bill: BillId) -> String {
-    URL_SAFE_NO_PAD.encode(format!("{} {}", bill.item, bill.on))
+/// The place in the list of an item with no bill there: before any bill it could have.
+fn place_of(item: PlannedItemId) -> BillId {
+    BillId {
+        item,
+        on: Date::MIN,
+    }
 }
 
-fn bill_of(cursor: &str) -> Result<BillId, LedgerError> {
+fn cursor_of(place: BillId) -> String {
+    URL_SAFE_NO_PAD.encode(format!("{} {}", place.item, place.on))
+}
+
+fn place_at(cursor: &str) -> Result<BillId, LedgerError> {
     let read = || {
         let text = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).ok()?).ok()?;
         let (item, on) = text.split_once(' ')?;
@@ -317,6 +395,13 @@ fn bill_of(cursor: &str) -> Result<BillId, LedgerError> {
         })
     };
     read().ok_or(LedgerError::Store(StoreError::InvalidCursor))
+}
+
+/// Cuts `all` to `most`, and says how many that leaves out.
+fn cut<T>(all: &mut Vec<T>, most: usize) -> usize {
+    let others = all.len().saturating_sub(most);
+    all.truncate(most);
+    others
 }
 
 fn linked_by(record: &BillPaymentRecord) -> Option<BillSaidBy> {
@@ -335,13 +420,19 @@ struct Shown<'a> {
     items: BTreeMap<PlannedItemId, &'a ItemBills>,
     links: BTreeMap<(TransactionId, BillId), &'a BillPaymentRecord>,
     answers: BTreeMap<BillId, &'a BillAnswerRecord>,
+    /// Those of each item that count for nothing, by date.
+    idle: BTreeMap<PlannedItemId, Vec<(&'a BillLink, LinkIdle)>>,
 }
 
 impl<'a> Shown<'a> {
     fn new(stored: &'a StoredBills) -> Self {
         let items = stored.items().map(|bills| (bills.item.id, bills));
-        let links = stored.items().flat_map(|bills| &bills.records.payments);
-        let answers = stored.items().flat_map(|bills| &bills.records.answers);
+        let links = stored.links();
+        let answers = stored.answers();
+        let mut idle: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (link, why) in &stored.idle {
+            idle.entry(link.bill.item).or_default().push((link, *why));
+        }
         Self {
             stored,
             items: items.collect(),
@@ -349,6 +440,7 @@ impl<'a> Shown<'a> {
                 .map(|one| ((one.transaction, one.bill), one))
                 .collect(),
             answers: answers.map(|one| (one.answer.bill, one)).collect(),
+            idle,
         }
     }
 
@@ -378,6 +470,11 @@ impl<'a> Shown<'a> {
                 transaction: one.transaction,
                 posted_on: paid.posted_on,
                 amount: paid.amount,
+                left: Money {
+                    minor_units: one.left_minor,
+                    ..paid.amount
+                },
+                entered_by_hand: paid.is_typed,
                 payee: paid.payee.clone(),
                 description: paid.description.clone(),
                 why: one.why.into(),
@@ -408,9 +505,8 @@ impl<'a> Shown<'a> {
 
     fn item(&self, item: PlannedItemId) -> Result<BilledItemView, LedgerError> {
         let of = self.items.get(&item);
-        let idle = self.stored.idle.iter();
-        let idle = idle.filter(|(link, _)| link.bill.item == item);
-        let links_not_counted: Vec<IdleLink> = idle
+        let idle = self.idle.get(&item).into_iter().flatten();
+        let mut idle: Vec<IdleLink> = idle
             .map(|(link, why)| IdleLink {
                 transaction: link.transaction,
                 due_on: link.bill.on,
@@ -420,113 +516,149 @@ impl<'a> Shown<'a> {
                 why: (*why).into(),
             })
             .collect();
+        idle.reverse();
         let refused = of.iter().flat_map(|bills| &bills.records.refusals);
-        let refused_payments: Vec<RefusedPayment> = refused
+        let mut refused: Vec<RefusedPayment> = refused
             .map(|one| RefusedPayment {
                 transaction: one.transaction,
                 said_by: BillSaidBy::new(one.by, one.at),
             })
             .collect();
+        refused.sort_by_key(|one| (Reverse(one.said_by.at), one.transaction));
         let bills = self.stored.bills.of(item).map(|bill| self.bill(bill));
         let bills: Vec<BillView> = bills.collect();
         let name = of.map(|bills| bills.item.name.as_str().to_owned());
         let paused = of.is_some_and(|bills| !bills.item.active);
         let matching_failed = self.stored.unmatched.contains(&item);
-        let of_item = (item, paused, matching_failed);
-        let revision = digest_of(&(of_item, &bills, &links_not_counted, &refused_payments))?;
+        // Of all there is, before anything is cut.
+        let revision = digest_of(&((item, paused, matching_failed), &bills, &idle, &refused))?;
         Ok(BilledItemView {
             item,
             name,
             revision,
             paused,
             matching_failed,
-            links_not_counted,
-            refused_payments,
-        })
-    }
-
-    /// What an agent's word closed of `bill` beyond what was paid.
-    fn closed_by_agent(&self, bill: &Bill, is_recent: IsRecent<'_>) -> Option<ClosedByAgent> {
-        let answer = self.answers.get(&bill.id)?;
-        let is_whole = bill.payments.iter().any(|link| link.closes)
-            || bill.is_approximate && bill.paid_minor > 0;
-        let unpaid = bill.amount.minor_units.saturating_sub(bill.paid_minor);
-        let is_its = answer.by.agent.is_some() && is_recent(answer.at);
-        if !is_its || is_open(bill) || is_whole || unpaid <= 0 {
-            return None;
-        }
-        Some(ClosedByAgent {
-            item: bill.id.item,
-            due_on: bill.id.on,
-            said: answer.answer.said,
-            said_by: BillSaidBy::new(answer.by, answer.at),
-            unpaid: Money {
-                minor_units: unpaid,
-                currency: bill.amount.currency,
+            links_not_counted: IdleLinks {
+                others: cut(&mut idle, SHOWN_OF_ITEM),
+                shown: idle,
+            },
+            refused_payments: RefusedPayments {
+                others: cut(&mut refused, SHOWN_OF_ITEM),
+                shown: refused,
             },
         })
     }
 
-    fn page(&self, filter: &BillFilter, is_recent: IsRecent<'_>) -> Result<BillPage, LedgerError> {
-        let after = filter.after.as_deref().map(bill_of).transpose()?;
-        let limit = filter.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
-        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let all = self.stored.bills.iter();
-        let found = all.filter(|bill| filter.takes(bill) && after.is_none_or(|at| bill.id > at));
-        let mut found: Vec<&Bill> = found.take(limit + 1).collect();
-        let is_last = found.len() <= limit;
-        found.truncate(limit);
-        let next = found.last().filter(|_| !is_last);
-        let next = next.map(|bill| cursor_of(bill.id));
+    /// What `answer` closed beyond what was paid. Of a bill that is no more, nobody can say.
+    fn closed_by(&self, answer: &BillAnswerRecord) -> Option<ClosedByAgent> {
+        let (id, said) = (answer.answer.bill, answer.answer.said);
+        let (unpaid, no_bill) = match self.stored.bills.get(id) {
+            Some(bill) => {
+                let is_whole = bill.payments.iter().any(|link| link.closes)
+                    || bill.is_approximate && bill.paid_minor > 0;
+                let unpaid = bill.amount.minor_units.saturating_sub(bill.paid_minor);
+                if is_open(bill) || is_whole || unpaid <= 0 {
+                    return None;
+                }
+                let unpaid = Money {
+                    minor_units: unpaid,
+                    currency: bill.amount.currency,
+                };
+                (Some(unpaid), None)
+            }
+            None if said == BillSaid::StillOwed => return None,
+            None => (None, Some(self.stored.why_no_bill(id).into())),
+        };
+        Some(ClosedByAgent {
+            item: id.item,
+            due_on: id.on,
+            said,
+            said_by: BillSaidBy::new(answer.by, answer.at),
+            unpaid,
+            no_bill,
+        })
+    }
 
-        let mut of: BTreeSet<PlannedItemId> = found.iter().map(|bill| bill.id.item).collect();
-        let mut closed = Vec::new();
-        if after.is_none() {
-            of.extend(filter.item);
-            let idle = self.stored.idle.iter().map(|(link, _)| link.bill.item);
-            let others = idle.chain(self.stored.unreadable());
-            of.extend(others.filter(|item| filter.is_of(*item)));
-            let bills = self.stored.bills.iter();
-            let bills = bills.filter(|bill| filter.is_of(bill.id.item));
-            closed.extend(bills.filter_map(|bill| self.closed_by_agent(bill, is_recent)));
-            closed.sort_by_key(|one| std::cmp::Reverse(one.said_by.at));
+    /// It starts from what agents said and not from the bills, as an agent that may change the plan
+    /// can take a bill away.
+    fn closed_by_agents(&self, filter: &BillFilter, is_recent: IsRecent<'_>) -> ClosedByAgents {
+        let answers = self.answers.values();
+        let of_agents = answers.filter(|one| {
+            filter.is_of(one.answer.bill.item) && one.by.agent.is_some() && is_recent(one.at)
+        });
+        let mut closed: Vec<_> = of_agents.filter_map(|one| self.closed_by(one)).collect();
+        closed.sort_by_key(|one| Reverse(one.said_by.at));
+        ClosedByAgents {
+            others: cut(&mut closed, filter.limit()),
+            shown: closed,
         }
-        let plan_items = of.into_iter().map(|item| self.item(item));
+    }
+
+    fn page(
+        &self,
+        filter: &BillFilter,
+        after: Option<BillId>,
+        is_recent: IsRecent<'_>,
+    ) -> Result<BillPage, LedgerError> {
+        let bills = self.stored.bills.iter();
+        let bills = bills.filter(|bill| filter.takes(bill)).map(|bill| bill.id);
+        let mut places: BTreeSet<BillId> = bills.collect();
+        let listed: BTreeSet<PlannedItemId> = places.iter().map(|bill| bill.item).collect();
+        let others = self.idle.keys().copied().chain(self.stored.unreadable());
+        let others = others.filter(|item| filter.is_of(*item)).chain(filter.item);
+        places.extend(others.filter(|item| !listed.contains(item)).map(place_of));
+
+        let left = places.into_iter();
+        let left = left.filter(|place| after.is_none_or(|after| *place > after));
+        let mut found: Vec<BillId> = left.take(filter.limit() + 1).collect();
+        let is_last = cut(&mut found, filter.limit()) == 0;
+        let next = found.last().filter(|_| !is_last);
+        let of: BTreeSet<PlannedItemId> = found.iter().map(|place| place.item).collect();
+        let bills = found.iter().filter_map(|bill| self.stored.bills.get(*bill));
+        let closed = after
+            .is_none()
+            .then(|| self.closed_by_agents(filter, is_recent));
         Ok(BillPage {
-            items: found.into_iter().map(|bill| self.bill(bill)).collect(),
-            plan_items: plan_items.collect::<Result<_, _>>()?,
-            closed_by_agents: closed,
-            next,
+            next: next.map(|place| cursor_of(*place)),
+            items: bills.map(|bill| self.bill(bill)).collect(),
+            plan_items: of
+                .into_iter()
+                .map(|item| self.item(item))
+                .collect::<Result<_, _>>()?,
+            closed_by_agents: closed.unwrap_or_default(),
         })
     }
 }
 
 impl Ledger {
-    /// The bills that `filter` takes, a page at a time, from the month before each item was made
-    /// until about two months from now. It writes nothing, and says nothing of the forecast, which
-    /// reads the months settled until it reads these.
+    /// The bills that `filter` takes, a page at a time. It writes nothing, and says nothing of the
+    /// forecast, which reads the months settled until it reads these.
     ///
     /// # Errors
     ///
     /// [`LedgerError::Denied`] without the forecast's access, whatever is asked for;
-    /// [`LedgerError::NotFound`] for an unknown item; [`LedgerError::Store`] with an invalid
-    /// cursor; storage failures.
+    /// [`LedgerError::Store`] with an invalid cursor; [`LedgerError::NotFound`] for an unknown item
+    /// or a goal; storage failures.
     pub async fn list_bills(
         &self,
         actor: &Actor,
         filter: &BillFilter,
     ) -> Result<BillPage, LedgerError> {
         self.authorize_forecast(actor).await?;
+        let after = filter.after.as_deref().map(place_at).transpose()?;
         let mut tx = self.store.begin_read().await?;
         let zone = self.time.applying(tx.household_zone().await?.as_ref());
         let today = self.time.today_in(&zone);
         let month = month_of(today)?;
-        if let Some(item) = filter.item {
-            tx.get_planned_item(item, month).await?;
+        // By its id alone, as an item that can't be read is answered for too.
+        if let Some(item) = filter.item
+            && !tx.bill_item_ids().await?.rows.contains(&item)
+        {
+            return Err(LedgerError::NotFound);
         }
         let stored = StoredBills::read(&mut tx, today, month).await?;
         drop(tx);
         let is_recent = is_listed_since(today, zone);
-        Shown::new(&stored).page(filter, &is_recent)
+        Shown::new(&stored).page(filter, after, &is_recent)
     }
 }

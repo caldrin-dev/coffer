@@ -5,11 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{
-    Bill, BillLink, BillState, Bills, BillsInput, EARLY_DAYS, WhyNotCounted,
+    Bill, BillId, BillLink, BillState, Bills, BillsInput, EARLY_DAYS, WhyNotCounted,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
-use coffer_store::{BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow, StoreTx};
+use coffer_store::{
+    BillAnswerRecord, BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow, StoreTx,
+};
 use jiff::Span;
 use jiff::civil::Date;
 
@@ -18,13 +20,21 @@ use super::{Household, whole};
 use crate::ledger::LedgerError;
 use crate::places::kept;
 
+/// Why an item has no bill on a date that somebody answered or that a payment is linked to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoBill {
+    /// The item owes nothing on that date, as it is paused or was then.
+    Paused,
+    /// The plan has no such date.
+    DateGone,
+    /// A row of the item can't be read.
+    Unreadable,
+}
+
 /// Why a stored link pays nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkIdle {
-    /// The item owes nothing on that date, as it is paused or was then.
-    Paused,
-    /// A row of the item can't be read.
-    Unreadable,
+    NoBill(NoBill),
     Rules(WhyNotCounted),
 }
 
@@ -37,7 +47,7 @@ pub(crate) struct StoredBills {
     pub(crate) payments: BTreeMap<TransactionId, PaymentRow>,
     /// The items whose matching failed or hasn't been done yet: their open bills are held.
     pub(crate) unmatched: BTreeSet<PlannedItemId>,
-    items: Vec<ReadItem>,
+    household: Household,
 }
 
 impl StoredBills {
@@ -82,12 +92,44 @@ impl StoredBills {
 
     /// The items read whole, those that are no bill included.
     pub(crate) fn items(&self) -> impl Iterator<Item = &ItemBills> {
-        whole(&self.items)
+        whole(&self.household.read)
     }
 
     /// Those with a row that can't be read.
     pub(crate) fn unreadable(&self) -> impl Iterator<Item = PlannedItemId> {
-        input::failing(&self.items)
+        input::failing(&self.household.read)
+    }
+
+    /// Every link that can be read, whether or not its item can.
+    pub(crate) fn links(&self) -> impl Iterator<Item = &BillPaymentRecord> {
+        self.household.read.iter().flat_map(|one| match one {
+            ReadItem::Whole(bills) => &bills.records.payments,
+            ReadItem::Failing { links, .. } => links,
+        })
+    }
+
+    /// Every answer that can be read, whether or not there still is a bill on its date.
+    pub(crate) fn answers(&self) -> impl Iterator<Item = &BillAnswerRecord> {
+        self.household.read.iter().flat_map(|one| match one {
+            ReadItem::Whole(bills) => &bills.records.answers,
+            ReadItem::Failing { answers, .. } => answers,
+        })
+    }
+
+    /// Why `bill` isn't among `bills`.
+    pub(crate) fn why_no_bill(&self, bill: BillId) -> NoBill {
+        why_no_bill(&self.household, bill)
+    }
+}
+
+fn why_no_bill(household: &Household, bill: BillId) -> NoBill {
+    // Every date of an item read whole is there, whether or not it is paused.
+    if household.bills.contains(&bill) {
+        NoBill::Paused
+    } else if household.dates.contains_key(&bill.item) {
+        NoBill::DateGone
+    } else {
+        NoBill::Unreadable
     }
 }
 
@@ -147,8 +189,9 @@ impl Plan {
                     item,
                     links: own,
                     paying,
+                    ..
                 } => {
-                    links.extend(own);
+                    links.extend(own.iter().map(BillPaymentRecord::link));
                     taken.extend(paying);
                     unmatched.insert(item.item);
                 }
@@ -194,18 +237,17 @@ impl Plan {
 
     fn stand(self, rows: Vec<PaymentRow>) -> StoredBills {
         let bills = Bills::new(&self.input(&rows));
-        let unreadable: BTreeSet<PlannedItemId> = input::failing(&self.household.read).collect();
         let idle = bills.links_not_counted().iter().map(|one| {
-            let bill = one.link.bill;
             let why = match one.why {
-                WhyNotCounted::DateGone if unreadable.contains(&bill.item) => LinkIdle::Unreadable,
-                WhyNotCounted::DateGone if self.household.bills.contains(&bill) => LinkIdle::Paused,
+                WhyNotCounted::DateGone => {
+                    LinkIdle::NoBill(why_no_bill(&self.household, one.link.bill))
+                }
                 why => LinkIdle::Rules(why),
             };
             (one.link, why)
         });
         let gone = self.gone.into_iter();
-        let gone = gone.map(|link| (link, LinkIdle::Rules(WhyNotCounted::DateGone)));
+        let gone = gone.map(|link| (link, LinkIdle::NoBill(NoBill::DateGone)));
         let mut idle: Vec<_> = idle.chain(gone).collect();
         idle.sort_by_key(|(link, _)| (link.bill, link.transaction));
         let rows = rows.into_iter().map(|row| (row.transaction, row));
@@ -214,7 +256,7 @@ impl Plan {
             idle,
             payments: rows.collect(),
             unmatched: self.unmatched,
-            items: self.household.read,
+            household: self.household,
         }
     }
 }

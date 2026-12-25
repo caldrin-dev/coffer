@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::ToSpan;
+use jiff::civil::Date;
 use proptest::prelude::{Just, Strategy, any, prop_oneof};
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use proptest::{collection, option, prop_assert_eq, proptest};
@@ -16,8 +17,8 @@ use crate::bills::matching::judge;
 use crate::bills::may_be::{Candidate, looks_like, may_be_its, why};
 use crate::bills::offers::Offers;
 use crate::bills::{
-    BillLent, BillLink, BillRefusal, BillSaid, BillState, Bills, BillsInput, Candidates, LinkBasis,
-    MOST_CANDIDATES, PaymentPart, Weight, match_payments,
+    BillLent, BillLink, BillRefusal, BillSaid, BillState, BillUnpaid, Bills, BillsInput,
+    Candidates, LinkBasis, MOST_CANDIDATES, PaymentPart, UnpaidAmount, Weight, match_payments,
 };
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::{Currency, Money};
@@ -66,6 +67,7 @@ fn candidates(book: &Book<'_>, bills: &[&Standing<'_>]) -> Candidates {
             let paid = &book.payments[at];
             Candidate {
                 transaction: paid.payment.transaction,
+                left_minor: i64::try_from(paid.rest()).unwrap(),
                 why: why(paid, bill, || judge(book, paid).err()),
             }
         });
@@ -101,6 +103,45 @@ struct Seen {
     others: usize,
     partly_linked: usize,
     pools_of_several: usize,
+    cautions: usize,
+}
+
+/// Rule 3: each item with a date that is open since 5 days has one caution, of all its `open` dates.
+fn cautions(
+    book: &Book<'_>,
+    bills: &Bills,
+    open: &BTreeMap<PlannedItemId, Vec<&Standing<'_>>>,
+    today: Date,
+) -> Vec<BillUnpaid> {
+    let mut cautions = Vec::new();
+    for (&item, dates) in open {
+        let first = dates.iter().map(|bill| bill.due.on).min().unwrap();
+        if first.checked_add(5.days()).unwrap() > today {
+            continue;
+        }
+        let mut amounts: BTreeMap<Currency, UnpaidAmount> = BTreeMap::new();
+        for standing in dates {
+            let bill = bills.get(standing.id()).unwrap();
+            let currency = bill.amount.currency;
+            let of = amounts.entry(currency).or_insert(UnpaidAmount {
+                currency,
+                left_minor: 0,
+                held_minor: 0,
+                no_longer_held_minor: 0,
+            });
+            of.left_minor += bill.left_minor;
+            of.held_minor += bill.held_minor;
+            of.no_longer_held_minor += if bill.is_held { 0 } else { bill.left_minor };
+        }
+        cautions.push(BillUnpaid {
+            item,
+            dates: dates.len(),
+            first,
+            amounts: amounts.into_values().collect(),
+            may_be_paid_by: candidates(book, dates),
+        });
+    }
+    cautions
 }
 
 fn compare(input: &BillsInput, seen: &mut Seen) -> Result<(), TestCaseError> {
@@ -117,10 +158,9 @@ fn compare(input: &BillsInput, seen: &mut Seen) -> Result<(), TestCaseError> {
             open.entry(bill.id.item).or_default().push(standing);
         }
     }
-    for one in bills.unpaid() {
-        let plain = candidates(&book, &open[&one.item]);
-        prop_assert_eq!(&one.may_be_paid_by, &plain, "of one item");
-    }
+    let plain = cautions(&book, &bills, &open, input.day);
+    prop_assert_eq!(bills.unpaid(), &plain, "of the items");
+    seen.cautions += plain.len();
     let by_id = bills.iter().map(|bill| (bill.id, bill.clone())).collect();
     let plain = asked(&book, &bills);
     prop_assert_eq!(
@@ -360,6 +400,30 @@ proptest! {
     #[test]
     fn what_may_be_a_bills_is_what_the_plain_way_finds(input in household()) {
         compare(&input, &mut Seen::default())?;
+    }
+}
+
+/// Purchases split over ever other categories need no more shelves than there are categories. Some
+/// items change category from date to date, and some purchases are partly filed nowhere.
+#[test]
+fn purchases_split_over_ever_other_categories_are_what_the_plain_way_finds() {
+    for others in [1, 2, 9] {
+        let mut home = super::speed::split(8, 240, others);
+        let parts = |home: &Home, at: usize| home.input.payments[at].parts.clone();
+        let filed: Vec<_> = (0..20).map(|at| parts(&home, at)[1].category).collect();
+        for (at, item) in home.input.items.iter_mut().enumerate().skip(2) {
+            for (on, due) in item.dates.iter_mut().enumerate() {
+                due.category = filed[(at + on) % at];
+            }
+        }
+        for paid in home.input.payments.iter_mut().step_by(5) {
+            paid.parts[0].category = None;
+        }
+        let book = Book::new(&home.input);
+        let parts = book.payments.iter().flat_map(|paid| &paid.payment.parts);
+        let categories: BTreeSet<_> = parts.map(|part| part.category).collect();
+        assert!(Offers::new(&book).shelves.filed.len() <= categories.len());
+        compare(&home.input, &mut Seen::default()).unwrap();
     }
 }
 

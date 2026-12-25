@@ -2,7 +2,8 @@
 //! bill with each payment. What makes a payment a bill's candidate is said in [`may_be`](super::may_be):
 //! this only looks where those can be. The tests compare it with the plain way.
 //!
-//! Payments filed alike share a [`Shelf`]. Those that somebody or a name says something of for one
+//! Payments filed in one category share a [`Shelf`], and a split one is on the shelf of each of its
+//! categories: however many ways purchases are split, a bill has two shelves to look at. Those that somebody or a name says something of for one
 //! item, its own, are few: they are on shelves of the item too, to be taken off the count of the
 //! others and judged by what is said of them.
 
@@ -12,77 +13,102 @@ use std::ops::RangeInclusive;
 use super::book::{Book, Standing};
 use super::matching::judge;
 use super::may_be::{Candidate, Candidates, MOST_CANDIDATES, NotLinked, may_be_its, why};
-use super::shelf::{ANY, Shelf};
-use super::types::{BillId, Weight};
+use super::shelf::{ANY, Counted, Shelf};
+use super::types::{BillId, BillPayment, Weight};
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Currency;
 
-/// Payments filed in the same categories, `None` being nowhere.
-pub(super) struct Filing {
-    pub categories: Vec<Option<CategoryId>>,
-    pub shelf: Shelf,
+/// Where a part of a payment is filed, `None` being nowhere, and in which currency.
+pub(super) type Filed = (Currency, Option<CategoryId>);
+
+pub(super) fn filed_in(payment: &BillPayment) -> BTreeSet<Option<CategoryId>> {
+    payment.parts.iter().map(|part| part.category).collect()
 }
 
-/// Payments of which something is linked to nothing, each on one shelf.
+/// The shelves that have a payment partly filed in `category` or nowhere.
+pub(super) fn partly_in(
+    currency: Currency,
+    category: Option<CategoryId>,
+) -> impl Iterator<Item = Filed> {
+    let own = category.map(|category| (currency, Some(category)));
+    std::iter::once((currency, None)).chain(own)
+}
+
+/// Payments of which something is linked to nothing.
 #[derive(Default)]
 pub(super) struct Shelves {
-    pub filings: Vec<Filing>,
-    /// The places in `filings` of those with a part in a category.
-    by_category: BTreeMap<(Currency, Option<CategoryId>), Vec<usize>>,
+    pub filed: BTreeMap<Filed, Shelf>,
+    /// Those with a part filed nowhere, by their amounts too.
+    nowhere: BTreeMap<Currency, Counted>,
+    /// Those of them that also have a part in the category, and so are on two shelves.
+    twice: BTreeMap<(Currency, CategoryId), Counted>,
 }
 
 impl Shelves {
     /// `places` are in order.
     fn new(book: &Book<'_>, places: impl IntoIterator<Item = usize>) -> Self {
-        let mut filed: BTreeMap<_, Vec<(i64, usize)>> = BTreeMap::new();
+        let mut filed: BTreeMap<Filed, Vec<(i64, usize)>> = BTreeMap::new();
+        let mut twice: BTreeMap<_, Vec<(i64, usize)>> = BTreeMap::new();
         for at in places {
             let payment = book.payments[at].payment;
-            let mut categories: Vec<_> = payment.parts.iter().map(|part| part.category).collect();
-            categories.sort_unstable();
-            categories.dedup();
-            let filing = (payment.amount.currency, categories);
-            filed.entry(filing).or_default().push(entry(book, at));
-        }
-        let mut shelves = Self::default();
-        for ((currency, categories), entries) in filed {
-            for category in &categories {
-                let of = shelves.by_category.entry((currency, *category));
-                of.or_default().push(shelves.filings.len());
+            let currency = payment.amount.currency;
+            let categories = filed_in(payment);
+            let is_partly_nowhere = categories.contains(&None);
+            for category in categories {
+                let entry = entry(book, at);
+                filed.entry((currency, category)).or_default().push(entry);
+                if let Some(category) = category.filter(|_| is_partly_nowhere) {
+                    twice.entry((currency, category)).or_default().push(entry);
+                }
             }
-            shelves.filings.push(Filing {
-                categories,
-                shelf: Shelf::new(entries),
-            });
         }
-        shelves
-    }
-
-    /// The places in `filings` of those that are partly in `category` or filed nowhere.
-    pub fn partly_in(&self, currency: Currency, category: Option<CategoryId>) -> BTreeSet<usize> {
-        let of = |category| self.by_category.get(&(currency, category));
-        let both = of(None).into_iter().chain(of(category));
-        both.flatten().copied().collect()
+        let nowhere = filed.iter().filter(|((_, category), _)| category.is_none());
+        let nowhere = nowhere.map(|((currency, _), entries)| (*currency, Counted::new(entries)));
+        let twice = twice.iter();
+        Self {
+            nowhere: nowhere.collect(),
+            twice: twice
+                .map(|(filed, entries)| (*filed, Counted::new(entries)))
+                .collect(),
+            filed: filed
+                .into_iter()
+                .map(|(filed, entries)| (filed, Shelf::new(entries)))
+                .collect(),
+        }
     }
 
     fn count(&self, area: &Area) -> usize {
-        let mut among = self.partly_in(area.currency, None);
-        for category in area.filed_since.keys() {
-            among.extend(self.partly_in(area.currency, Some(*category)));
+        let nowhere = self.nowhere.get(&area.currency);
+        let nowhere = nowhere.map_or(0, |of| area.count(of, 0));
+        // Those of each category from the place on from which they count, whatever their amount,
+        // with those of them that may be among the ones counted just now.
+        let mut filed = Vec::new();
+        for (&category, &since) in &area.filed_since {
+            if let Some(shelf) = self.filed.get(&(area.currency, Some(category))) {
+                let twice = self.twice.get(&(area.currency, category));
+                filed.push((shelf.since(since), twice, since));
+            }
         }
-        let count = |filing: &Filing| {
-            let filed = filing.categories.iter().flatten();
-            let filed = filed.filter_map(|category| area.filed_since.get(category));
-            // From there on each counts, whatever its amount.
-            let any = filed.copied().min().unwrap_or(usize::MAX);
-            let mut count = filing.shelf.since(any).len();
-            if filing.categories.contains(&None) {
-                for (amounts, since) in area.steps.iter().filter(|(_, since)| *since < any) {
-                    count += filing.shelf.count(amounts, *since) - filing.shelf.count(amounts, any);
+        if let [(places, twice, since)] = filed[..] {
+            return nowhere + places.len() - twice.map_or(0, |of| area.count(of, since));
+        }
+        // The bills of one item are seldom in several categories. A payment may be in several of
+        // them, so each is looked at.
+        let last = filed.iter().filter_map(|(places, ..)| places.last()).max();
+        let mut is_new = vec![true; last.map_or(0, |last| last + 1)];
+        let mut count = nowhere;
+        for &at in filed.iter().flat_map(|(places, ..)| *places) {
+            count += usize::from(std::mem::take(&mut is_new[at]));
+        }
+        for (_, twice, since) in filed {
+            for (amount, at) in twice.into_iter().flat_map(|of| of.since(since)) {
+                if !is_new[at] && area.has(amount, at) {
+                    is_new[at] = true;
+                    count -= 1;
                 }
             }
-            count
-        };
-        among.into_iter().map(|at| count(&self.filings[at])).sum()
+        }
+        count
     }
 }
 
@@ -145,6 +171,21 @@ impl Area {
             filed_since,
             steps,
         }
+    }
+
+    /// How many of `payments`, all partly filed nowhere, count from place `since` on.
+    fn count(&self, payments: &Counted, since: usize) -> usize {
+        let steps = self.steps.iter();
+        steps
+            .map(|(amounts, first)| payments.count(amounts, since.max(*first)))
+            .sum()
+    }
+
+    /// Whether one that is partly filed nowhere counts.
+    fn has(&self, amount: i64, at: usize) -> bool {
+        let is_below = |(amounts, _): &(RangeInclusive<i64>, usize)| *amounts.end() < amount;
+        let step = self.steps.get(self.steps.partition_point(is_below));
+        step.is_some_and(|(amounts, since)| amounts.contains(&amount) && at >= *since)
     }
 }
 
@@ -257,6 +298,7 @@ impl<'b, 'a> Offers<'b, 'a> {
         };
         Candidate {
             transaction: paid.payment.transaction,
+            left_minor: entry(self.book, at).0,
             why: why(paid, bill, judged),
         }
     }
@@ -274,10 +316,11 @@ impl<'b, 'a> Offers<'b, 'a> {
             };
             let currency = bill.due.amount.currency;
             let amounts = about(left);
-            for filing in shelves.partly_in(currency, bill.due.category) {
-                let by_amount = &shelves.filings[filing].shelf.by_amount;
-
-                by_amount.nearest(near, &amounts, since, &mut offer);
+            for filed in partly_in(currency, bill.due.category) {
+                if let Some(shelf) = shelves.filed.get(&filed) {
+                    let by_amount = &shelf.by_amount;
+                    by_amount.nearest(near, &amounts, since, &mut offer);
+                }
             }
             if let Some(own) = own.get(&bill.item.item) {
                 if let Some(named) = own.named.get(&currency) {

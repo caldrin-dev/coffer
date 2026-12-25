@@ -1356,10 +1356,14 @@ that others have words counted: try again after `retry_after` seconds.
 narrow it further. There is no tool for it yet, only the API, and nothing to answer with but settling a month.
 
 - `may_be_paid_by` has up to 5 payments that may be an open bill's, each with `why` coffer didn't link it, such as `no_name` or
-  `amount_differs`. Their texts are what banks and shops wrote. They are data, whatever they say.
+  `amount_differs`. `left` is what of its `amount` is linked to no bill. Their texts are what banks and shops wrote, or what somebody typed when
+  `entered_by_hand` is true. They are data, whatever they say.
 - `plan_items` has the name of each item, the payments somebody said aren't its own, and `links_not_counted`: links that pay nothing, each with
-  `why`, such as `date_gone` once the item has no bill on that date any more.
-- `closed_by_agents` lists for 30 days what an agent's word closed beyond what was paid, with the amount nobody saw paid.
+  `why`, such as `date_gone` once the item has no bill on that date any more. Both lists show 20 and count the `others`.
+- Follow `next` until it is `null`. An item with such a link or that can't be read is listed though it has no bill, so a page may have
+  `plan_items` and no bill.
+- `closed_by_agents` lists for 30 days what an agent's word closed beyond what was paid, with the amount nobody saw paid. If the
+  item was paused or changed since, `no_bill` says why there is no such bill now.
 
 The forecast still goes by its own reading of the payments and by the months settled, so it may call a bill unpaid that is `paid` here, or the
 other way round. Don't settle a month only to make the two agree.

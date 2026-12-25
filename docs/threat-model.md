@@ -616,11 +616,14 @@
     The words and counts are of every account's payments, so reading them needs the forecast's access and writing also `plan`, both decided before
     anything is read: a token that doesn't see every account is refused in the same words whatever exists.
   - *What the list of bills shows.* `listBills` names the payments of every account that paid a bill or may have, with
-    the bank's own texts, so it needs the forecast's access, decided before anything is read: a token that doesn't see every account is
+    the bank's own texts, or those somebody typed, which are marked `entered_by_hand`, so it needs the forecast's access, decided before anything is read: a token that doesn't see every account is
     refused in the same words whatever exists, an unknown item included. It writes nothing. The API says that the texts are data. What
-    an agent's word closed beyond what was paid is listed there for 30 days, so that a member sees it. An item or a payment that can't be read hides no other, and the item is named as such.
+    an agent's word closed beyond what was paid is listed there for 30 days, so that a member sees it. The list starts from what agents said, not from the bills there are, so an agent that pauses or
+    changes the item hides nothing: the bill is listed with why it is gone. Deleting the item deletes what was said of its bills, and the audit log
+    alone keeps both. The list is cut to the page's size with a count of the others, so many answers can push older ones out of a page, never out of the count. An item or a payment that can't be read hides no other, and the item is named as such.
     Comparing open bills with payments takes the longer the more are open: it runs in one of the few places for reports, on a thread that holds up no other request, and keeps
-    its place to its end though its request went away.
+    its place to its end though its request went away. However many ways purchases are split, a bill is compared only with those partly in its category or
+    filed nowhere, found by day and amount. A page holds no more items than its `limit`, and 20 of each list of an item with a count of the others. A made-up cursor is refused before the work.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and

@@ -167,9 +167,35 @@ impl ByAmount {
     }
 }
 
-/// Payments that can be counted too.
+/// Those of `places`, which are in order, from `since` on.
+fn since(places: &[usize], since: usize) -> &[usize] {
+    &places[places.partition_point(|place| *place < since)..]
+}
+
+/// Payments by their amount and by their place.
 pub(super) struct Shelf {
     pub by_amount: ByAmount,
+    /// In order.
+    places: Vec<usize>,
+}
+
+impl Shelf {
+    /// `entries` are in the order of their places.
+    pub fn new(entries: Vec<(i64, usize)>) -> Self {
+        Self {
+            places: entries.iter().map(|(_, place)| *place).collect(),
+            by_amount: ByAmount::new(entries),
+        }
+    }
+
+    /// The places from `first` on.
+    pub fn since(&self, first: usize) -> &[usize] {
+        since(&self.places, first)
+    }
+}
+
+/// Payments that can be counted by their amount and place at once.
+pub(super) struct Counted {
     /// In order.
     places: Vec<usize>,
     /// The amounts in the order of `places`, sorted within each block of 1, then of 2, of 4 and so
@@ -177,9 +203,9 @@ pub(super) struct Shelf {
     blocks: Vec<Vec<i64>>,
 }
 
-impl Shelf {
+impl Counted {
     /// `entries` are in the order of their places.
-    pub fn new(entries: Vec<(i64, usize)>) -> Self {
+    pub fn new(entries: &[(i64, usize)]) -> Self {
         let mut blocks: Vec<Vec<i64>> = vec![entries.iter().map(|(amount, _)| *amount).collect()];
         let mut size = 2;
         while size <= entries.len() {
@@ -193,18 +219,20 @@ impl Shelf {
         Self {
             places: entries.iter().map(|(_, place)| *place).collect(),
             blocks,
-            by_amount: ByAmount::new(entries),
         }
     }
 
-    /// The places from `since` on.
-    pub fn since(&self, since: usize) -> &[usize] {
-        &self.places[self.places.partition_point(|place| *place < since)..]
+    /// The amount and the place of each from place `first` on.
+    pub fn since(&self, first: usize) -> impl Iterator<Item = (i64, usize)> {
+        let places = since(&self.places, first);
+        let before = self.places.len() - places.len();
+        let amounts = self.blocks[0][before..].iter().copied();
+        amounts.zip(places.iter().copied())
     }
 
-    /// How many of `amounts` have a place from `since` on.
-    pub fn count(&self, amounts: &RangeInclusive<i64>, since: usize) -> usize {
-        let mut from = self.places.len() - self.since(since).len();
+    /// How many of `amounts` have a place from `first` on.
+    pub fn count(&self, amounts: &RangeInclusive<i64>, first: usize) -> usize {
+        let mut from = self.places.len() - since(&self.places, first).len();
         let mut count = 0;
         while from < self.places.len() {
             // The largest block that starts here.

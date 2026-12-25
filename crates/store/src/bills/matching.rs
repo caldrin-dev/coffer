@@ -118,6 +118,7 @@ pub struct ReadableBills {
     pub links: Vec<BillPaymentRecord>,
     /// The transactions of its other links.
     pub paying: BTreeSet<TransactionId>,
+    pub answers: Vec<super::BillAnswerRecord>,
 }
 
 /// A posted payment from an account that counts, as the bank sent its texts.
@@ -362,7 +363,7 @@ impl StoreTx {
         })
     }
 
-    /// The names and links of an `item` with a row that no longer parses, but for such rows.
+    /// The names, links and answers of an `item` with a row that no longer parses, but for such rows.
     ///
     /// # Errors
     ///
@@ -379,6 +380,13 @@ impl StoreTx {
             .map_err(StoreError::from_sqlx)?;
         let names = rows.iter().map(super::name_from_row);
         found.names.extend(names.filter_map(Result::ok));
+        let rows = sqlx::query("SELECT * FROM bill_answers WHERE item_id = ? ORDER BY due_on")
+            .bind(item.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        let answers = rows.iter().map(super::answer_from_row);
+        found.answers.extend(answers.filter_map(Result::ok));
         let rows = sqlx::query("SELECT * FROM bill_payments WHERE item_id = ?")
             .bind(item.to_string())
             .fetch_all(&mut *self.tx)

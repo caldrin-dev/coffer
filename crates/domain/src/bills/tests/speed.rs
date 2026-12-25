@@ -16,7 +16,7 @@ use crate::bills::book::Book;
 use crate::bills::budgets::spending;
 use crate::bills::caution::unpaid;
 use crate::bills::offers::Offers;
-use crate::bills::{BillId, BillLink, Bills, LinkBasis};
+use crate::bills::{BillId, BillLink, Bills, LinkBasis, PaymentPart};
 use crate::ids::CategoryId;
 
 const MONTHS: i32 = 60;
@@ -104,6 +104,49 @@ fn five_years_of_100_bills() {
             .collect();
         times.sort();
         println!("{paid} of {BILLS} paid, {kind:?}: {:.1?}", times[1]);
+    }
+}
+
+/// Daily bills that are open at once, each at an amount of its own, beside purchases of the last 40
+/// days that are split over their category and `others` more, hardly two over the same ones.
+pub(super) fn split(items: i64, purchases: usize, others: usize) -> Home {
+    let mut home = Home::on(TODAY);
+    let day = |at: i64| TODAY.checked_add(at.days()).unwrap();
+    let dates: Vec<Date> = (-39..36).map(day).collect();
+    for at in 0..items {
+        home.bill(5_000 + at, &dates);
+    }
+    let categories: Vec<_> = (0..210).map(|_| Some(CategoryId::new())).collect();
+    for at in 0..purchases {
+        let days = i64::try_from(at * 40 / purchases).unwrap() - 39;
+        let amount = 5_000 + i64::try_from(at * 37 % 4_000).unwrap();
+        home.pay("shop", amount, day(days));
+        let part = |category, amount_minor| PaymentPart {
+            category,
+            amount_minor,
+        };
+        let step = 1 + at / categories.len() % 100;
+        let filed = (0..others).map(|one| categories[(at + one * step) % categories.len()]);
+        let filed = filed.map(|category| part(category, 1));
+        let own = amount - i64::try_from(others).unwrap();
+        let category = Some(home.category);
+        let last = home.input.payments.last_mut().unwrap();
+        last.parts = std::iter::once(part(category, own)).chain(filed).collect();
+    }
+    home
+}
+
+/// What a token that may write the plan and file payments can make of a household.
+#[test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+fn purchases_split_over_ever_other_categories() {
+    for others in [0, 2, 49] {
+        let home = split(500, 20_000, others);
+        phases(&home);
+        let started = Instant::now();
+        std::hint::black_box(Bills::new(&home.input));
+        println!("split over {others} more: {:.1?}", started.elapsed());
     }
 }
 

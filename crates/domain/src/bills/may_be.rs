@@ -36,6 +36,8 @@ pub enum NotLinked {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
     pub transaction: TransactionId,
+    /// What of it is linked to nothing, above 0.
+    pub left_minor: i64,
     pub why: NotLinked,
 }
 

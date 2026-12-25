@@ -290,11 +290,14 @@ can't read the forecast.
 
 - `GET /api/v1/bills?state=open&item=&from=&to=`: the bills, paged, each item with a `revision`. The bills come by item and then by date,
   `to` leaves its own day out, and `next` is the cursor. Beside them each item of the page has what is said of it rather than of one date: its
-  `revision`, the payments refused for it and its links that count for nothing, with why. An item with such a link, or one that can't be read, is
-  on the first page even when none of its bills is listed.
+  `revision`, the payments refused for it and its links that count for nothing, with why. Of both
+  lists 20 are shown and the others counted. An item with such a link, one that can't be read and the item asked for are listed even when none of their
+  bills is: each then takes a bill's place on the page of its id, so `limit` bounds a page. A goal has no bills, so asking for one is a 404, as for an unknown item.
+  A payment that may be a bill's is shown with its amount and with what is `left` of it, and with whether somebody typed it in.
   The `revision` is a digest of all that is shown of the item and of every bill of it, on the page or not: a new candidate, a date that came and
   a bank's changed text move it too, since an answer may have rested on them. A name, a note and another item's bills don't.
-  `closed_by_agents` has what agents closed beyond what was paid, for 30 days. Whether a bill is held is said, and not yet how much of it, as covers
+  `closed_by_agents` has what agents closed beyond what was paid, for 30 days, from their stored answers: a bill that is gone since, as its item was
+  paused or changed, stays listed with why. Those of a deleted item go with it, and the audit log has them. Whether a bill is held is said, and not yet how much of it, as covers
   are divided by date only from step 9.
 - `PUT /api/v1/plan-items/{item}/bills`: answers for one item, all or nothing. It may name the `revision` it was
   decided on, and an agent must. If the bills have changed since, it is a 409 `conflict` and nothing is written.

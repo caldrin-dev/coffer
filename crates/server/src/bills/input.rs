@@ -9,7 +9,8 @@ use coffer_domain::bills::{
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
 use coffer_store::{
-    BillNameState, BillPauseRecord, BillPaymentRecord, ItemBills, PaymentRow, StoreError, StoreTx,
+    BillAnswerRecord, BillNameState, BillPauseRecord, BillPaymentRecord, ItemBills, PaymentRow,
+    StoreError, StoreTx,
 };
 use jiff::Span;
 use jiff::civil::Date;
@@ -21,9 +22,10 @@ pub(super) enum ReadItem {
     /// its payments.
     Failing {
         item: BillItem,
-        links: Vec<BillLink>,
+        links: Vec<BillPaymentRecord>,
         /// What a link that can't be read is of.
         paying: BTreeSet<TransactionId>,
+        answers: Vec<BillAnswerRecord>,
     },
 }
 
@@ -69,8 +71,9 @@ pub(super) async fn read_items(
                         paid_outside_from: None,
                         matching_failed: true,
                     },
-                    links: left.links.iter().map(BillPaymentRecord::link).collect(),
+                    links: left.links,
                     paying: left.paying,
+                    answers: left.answers,
                 }
             }
         });
