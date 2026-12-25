@@ -25214,7 +25214,7 @@
           "kept_for_bills": {
             "type": "integer",
             "format": "int32",
-            "description": "Transactions it would have changed and left as they are, since each pays a bill of which a\nmember said that what was paid was all of it, and filing it would open that bill again.\nOnly an agent's run leaves any: tell the member. A dry run counts them in `would_change`.",
+            "description": "Transactions it would have changed and left as they are, since each pays a bill of which a\nmember said that what was paid was all of it, and filing it would open that bill again.\nOnly an agent's run leaves any: tell the member.",
             "minimum": 0
           },
           "left_alone": {
@@ -25286,6 +25286,7 @@
           "would_categorize",
           "would_assign",
           "left_alone",
+          "kept_for_bills",
           "complete"
         ],
         "properties": {
@@ -25299,6 +25300,12 @@
           "complete": {
             "type": "boolean",
             "description": "Whether it read every open transaction. `false` past 20,000 of them: the counts then\ncover the oldest 20,000, and running the rule reaches them all."
+          },
+          "kept_for_bills": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions a run of yours would leave as they are, as its own `kept_for_bills` says, and\nthat are in no other count here. 0 for a token that can't run the rule.",
+            "minimum": 0
           },
           "left_alone": {
             "$ref": "#/components/schemas/RuleLeftAlone"
@@ -25595,7 +25602,8 @@
           "changed",
           "categorized",
           "assigned",
-          "reviewed"
+          "reviewed",
+          "kept_for_bills"
         ],
         "properties": {
           "assigned": {
@@ -25614,6 +25622,12 @@
             "type": "integer",
             "format": "int32",
             "description": "How many transactions it changed.",
+            "minimum": 0
+          },
+          "kept_for_bills": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many it left, because each pays a bill of which a member said that what was paid was all\nof it, and emptying it would open that bill again. Only an agent leaves any: tell the member.",
             "minimum": 0
           },
           "reviewed": {

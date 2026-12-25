@@ -3,12 +3,11 @@
 //! bill paid whoever closed it, and stay allowed.
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
-use coffer_domain::bills::BillLink;
 use coffer_domain::ids::{ConnectionId, ProviderAccountId};
 use coffer_server::sync::apply::{
     AccountBatch, Coverage, NormalizedTransaction, apply_account_batch,
 };
-use coffer_store::{NewConnection, ProviderAccountUpsert, WhyJudged};
+use coffer_store::{NewConnection, ProviderAccountUpsert};
 
 use super::*;
 
@@ -114,7 +113,7 @@ async fn lists(rent: &Rent, bank: &Bank, name: &str, on: Date, amount: i64) -> T
     tx.commit().await.unwrap();
     let new = every_id(rent).await;
     let mut new = new.difference(&before);
-    let listed = *new.next().expect("a transaction of its own");
+    let listed = *new.next().unwrap();
     assert_eq!(new.next(), None);
     listed
 }
@@ -183,7 +182,10 @@ async fn set_up(rent: &Rent, way: Way) -> (Method, String, Value) {
             let clothes = rent.world.expense("Clothes").await;
             let (world, goal) = (&rent.world, Value::Null);
             let typed = world.spend_linked(rent.checking, "2026-11-08", 1_000, clothes, &goal);
+            // Until it is filed it would pay the rent, so that is paused meanwhile.
+            rent.change(&json!({"active": false})).await;
             let typed: TransactionId = id(&typed.await);
+            rent.change(&json!({"active": true})).await;
             let bank = bank(rent).await;
             let same = lists(rent, &bank, "a", day, 1_000).await;
             lists(rent, &bank, "b", day, 1_000).await;
@@ -233,7 +235,7 @@ async fn set_up(rent: &Rent, way: Way) -> (Method, String, Value) {
             rent.world.admin_send(Method::PUT, uri, &body).await;
             rent.pay("2026-11-08", 1_100).await;
             let body = json!({"operations": [
-                {"item": rent.item, "revision": self::revision(rent).await, "approximate": false}
+                {"item": rent.item, "revision": self::revision(rent).await, "names": names, "approximate": false}
             ]});
             (Method::PUT, uri.to_owned(), body)
         }
@@ -311,7 +313,10 @@ async fn a_dry_run_leaves_the_payment_that_the_run_leaves() {
     let dry = read(&rent, &uri).await;
 
     assert_eq!(dry["kept_for_bills"], 1);
-    assert_eq!(dry["would_change"], dry["changes"].as_array().unwrap().len());
+    assert_eq!(
+        dry["would_change"],
+        dry["changes"].as_array().unwrap().len()
+    );
     let mut changes = dry["changes"].as_array().unwrap().iter();
     assert!(changes.any(|one| one["transaction"] == json!(other)));
     assert!(rent.stored().await == stored, "it writes nothing");
@@ -334,11 +339,13 @@ async fn a_dry_run_leaves_the_payment_that_the_run_leaves() {
 }
 
 /// A link outlasts that its payment is filed nowhere any more, so taking a rule back opens no bill
-/// by itself. If the matching has to judge that link again for another reason, it does: then the
-/// payment stays filed, and the others are emptied.
+/// by itself. Here the matching still has to judge that link again, as the name it rests on is gone:
+/// filed under the rent it pays that by its amount, and filed nowhere it may be the garage's. So
+/// the payment stays filed, and the others are emptied.
 #[tokio::test]
 async fn taking_a_rule_back_leaves_what_would_open_a_members_bill() {
     let rent = closed(true).await;
+    rent.confirm_name().await;
     add_garage(&rent).await;
     let day = date(2026, 11, 8);
     let later = rent.insert(rent.checking, day, -1_000, "Purchase").await;
@@ -347,11 +354,7 @@ async fn taking_a_rule_back_leaves_what_would_open_a_members_bill() {
     assert_eq!(rent.status(NOVEMBER).await, "paid");
     let store = &rent.world.server.store;
     let mut tx = store.begin().await.unwrap();
-    let link = BillLink {
-        transaction: later,
-        ..rent.stored().await.payments.iter().find(|one| one.transaction == later).unwrap().link()
-    };
-    tx.judge_link_again(&link, Some(WhyJudged::Itself))
+    tx.delete_bill_name(id(&rent.item), &rent.name().name)
         .await
         .unwrap();
     let now = rent.world.server.clock.now();

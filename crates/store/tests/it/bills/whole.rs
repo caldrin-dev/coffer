@@ -292,7 +292,7 @@ async fn a_refused_write_is_refused_again() {
             panic!("it opens a bill");
         };
         assert!(opened.are_paid_by(closed.paid[1]) && !opened.are_paid_by(closed.paid[0]));
-        assert!(store.bill_records().await.unwrap() == before);
+        assert_eq!(store.bill_records().await.unwrap(), before);
     }
 }
 
