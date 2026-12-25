@@ -3,14 +3,13 @@
 use rmcp::model::JsonObject;
 use serde_json::Value;
 
-use super::words::WORDS;
+use super::words::words;
 
 /// `schema`, already on one line for each text, with what the table says for `tool`. A text no
 /// row names in full stays as it is.
 pub(super) fn worded(tool: &str, mut schema: JsonObject) -> JsonObject {
     each_text(&mut schema, tool, &mut |place, text| {
-        WORDS
-            .iter()
+        words()
             .find(|(places, document, _)| {
                 *document == text && places.split_whitespace().any(|named| named == place)
             })

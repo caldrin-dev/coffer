@@ -121,6 +121,7 @@ fn sample_of_the_household() -> Vec<(&'static str, Value, String)> {
             "/api/v1/needs-a-look".to_owned(),
         ),
         ("list_covers", json!({}), "/api/v1/covers".to_owned()),
+        ("list_buyers", json!({}), "/api/v1/buyers".to_owned()),
         ("get_future", json!({}), "/api/v1/future".to_owned()),
         (
             "get_plan_vs_actual",

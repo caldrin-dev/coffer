@@ -86,7 +86,19 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
         case.arguments[argument].clone()
     };
     let of_revision = async |id: Value| revision(&household, id.as_str().unwrap()).await;
+    let bills = super::bills::bill_cases(&household).await;
+    let of_bill = |name: &str, argument: &str| {
+        let case = bills.iter().find(|case| case.tool == name).unwrap();
+        case.arguments[argument].clone()
+    };
     let ids = BTreeMap::from([
+        ("<item of the bill>", of_bill("answer_bills", "item_id")),
+        ("<the item's revision>", of_bill("answer_bills", "revision")),
+        ("<the name's candidate>", of_bill("set_buyer", "candidate")),
+        (
+            "<the card's id>",
+            of_bill("set_account_holders", "account_id"),
+        ),
         ("<transaction id>", json!(household.transaction)),
         ("<revision>", read["revision"].clone()),
         ("<member id>", json!(household.member)),

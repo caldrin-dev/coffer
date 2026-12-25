@@ -1,4 +1,7 @@
-//! `/api/v1/bills`: what became of each bill of the plan.
+//! `/api/v1/bills`: what became of each bill of the plan. [`compact`] is the short view of the
+//! listing.
+
+mod compact;
 
 use axum::Json;
 use axum::extract::State;
@@ -7,12 +10,14 @@ use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
+use self::compact::ViewedBills;
 use super::extract::TypedQuery;
 use super::openapi::tags;
+use super::transactions::compact::AnswerView;
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::problem::{CommonProblems, Problem};
-use crate::ledger::bills::{BillFilter, BillPage, BillStatus};
+use crate::ledger::bills::{BillFilter, BillStatus};
 
 /// Which bills to list.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -33,6 +38,8 @@ pub struct BillListQuery {
     /// The most bills to return, clamped to 1 to 200; 50 by default.
     #[param(minimum = 0)]
     pub limit: Option<u32>,
+    #[param(schema_with = compact::page_view)]
+    view: Option<AnswerView>,
 }
 
 /// The bills.
@@ -74,7 +81,7 @@ pub struct BillListQuery {
     security(("bearer" = [])),
     params(BillListQuery),
     responses(
-        (status = 200, description = "A page of bills.", body = BillPage),
+        (status = 200, description = "A page of bills.", body = ViewedBills),
         CommonProblems,
     ),
 )]
@@ -82,7 +89,7 @@ pub(super) async fn list(
     State(state): State<AppState>,
     ApiActor(actor): ApiActor,
     TypedQuery(query): TypedQuery<BillListQuery>,
-) -> Result<Json<BillPage>, Problem> {
+) -> Result<Json<ViewedBills>, Problem> {
     let filter = BillFilter {
         state: query.state,
         item: query.item,
@@ -91,5 +98,6 @@ pub(super) async fn list(
         after: query.after,
         limit: query.limit,
     };
-    Ok(Json(state.ledger.list_bills(&actor, &filter).await?))
+    let page = state.ledger.list_bills(&actor, &filter).await?;
+    Ok(Json(compact::viewed(page, query.view.unwrap_or_default())))
 }
