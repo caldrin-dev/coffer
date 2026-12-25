@@ -78,8 +78,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
   the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
-  `sources.rs`, the one place a record gets another transaction, puts it, and the trigger of migration 0057 hands a
-  hold's to its posted record),
+  `sources.rs`, the one place a record gets another transaction, puts it, and `delete_source` there
+  hands a hold's to the record its caller says replaced it),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
@@ -203,7 +203,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   lost and which pending records an answer may remove); the
   provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
   record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
-  held one in its place; `apply/rejoining.rs` puts held records back at a bind;
+  held one in its place; `apply/removing.rs` removes what a bank no longer lists, and knows which record
+  replaced a hold; `apply/rejoining.rs` puts held records back at a bind;
   `apply/retiring.rs` ends the open holds of a removed connection, and of a provider account
   dismissed or unbound with its history kept;
   `apply/relisted.rs` asks about a posted record a bank lists again under a new id;
