@@ -325,6 +325,10 @@ pub(super) async fn ensure_not_removed(
     connection: ConnectionId,
 ) -> Result<ConnectionRecord, SyncError> {
     let record = tx.get_connection(connection).await?;
+    // What statements feed is no connection to whoever manages those.
+    if record.provider == coffer_store::STATEMENT_PROVIDER {
+        return Err(SyncError::NotFound);
+    }
     if record.status == ConnectionStatus::Removed {
         return Err(SyncError::Conflict(CONNECTION_REMOVED));
     }

@@ -418,14 +418,21 @@ async fn match_eras(
     for link in &links {
         links_of.entry(link.transaction).or_default().push(*link);
     }
-    let payments = rows.into_iter().filter_map(|row| {
+    // As in the matching of every write, one that may be a duplicate goes on paying its bill, so that
+    // no second payment does. It takes no other bill meanwhile.
+    let mut marked = BTreeSet::new();
+    let payments = rows.into_iter().filter_map(|mut row| {
         let (id, posted_on) = (row.transaction, row.posted_on);
         let own = links_of.get(&id).map_or(&[][..], Vec::as_slice);
+        if !own.is_empty() && std::mem::take(&mut row.may_be_duplicate) {
+            marked.insert(id);
+        }
         Some((id, (posted_on, input::payments(vec![row], own).pop()?)))
     });
     let past = Matching {
         household,
         payments: payments.collect(),
+        marked,
         links,
         paid: BTreeSet::new(),
         held,
@@ -455,6 +462,8 @@ struct Matching<'a> {
     household: &'a Household,
     /// Each with the day it posted.
     payments: BTreeMap<TransactionId, (Date, BillPayment)>,
+    /// Those with a link that may be a duplicate, which take no other.
+    marked: BTreeSet<TransactionId>,
     /// The links there are. What they pay counts in every era.
     links: Vec<BillLink>,
     /// The bills that they pay whole today.
@@ -592,7 +601,8 @@ impl Matching<'_> {
         let mut elsewhere = transactions(links);
         elsewhere.retain(|one| !linked.contains(one));
         input.payments = self.payments_that(|id, posted_on| {
-            linked.contains(id) || posted_on <= era.day && !elsewhere.contains(id)
+            let is_free = !elsewhere.contains(id) && !self.marked.contains(id);
+            linked.contains(id) || posted_on <= era.day && is_free
         });
         input
     }

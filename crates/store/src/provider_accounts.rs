@@ -773,7 +773,7 @@ impl Store {
     }
 
     /// The provider accounts of `connection`, or of every connection, oldest
-    /// first.
+    /// first, without what statements feed (see [`Store::list_connections`]).
     ///
     /// # Errors
     ///
@@ -782,11 +782,15 @@ impl Store {
         &self,
         connection: Option<ConnectionId>,
     ) -> Result<Vec<ProviderAccountRecord>, StoreError> {
-        let mut query =
-            QueryBuilder::<Sqlite>::new(concat!("SELECT ", columns!(), " FROM provider_accounts"));
+        let mut query = QueryBuilder::<Sqlite>::new(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM provider_accounts WHERE connection_id NOT IN \
+             (SELECT id FROM connections WHERE provider = 'statement')"
+        ));
         if let Some(connection) = connection {
             query
-                .push(" WHERE connection_id = ")
+                .push(" AND connection_id = ")
                 .push_bind(connection.to_string());
         }
         query.push(" ORDER BY id");

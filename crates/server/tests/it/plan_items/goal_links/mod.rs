@@ -62,6 +62,7 @@ fn provider_record(id: &str, amount_minor: i64, pending: bool) -> NormalizedTran
         description: id.into(),
         payee: None,
         memo: None,
+        buyer: None,
         pending,
         replaces_provider_id: None,
         dating: None,

@@ -22,6 +22,12 @@ impl Print {
         &self.0
     }
 
+    /// `text` as a print takes a description: two that are the same here are the same wording.
+    #[must_use]
+    pub fn normalized(text: &str) -> String {
+        normalized(text)
+    }
+
     /// The id of the record of this print numbered `number`:
     /// `s1:<hex>:<number>`, at most 78 characters.
     #[must_use]

@@ -167,7 +167,8 @@ pub(crate) async fn accounts_in_scope<'e>(
 }
 
 /// Whether a live connection feeds `account`: a provider account bound to it is of a connection
-/// that isn't removed. One that fails or waits for a new login is live. The one place that
+/// that isn't removed. One that fails or waits for a new login is live. Statements a person
+/// shares are no live connection: purchases can still be entered by hand. The one place that
 /// decides it (spec §8.4).
 async fn is_linked<'e>(
     executor: impl SqliteExecutor<'e>,
@@ -176,7 +177,7 @@ async fn is_linked<'e>(
     let (linked,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM provider_accounts p \
              JOIN connections c ON c.id = p.connection_id \
-             WHERE p.account_id = ? AND c.status <> 'removed')",
+             WHERE p.account_id = ? AND c.status <> 'removed' AND c.provider <> 'statement')",
     )
     .bind(account.to_string())
     .fetch_one(executor)

@@ -30,7 +30,8 @@ fn expected(actor: &Actor, action: Action) -> Result<(), DenyReason> {
         Action::ReadHousehold
         | Action::ManageOwnPreferences
         | Action::WriteHousehold
-        | Action::ManageConnections => Ok(()),
+        | Action::ManageConnections
+        | Action::ImportStatements => Ok(()),
         Action::RemoveConnection { owner } if owner == actor.member => Ok(()),
         Action::RemoveConnection { .. } | Action::ManageHousehold => needs_admin,
         // Never the app's, whatever its member's role: these stay on coffer's own pages.
@@ -62,6 +63,7 @@ fn an_app_session_does_what_its_member_may_less_credentials_and_members() {
             },
             Action::WriteHousehold,
             Action::ManageConnections,
+            Action::ImportStatements,
             Action::RemoveConnection {
                 owner: actor.member,
             },

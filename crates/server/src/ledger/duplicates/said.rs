@@ -25,8 +25,7 @@ const MERGE_SAID_UNREAD: &str = "somebody said which bill the duplicate paid, or
      can't discard it: ask a member to merge them";
 
 /// Whether merging `duplicate` into `target` drops or cuts what somebody said of its bills, which
-/// then has to be agreed to. `takes_fields` is whether the one kept shows the duplicate's amount
-/// from then on.
+/// then has to be agreed to. `will_show_minor` is the amount the one kept shows from then on.
 ///
 /// # Errors
 ///
@@ -36,10 +35,9 @@ pub(super) async fn is_cut(
     actor: &Actor,
     access: &AccountAccess,
     (target, duplicate): (&TransactionRecord, &TransactionRecord),
-    takes_fields: bool,
+    will_show_minor: i64,
 ) -> Result<bool, LedgerError> {
-    let will_show = if takes_fields { duplicate } else { target };
-    let pays = will_show.amount_minor.saturating_neg();
+    let pays = will_show_minor.saturating_neg();
     let own = SaidOfBills::read(tx, target.id).await?;
     let said = SaidOfBills::read(tx, duplicate.id).await?;
     let Some(lost) = said.beside(&own, pays).lost else {

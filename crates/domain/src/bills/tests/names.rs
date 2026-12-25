@@ -79,6 +79,12 @@ fn a_name_needs_a_word_of_three_letters() {
 }
 
 #[test]
+fn a_payments_names_are_its_words_of_three_letters_folded() {
+    let payment = PaymentWords::new(None, Some("Le CAFÉ-Bar 24h, H&M"));
+    assert_eq!(payment.names().collect::<Vec<_>>(), ["bar", "cafe"]);
+}
+
+#[test]
 fn the_common_words_count_the_items_payments_and_the_others() {
     let mut home = Home::on(date(2026, 12, 20));
     let dates = [date(2026, 10, 5), date(2026, 11, 5), date(2026, 12, 5)];
