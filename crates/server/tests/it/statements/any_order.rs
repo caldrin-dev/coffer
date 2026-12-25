@@ -17,7 +17,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::ids::{CategoryId, ProviderAccountId, StatementOperationId, TransactionId};
+use coffer_domain::ids::{
+    CategoryId, ProviderAccountId, SourceRecordId, StatementOperationId, TransactionId,
+};
 use coffer_domain::transactions::{Notes, ReviewStatus};
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 use coffer_server::sync::SyncError;
@@ -59,13 +61,6 @@ fn done_to(one: &TransactionRecord) -> impl PartialEq + use<> {
         categories,
         payee,
     )
-}
-
-/// When the line it shows came.
-fn came(one: &TransactionRecord) -> impl Ord + use<> {
-    let records = one.sources.iter();
-    let came = records.map(|one| (one.last_seen_at, one.fields.posted_on, one.id));
-    came.max()
 }
 
 /// The number of the line it shows among equal ones: a file that has so many lists it.
@@ -122,10 +117,41 @@ struct Story<'w> {
     asked: BTreeSet<TransactionId>,
     /// The pairs that the person dismissed.
     apart: BTreeSet<Pair>,
+    /// Which file brought each record, as the person shared them: the clock may say otherwise.
+    came: BTreeMap<SourceRecordId, usize>,
     happened: Happened,
 }
 
 impl Story<'_> {
+    /// Notes that the records of `all` that weren't there came last.
+    fn note_what_came(&mut self, all: &Purchases) {
+        let last = self.came.values().max().map_or(0, |last| last + 1);
+        for record in all.values().flat_map(|one| &one.sources) {
+            self.came.entry(record.id).or_insert(last);
+        }
+    }
+
+    /// When the last line of `one` came, if it has any.
+    fn came(&self, one: &TransactionRecord) -> Option<usize> {
+        let records = one.sources.iter();
+        records.map(|record| self.came[&record.id]).max()
+    }
+
+    /// The two in the order in which their last lines came. One file brought no more than one.
+    fn in_order<'t>(
+        &self,
+        one: &'t TransactionRecord,
+        other: &'t TransactionRecord,
+    ) -> [&'t TransactionRecord; 2] {
+        let (its, others) = (self.came(one), self.came(other));
+        assert!(its != others, "one file brought both");
+        if its < others {
+            [one, other]
+        } else {
+            [other, one]
+        }
+    }
+
     /// The purchases that hold a line.
     async fn all(&self, card: usize) -> Purchases {
         let all = self.world.purchases(self.cards[card].account).await;
@@ -177,6 +203,7 @@ impl Story<'_> {
         let pays = plan::links(world).await;
         assert!(pays.is_superset(&paid), "an import takes a payment off");
         let after = self.all(card).await;
+        self.note_what_came(&after);
         assert!(self.all(1 - card).await == others, "another card changed");
         for (id, old) in &before {
             let same = after.get(id).is_some_and(|one| itself(one) == itself(old));
@@ -300,11 +327,6 @@ impl Story<'_> {
                 return meant.versions.contains(&says(line));
             }
         }
-        let (old, new) = if came(one) < came(two) {
-            (says(one), says(two))
-        } else {
-            (says(two), says(one))
-        };
         // One file listed both, whichever of several equal ones the bank meant.
         let side_by_side = its.files.iter().any(|listed| {
             [one, two].into_iter().all(|one| {
@@ -312,7 +334,11 @@ impl Story<'_> {
                 lines.count() >= number(one)
             })
         });
-        !side_by_side && its.corrected(&old, &new) && showing(all, &old) > its.told_of(&old)
+        if side_by_side {
+            return false;
+        }
+        let [old, new] = self.in_order(one, two).map(says);
+        its.corrected(&old, &new) && showing(all, &old) > its.told_of(&old)
     }
 
     /// Merges two that are one, whichever way loses nothing. Only two that were both worked on
@@ -331,7 +357,7 @@ impl Story<'_> {
                 (gone, kept)
             };
             let merged = self.world.one(merged.id).await;
-            let last = if came(one) < came(other) { other } else { one };
+            let [_, last] = self.in_order(one, other);
             assert!(says(&merged) == says(last), "it shows another line");
             assert!(done_to(&merged) == done_to(stays), "a merge lost something");
             let sides = (stays.id, goes.id);
@@ -548,10 +574,19 @@ async fn live(seed: u64) -> Happened {
         entered: BTreeMap::new(),
         asked: BTreeSet::new(),
         apart: BTreeSet::new(),
+        came: BTreeMap::new(),
         happened: Happened::default(),
     };
+    for card in [0, 1] {
+        let first = story.all(card).await;
+        story.note_what_came(&first);
+    }
+    // The clock goes on, stands still or goes back a minute: none of it says what came last.
+    let mut clock = Chance(!seed);
     for _ in 0..STEPS {
-        world.server.clock.advance(SignedDuration::from_mins(1));
+        let minutes = i64::try_from(clock.below(3)).unwrap() - 1;
+        let by = SignedDuration::from_mins(minutes);
+        world.server.clock.advance(by);
         story.step(&mut chance).await;
     }
     // Every file again, in another order: all of it is there.

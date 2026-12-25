@@ -674,6 +674,14 @@
   browser or in the phone app (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
   account it is compared with is bounded too, since an import holds the write lock. Each import is audited, and so is a
   known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
+  **What a preview and a receipt tell** is counts, the ids of purchases of that card (those merged that may be two, those listed only as
+  they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.
+  Both go only to who may import, who reads every account anyway. No log line holds any of it but the ids of the import and the
+  account and two counts.
+- **Which statement line came last goes by a number,** given to each import under the write lock, one more than the last, and
+  not by a clock. So a clock that is wrong or set back can't make a merge show an amount that was corrected since. The number
+  tells how many imports there were and nothing else. An agent with the `review` area can merge a pair that coffer
+  flagged, and the purchase then shows the later line's amount; un-merging takes that back, and both are audited.
 
 ## Accepted residual risks
 

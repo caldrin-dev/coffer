@@ -537,6 +537,7 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
 - **What somebody linked holds under every earlier plan.** A bill whose links pay it whole today takes no other payment. One they
   pay in part takes, under an earlier plan, at most its rest in that plan's currency, and nothing when a link is in another
   currency. The plan of today then reads a bill still open as on any write.
+- **What a possible duplicate paid stays paid here too** (§7): while it is flagged its link holds the bill, and it takes no other.
 - The household then sees one question for each item with a bill open in the last two months, and the form for names.
 - Downgrading needs the backup taken before.
 
