@@ -163,8 +163,9 @@ places 25, the tool 30 from its start as today, and 5 to answer.
 
 ## 7. Every route in a class
 The class is an argument of the function that adds a route, one for each method, and axum's own function is refused by a
-lint elsewhere. A test compares the table with the OpenAPI document (83 operations), the pages and the tools. The size of
-a body is a separate setting, since a tool that only reads still arrives in a POST.
+lint elsewhere in the server's library. A test names every route under its class and compares that with the server, the
+OpenAPI document (88 operations) and the tools. The size of a body is a separate setting, since a tool that only reads
+still arrives in a POST.
 
 | Class | Takes, after the entry |
 |---|---|
@@ -174,21 +175,25 @@ a body is a separate setting, since a tool that only reads still arrives in a PO
 | **Write with a report** | The write turn and everything a Report takes |
 | **Long** | A running place. Not the write turn: each batch waits in the write line, and other writes go between |
 | **Provider** | A provider place, where it changes a connection. No running place, since it may wait minutes for a bank |
+| **Per tool** | `/mcp` alone: nothing of its own beyond the entry, and each call of a tool takes its operation's class |
 | **Open** | Not even an entry |
 
 A **GET is Read and anything else Write**, but for these:
 
 | Class | API operations | Pages |
 |---|---|---|
-| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
+| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
 | Write with a report | `createCover`: it works out the month's buckets under the write lock | none |
 | Long | `applyRule`, `undoRule` | POST `/rules/{id}/apply`, `/rules/{id}/undo` |
 | Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |
 | Provider, without | none | GET `/connections/plaid/new`, `/connections/{id}/plaid/reconnect`: they ask Plaid for a link token, under Plaid's budget |
-| Open | `getOpenApi` | `/login`, `/auth/login/*`, `/setup/*`, `/invite/*`, `/auth/enroll/*`, `/logout`, `/healthz`, `/static/*`, `/favicon.ico`, `/browser-reports` |
+| Per tool | none | POST `/mcp` |
+| Open | `getOpenApi`, `getServer`, `createAppSession`, `endAppSession` | `/login`, `/auth/login/*`, `/app/sign-in`, `/auth/app/*`, `/setup/*`, `/invite/*`, `/auth/enroll/*`, `/logout`, `/healthz`, `/static/*`, `/favicon.ico`, `/browser-reports` |
 
 - **Open isn't free.** `/login` reads the household's look, `/healthz` asks the database, signing in and out write.
-  They are bounded by the 256 connections. Signing out is there because ending access must never be refused.
+  They are bounded by the 256 connections. Signing out, the app's (`endAppSession`) too, is there because ending
+  access must never be refused. `createAppSession` takes no credential, being how the app signs in, and `getServer`
+  answers a fixed text without one.
 - **`syncConnection` and `/connections/{id}/forget` are Writes:** neither asks a provider.
 - **`HEAD`** has the class of its GET. An unknown path or method is Open and its body isn't read.
 - **`/mcp`** takes an entry once the token is checked. Connecting and listing tools take nothing more.

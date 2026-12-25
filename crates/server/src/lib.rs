@@ -1,5 +1,8 @@
 //! coffer server: configuration, secrets, passkey identity and token handling.
 
+// No route without its class (`clippy.toml`, `http/routes.rs`).
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 // `testkit` lets a passkey check be assumed passed (`auth::Check::AssumedForTests`), so a
 // build without debug assertions, as every release is, must not have it.
 #[cfg(all(feature = "testkit", not(debug_assertions)))]

@@ -3,10 +3,9 @@
 
 use std::str::FromStr as _;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::extract::{Path, State};
 use axum::response::Redirect;
-use axum::routing::post;
 use coffer_domain::ids::AppSessionId;
 use coffer_store::AppSessionRecord;
 use maud::{Markup, html};
@@ -16,10 +15,10 @@ use crate::http::AppState;
 use crate::http::pages::layout::csrf_field;
 use crate::http::pages::{PageError, PageForm, PageSession};
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/account/apps/{id}/end", post(end))
-        .route("/account/apps/end", post(end_all))
+pub(super) fn routes() -> Routes {
+    Routes::new()
+        .route("/account/apps/{id}/end", post(Class::Write, end))
+        .route("/account/apps/end", post(Class::Write, end_all))
 }
 
 pub(super) fn card(apps: &[AppSessionRecord], csrf: &str) -> Markup {

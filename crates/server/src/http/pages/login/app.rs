@@ -4,12 +4,12 @@
 
 use std::str::FromStr as _;
 
+use crate::http::routes::{Class, Routes, get, post};
+use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use coffer_domain::identity::Username;
 use maud::html;
 use serde::Deserialize;
@@ -26,11 +26,11 @@ use crate::http::problem::{Problem, ProblemCode};
 /// nothing about which app opened it, since any app's sign-in sheet can add it.
 const BEGIN_HEADER: &str = "X-Coffer-App";
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/app/sign-in", get(sign_in_page))
-        .route("/auth/app/begin", post(begin))
-        .route("/auth/app/finish", post(finish))
+pub(super) fn routes() -> Routes {
+    Routes::new()
+        .route("/app/sign-in", get(Class::Open, sign_in_page))
+        .route("/auth/app/begin", post(Class::Open, begin))
+        .route("/auth/app/finish", post(Class::Open, finish))
 }
 
 /// Unknown and repeated fields are refused.
