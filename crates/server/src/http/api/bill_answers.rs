@@ -55,8 +55,11 @@ pub struct BillPath {
                    `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` \
                    closes a bill paid in part, `paid_another_way` and `skipped` close one that \
                    payments didn't, and `still_owed` holds one until it is paid and, if payments \
-                   closed it, says that they aren't the item's. What isn't sent stays as it is, and \
-                   what is said already writes nothing.\n\n\
+                   closed it, says that they aren't the item's. `still_owed` also takes back the \
+                   settlement of the bill's month. What isn't sent stays as it is, and what is \
+                   said already writes nothing. If a bill you answer wouldn't be as you say with \
+                   all that the request says, it is a 409 `conflict` that says why, and nothing is \
+                   written.\n\n\
                    *Who says it.* A member's word stands above an agent's. An agent can't change \
                    or take back a link, an answer or a refusal that a member gave themselves: 409 \
                    `answered_by_member`. What an agent closes beyond what was paid counts at once \

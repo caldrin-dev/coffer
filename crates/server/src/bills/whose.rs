@@ -6,6 +6,7 @@
 //! [`Speaker`] weighs one word against another. [`MembersWords`] holds all that members said of an
 //! item's bills against what a change of plan left of it, so it needn't know what the change did.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use coffer_domain::bills::{BillSaid, BillState, Weight};
@@ -16,6 +17,7 @@ use coffer_store::{BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, S
 use jiff::civil::Date;
 
 use super::kept::Standing;
+use super::naming::BillsStanding;
 use crate::http::problem::ProblemCode;
 use crate::ledger::{LedgerError, PartedBill};
 
@@ -116,16 +118,24 @@ pub(super) struct MembersWords {
     links: Vec<BillPaymentRecord>,
     /// Each with the state of its bill, if there was one on its date.
     answers: Vec<(BillAnswerRecord, Option<BillState>)>,
-    was_active: bool,
+    /// The dates of the bills they said are still owed that are open by the payments that count now,
+    /// so money is held for them.
+    held: BTreeSet<Date>,
 }
 
 impl MembersWords {
-    /// What stands in the way of `speaker`: nothing does of a member.
-    pub(super) fn before(speaker: Speaker, bills: &ItemBills, standing: &Standing) -> Self {
+    /// What stands in the way of `speaker`: nothing does of a member. `standing` is how the bills
+    /// stand by all that was paid, and `now` by what counts now. A payment that is a transfer for a
+    /// time still says that its bill was paid, but the money is held again.
+    pub(super) fn before(
+        speaker: Speaker,
+        bills: &ItemBills,
+        (standing, now): (&Standing, &BillsStanding),
+    ) -> Self {
         let mut words = Self {
             links: Vec::new(),
             answers: Vec::new(),
-            was_active: bills.item.active,
+            held: BTreeSet::new(),
         };
         if speaker.is_member() {
             return words;
@@ -136,6 +146,10 @@ impl MembersWords {
         let answers = answers.filter(|one| is_a_members(one.by));
         let answers = answers.map(|one| (one, standing.state(one.answer.bill.on)));
         words.answers = answers.collect();
+        let owed = words.answers.iter().map(|(one, _)| one.answer);
+        let owed = owed.filter(|one| one.said == BillSaid::StillOwed);
+        let held = owed.map(|one| one.bill.on).filter(|on| now.is_open(*on));
+        words.held = held.collect();
         words
     }
 
@@ -169,8 +183,8 @@ impl MembersWords {
 
     /// Whether each still stands, now that the item is as in `after` and its bills as in `standing`.
     /// A bill's day may have changed, to the one that `went` says, and all that is said of it goes
-    /// along. What a member's answer closed is closed still, and what they said is owed is owed: a
-    /// pause would free the money that is held for it.
+    /// along. What a member's answer closed is closed still, and what they said is owed and is held
+    /// `now` is held: a pause would free it.
     ///
     /// # Errors
     ///
@@ -178,7 +192,7 @@ impl MembersWords {
     pub(super) fn still_stand(
         &self,
         after: &ItemBills,
-        standing: &Standing,
+        (standing, now): (&Standing, &BillsStanding),
         went: impl Fn(Date) -> Date,
     ) -> Result<(), LedgerError> {
         for one in &self.links {
@@ -188,14 +202,14 @@ impl MembersWords {
                 return Err(in_the_way(About::Payment(one.transaction)));
             }
         }
-        let is_paused = self.was_active && !after.item.active;
         for (one, state) in &self.answers {
             let mut moved = *one;
             moved.answer.bill.on = went(one.answer.bill.on);
             let stands = after.records.answers.contains(&moved);
             let is_same = state.is_none() || standing.state(moved.answer.bill.on) == *state;
-            let is_held = one.answer.said == BillSaid::StillOwed && *state == Some(BillState::Open);
-            if !stands || !is_same || is_paused && is_held {
+            let was_held = self.held.contains(&one.answer.bill.on);
+            let is_freed = was_held && !now.is_open(moved.answer.bill.on);
+            if !stands || !is_same || is_freed {
                 return Err(in_the_way(About::Bill(one.answer.bill.on)));
             }
         }

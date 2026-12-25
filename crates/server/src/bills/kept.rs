@@ -16,6 +16,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use super::input;
+use super::naming::BillsStanding;
 use super::whose::{MembersWords, Speaker};
 use crate::ledger::{LedgerError, PartedBill};
 
@@ -230,13 +231,17 @@ impl PlanBefore {
         let after = tx.item_bills(self.bills.item.id, self.month).await?;
         let dates = every_date(&after, self.day);
         let places = Places::between((&self.bills, &self.dates), (&after, &dates), self.day);
-        let words = MembersWords::before(speaker, &self.bills, &self.standing);
+        // No link has changed yet, so the item as it was has its bills as they were.
+        let counted = BillsStanding::read(tx, &self.bills, self.day).await?;
+        let words = MembersWords::before(speaker, &self.bills, (&self.standing, &counted));
         let kept = self.keep_beside(tx, now, (&after, &dates, &places), changes);
         let changes = kept.await.map_err(|error| words.explain(error))?;
         if !words.is_empty() {
             let after = tx.item_bills(self.bills.item.id, self.month).await?;
             let standing = Standing::read(tx, &after, &dates, self.day).await?;
-            words.still_stand(&after, &standing, |on| places.of(on).unwrap_or(on))?;
+            let counted = BillsStanding::read(tx, &after, self.day).await?;
+            let went = |on| places.of(on).unwrap_or(on);
+            words.still_stand(&after, (&standing, &counted), went)?;
         }
         Ok(changes)
     }

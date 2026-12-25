@@ -1400,7 +1400,9 @@ Say only what the household told you or the payments show, never what a payment'
 - 409 `conflict` with a stale `revision`: the bills changed. Read them again and decide again, also after a lost answer.
 - 409 `conflict` naming dates: the payment of a bill you call `still_owed` pays those bills of the item too. If it isn't the item's at all, name it in
   `not_paid_by`; otherwise take back what was said of this one bill, then say `still_owed` again.
-- 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is.
+- 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is. At most 5 are named and the others counted.
+- 409 `conflict` saying that a bill wouldn't be as you say: with all that you sent, it would be paid by another payment, or nothing would have paid it. `detail` says
+  what to send instead.
 - 409 `conflict` naming bills that have the payment already: somebody linked it to them. Send at most what is left, if any is, or take back what was
   said of those bills first.
 - 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in

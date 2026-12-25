@@ -3,11 +3,18 @@
 //! skipped, it is still owed.
 //!
 //! An agent may say all that a member may, but never changes a member's own link, answer or
-//! refusal: `writer.rs` sees to that. Every write is decided on the bills as they stand under the
-//! write lock, has coffer match the payments again, and answers with the bills as they stand then,
-//! all in one transaction.
+//! refusal: `writer.rs` sees to that. Every write is decided on the bills as the request finds them
+//! under the write lock, has coffer match the payments again, and answers with the bills as they
+//! stand then, all in one transaction. `outcome.rs` first holds those against what the request says:
+//! if one isn't so, nothing is written.
 
+mod answers;
+mod links;
+mod outcome;
+mod payments;
+mod refused;
 mod writer;
+mod written;
 
 use std::collections::BTreeSet;
 
@@ -26,6 +33,7 @@ use super::{Ledger, LedgerError, audit};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
+use outcome::Outcome;
 use writer::Writer;
 
 /// The most that one request says.
@@ -68,7 +76,8 @@ pub struct BillAnswerInput {
     pub due_on: Date,
     /// `paid_in_full`: what was paid of it was all of it. `paid_another_way`: it was paid where
     /// coffer can't see. `skipped`: it won't be paid. `still_owed`: it is owed whatever coffer
-    /// thinks, so the payments that closed it aren't this item's.
+    /// thinks, so the payments that closed it aren't this item's, and its month isn't settled any
+    /// more.
     pub said: BillSaid,
 }
 
@@ -197,31 +206,34 @@ impl Ledger {
             return Err(conflict(CHANGED));
         }
 
-        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, records).await?;
+        let found = (&stored, records);
+        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, found).await?;
         writer.write_payments(asked, &stored, today).await?;
         let new = writer.clear_answers(&asked.answers).await?;
         let mut before = None;
         // Which payments may be a bill's own rests on every bill, so they are worked out again. For
-        // any other answer the writer knows what this very request leaves of the bill.
-        let mut said = new.iter().map(|one| one.asked.said);
+        // any other answer the writer goes by the bill as this request found it.
+        let mut said = new.iter().map(|one| one.said);
         if said.any(|said| said == BillSaid::PaidAnotherWay) && !writer.written.is_empty() {
             let (first, now) = stored.again(writer.tx, month).await?;
             before = Some(first);
             stored = now;
         }
         for one in new {
-            let bill = stored.bills.get(writer.bill(one.asked.due_on));
+            let bill = stored.bills.get(writer.bill(one.due_on));
             let bill = bill.ok_or(LedgerError::Invalid(NO_BILL))?;
             writer.answer(one, bill).await?;
         }
-        let written = writer.written;
+        let (written, outcome) = writer.done(&asked.answers);
         if written.is_empty() {
+            outcome.check(&stored.bills)?;
             return Ok(shown);
         }
         let action = "bills.answer";
         let changes = written.changes();
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
-        matched(tx, item, &named, (stored, before), month).await
+        let read = (stored, before);
+        matched(tx, item, &named, read, month, Some(&outcome)).await
     }
 
     /// Takes back what was said of `item`'s bill of `on`, and has its payments matched again. With
@@ -247,7 +259,8 @@ impl Ledger {
         let month = month_of(today)?;
         let (stored, records) = read(&mut tx, item, today, month).await?;
         let named = BTreeSet::from([on]);
-        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, records).await?;
+        let found = (&stored, records);
+        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, found).await?;
         writer.take_back(on).await?;
         let written = writer.written;
         if written.is_empty() {
@@ -256,22 +269,27 @@ impl Ledger {
         let action = "bills.take_back";
         let changes = written.changes();
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
-        matched(tx, item, &named, (stored, None), month).await
+        matched(tx, item, &named, (stored, None), month, None).await
     }
 }
 
 /// Matches the payments again, and gives the item as it is once that is committed, with its bills
 /// of the `named` dates and every bill that became something else. `stored` is the bills as they
-/// were read last, and `before` as the request found them, unless that is the same.
+/// were read last, and `before` as the request found them, unless that is the same. Nothing is
+/// committed if the bills aren't as `outcome` says.
 async fn matched(
     mut tx: StoreTx,
     item: PlannedItemId,
     named: &BTreeSet<Date>,
     (stored, before): (StoredBills, Option<Bills>),
     month: CalendarMonth,
+    outcome: Option<&Outcome<'_>>,
 ) -> Result<ItemBillsView, LedgerError> {
     tx.match_bills().await?;
     let (last, stored) = stored.again(&mut tx, month).await?;
+    if let Some(outcome) = outcome {
+        outcome.check(&stored.bills)?;
+    }
     let before = before.unwrap_or(last);
     let shown = item_as_shown(&stored, item, named, Some(&before))?;
     tx.commit().await?;

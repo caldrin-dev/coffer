@@ -2,6 +2,8 @@
 //! linked by hand beside others, a settled month, a refund, and what a merge or a member's word
 //! leaves of it.
 
+mod together;
+
 use coffer_domain::plan::SettlementKind;
 
 use super::*;
@@ -72,6 +74,11 @@ impl Rent {
     }
 
     async fn is_approximate(&self, approximate: bool) {
+        assert_eq!(self.marks(approximate).await, 200);
+    }
+
+    /// What an agent that marks the rent approximate, or takes that back, is answered.
+    async fn marks(&self, approximate: bool) -> StatusCode {
         let names = read(self, "/api/v1/bill-names").await;
         let mut of = names["items"].as_array().unwrap().iter();
         let of = of.find(|one| one["item"] == self.item).unwrap();
@@ -82,8 +89,9 @@ impl Rent {
         let has: Vec<Value> = has.collect();
         let body = json!({"operations": [{"item": self.item, "revision": of["revision"],
             "names": has, "approximate": approximate}]});
-        let uri = "/api/v1/bill-names";
-        self.world.admin_send(Method::PUT, uri, &body).await;
+        let (uri, admin) = ("/api/v1/bill-names", &self.world.admin);
+        let sent = self.world.send(Method::PUT, uri, admin, Some(&body));
+        sent.await.0
     }
 }
 

@@ -154,6 +154,11 @@ impl BillsStanding {
         Ok(Self(bills.collect()))
     }
 
+    /// Whether there is a bill on that day that nothing closed.
+    pub(super) fn is_open(&self, on: Date) -> bool {
+        self.0.get(&on).is_some_and(is_open)
+    }
+
     /// The days of the bills that were paid before and are open now.
     pub(crate) fn opened_since(&self, before: &Self) -> Vec<Date> {
         let was_paid = before.0.iter();
