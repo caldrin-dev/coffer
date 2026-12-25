@@ -44,6 +44,7 @@ use crate::egress::{Egress, HostAllowList};
 use crate::fx::FxService;
 use crate::http::idempotency::RequestHasher;
 use crate::ledger::Ledger;
+use crate::places::Places;
 use crate::secrets::ServerKey;
 use crate::sync::engine::{FETCH_DEADLINE, SyncService};
 use crate::sync::plaid::client::PlaidClient;
@@ -121,6 +122,8 @@ pub struct TestServer {
     pub vault: Arc<CredentialVault>,
     /// The sync engine, over the providers registered so far.
     pub sync: Arc<SyncService>,
+    /// The places requests run in, the same for every router made of this server.
+    pub places: Arc<Places>,
     registry: ProviderRegistry,
     fetch_deadline: Duration,
     _dir: Option<TempDir>,
@@ -386,6 +389,7 @@ impl TestServer {
             ledger,
             vault,
             sync,
+            places: Arc::default(),
             registry,
             fetch_deadline: FETCH_DEADLINE,
             _dir: dir,
@@ -410,6 +414,7 @@ impl TestServer {
                 None,
             )),
             idempotency: Arc::new(RequestHasher::new(&self.key)),
+            places: Arc::clone(&self.places),
             store: self.store.clone(),
             config: self.config.clone(),
             clock: Arc::clone(&self.services_clock),

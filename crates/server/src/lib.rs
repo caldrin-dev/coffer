@@ -21,6 +21,7 @@ pub mod household_time;
 pub mod http;
 pub mod ledger;
 pub mod listener;
+pub mod places;
 pub mod secrets;
 pub mod statement;
 pub mod sync;

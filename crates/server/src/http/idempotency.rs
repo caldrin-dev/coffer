@@ -32,6 +32,7 @@ use zeroize::Zeroizing;
 use super::AppState;
 use super::problem::{Problem, ProblemCode};
 use crate::auth::AuthError;
+use crate::places::{Kept, kept};
 use crate::secrets::ServerKey;
 use crate::tasks::{Panicked, run_apart};
 
@@ -101,6 +102,9 @@ struct HeldKey {
     /// Completed, or its release started: nothing is left to do. It only spares a write:
     /// the store itself never releases a key completed by a commit.
     settled: AtomicBool,
+    /// The places of the request, which releasing the key is still work of, wherever the last
+    /// clone is dropped.
+    places: Kept,
 }
 
 impl std::fmt::Debug for HeldKey {
@@ -145,7 +149,7 @@ impl HeldKey {
         let (owner, key, reserved_at) = (self.owner, self.key.clone(), self.reserved_at);
         // Without a runtime the server has stopped. One that is stopping drops the task.
         let runtime = Handle::try_current().ok()?;
-        Some(runtime.spawn(async move {
+        Some(runtime.spawn(self.places.clone().during(async move {
             let released = async {
                 let mut tx = store.begin().await?;
                 // Read under the write lock, which taking a key over needs: an abandoned key
@@ -160,7 +164,7 @@ impl HeldKey {
             if let Err(error) = released {
                 tracing::warn!(error = ?error, "idempotency key not released");
             }
-        }))
+        })))
     }
 }
 
@@ -270,6 +274,7 @@ pub async fn reserve(
             key,
             reserved_at: now,
             settled: AtomicBool::new(false),
+            places: kept(),
         };
         decided(reservation, held)
     };

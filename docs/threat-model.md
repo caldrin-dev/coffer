@@ -137,7 +137,7 @@
   credentials are given up. A panic while storing them gives them up too, and its message is never
   logged. At most 8 such tasks run at once, for the whole server: 4 that claim setup tokens and 4 for
   the rest, so that an agent sending setup tokens to a slow bridge holds up neither a removal nor
-  Plaid. Another request, once authorized, waits up to 10 seconds for a place, then answers
+  Plaid. Another request, once authorized, waits for a place for what is left of its 25 seconds, then answers
   `503 busy`. It is authorized again once it has one. Nothing was asked of the provider yet, so
   leaving then costs nothing: the token is unspent and the `Idempotency-Key` is freed. Each of a
   task's provider calls is bounded by the egress client's limits, and its credentials stay in memory
@@ -192,8 +192,8 @@
   connection to the database, and the credential is read again after the wait; the places have no share per member or token,
   so one write token sending many side by side can make others' runs wait and be refused), and asks before each batch of 100 whether the
   actor still may: ending the credential stops it at its next batch, and what is done stays. A
-  sync already queued is the server's own work and goes on. What a request only reads isn't
-  checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
+  sync already queued is the server's own work and goes on. What a request only reads is
+  checked again before it runs if the request waited for a place or its body took over a second to arrive, and not after that. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
   are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
   earlier passkeys: the pages say so and where to revoke them, since a lost device that still
   holds a passkey can sign in again until that passkey is removed, and one that had a session
@@ -241,7 +241,8 @@
   its challenge don't wait, but starting the session once the passkey is verified waits behind
   every write ahead of it. The phone app's waits twice, for the approval and for the exchange of
   its code, whose 60 seconds run during the first wait; one that fails has to be begun again. Several long ones, such as a sync's, can make it fail after 15 s
-  though none of them lasted that long. No deadline covers a request's waits together.
+  though none of them lasted that long. A request's waits for its places share one deadline, 25 s from when its
+  body has arrived; this line isn't under it, so its 15 s come on top, once for each write transaction.
 - **Recording that a browser session, an app session or a token was used waits a second at most
   in the line,** once a minute, then the request goes on and the next one records it. The second doesn't cover what
   follows its turn: behind another process it can wait `SQLite`'s 15 s too. After it, recorded
@@ -606,15 +607,19 @@
     nothing to hijack or fix, and the token is read on every request: revoking it or disabling
     its member applies at the next one. There is no stream to leave open.
   - *Limits.* A body may be 256 KiB, as on the API, and is counted as it arrives. A tool has
-    30 seconds and a whole request 45, of which its body may take 20, as on every route. At most 16 tools run at once,
-    across all tokens, and a call past that is refused at once and does nothing, so a holder of
-    any token can make others' tool calls busy, though not the API or the pages. A panic in a tool
+    30 seconds from when it starts and a whole request 80: 20 for its body, as on every route, 25 to wait for its
+    places, the tool's 30 and 5 to answer. A tool takes places among its own token's, as the API does: 8 requests of a
+    credential run and 24 more wait, whichever way they came, one of them writes and one or two work out reports, and
+    a 33rd is refused at once and does nothing. Everyone shares 2 or 3 report places and the write line, and no
+    credential can take every report place, so a runaway token slows others' reports and writes but doesn't stop them. A
+    member with many tokens has as many shares; making one takes a passkey. Only a credential found good gets a record
+    in memory, gone when nothing of it runs or waits. A panic in a tool
     gets the fixed answer and logs no message.
   - *An answer of "too long" doesn't mean nothing happened.* The MCP library runs a tool on a task of
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
-    library says the request is over, a client having gone away or the 45 seconds having run out,
+    library says the request is over, a client having gone away or the 80 seconds having run out,
     and an unfinished write rolls back. But any writing tool may have committed just before,
-    or the 45 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
+    or the 80 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
     back. A batch is atomic, so what it finds is all of it or none. A create retried without its
     `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.
