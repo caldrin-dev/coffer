@@ -635,7 +635,7 @@ async fn what_a_link_says_and_who_may_say_it() {
         .ledger
         .set_buyer(&world.alice, nowhere, &name("CLEO"), is_ada)
         .await;
-    assert!(missing.is_err());
+    assert!(matches!(missing, Err(LedgerError::NotFound)));
 }
 
 #[tokio::test]
@@ -752,17 +752,24 @@ async fn a_rule_leaves_a_linked_buyer_alone_and_not_a_holder() {
     assert_eq!(world.stored(linked).await.assignee, None, "in a run");
     assert!(world.who(held, &everyone).await == Some(ada), "a holder's");
 
+    // One the rule filled, whose name was linked to Bea since.
+    let hidden = world.purchase(&feed, "hidden", NOW, Some("CLEO")).await;
+    world.link(BuyerScope::Household, "CLEO", is_bea).await;
+    assert!(world.who(hidden, &everyone).await == Some(bea), "hidden");
+
     let undo = format!("/api/v1/rules/{rule}/undo");
     let (status, _) = world.call(Method::POST, &undo, &world.write, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(world.who(held, &everyone).await == Some(bea), "taken back");
     let undone = world.events("transaction.rule_undone").await;
-    assert_eq!(undone.len(), 1);
-    let changes = serde_json::to_value(&undone[0].changes).unwrap();
-    assert!(
-        changes["assignee"] == json!({"before": ada.to_string(), "after": null}),
-        "it audits what was stored"
-    );
+    assert_eq!(undone.len(), 2);
+    for one in undone {
+        let changes = serde_json::to_value(&one.changes).unwrap();
+        assert!(
+            changes["assignee"] == json!({"before": ada.to_string(), "after": null}),
+            "it audits what was stored, not the person shown"
+        );
+    }
 }
 
 #[tokio::test]

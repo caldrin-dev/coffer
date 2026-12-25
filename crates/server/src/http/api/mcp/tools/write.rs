@@ -32,8 +32,8 @@ pub struct ReviewOperation {
     /// `reviewed` records who reviewed it (unless it already was); `unreviewed` forgets
     /// the reviewer.
     review: Option<ReviewStatus>,
-    /// Who bought it: an active member, or `null` for nobody, an answer too, which no rule or
-    /// bank then fills. Leave it out unless the member said who. `automatic` forgets an answer.
+    /// Who bought it: an active member, `null` for nobody, an answer nothing then fills, or
+    /// `automatic` to forget an answer. Leave it out unless the member said who.
     #[serde(default)]
     #[schema(value_type = Option<AssigneeChoice>)]
     assignee: Patch<AssigneeChoice>,

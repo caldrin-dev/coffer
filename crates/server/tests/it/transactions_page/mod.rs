@@ -14,6 +14,7 @@ mod goal_choice;
 mod guesses;
 mod links;
 mod manual;
+mod nobody;
 mod orders;
 mod review;
 mod splits;

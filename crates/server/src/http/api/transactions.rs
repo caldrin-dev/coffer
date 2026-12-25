@@ -95,8 +95,8 @@ impl<'de> Deserialize<'de> for SearchText {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct TransactionQuery {
-    /// Only these accounts: 1 to 100 comma-separated ids. One that doesn't exist, or that
-    /// the token can't see, is a 404.
+    /// Only these accounts: 1 to 100 comma-separated ids. One missing or hidden from the
+    /// token is a 404.
     #[param(value_type = Option<String>)]
     account: Option<Listed<AccountId>>,
     /// Only transactions posted on or after this day (ISO 8601).
@@ -105,23 +105,21 @@ pub struct TransactionQuery {
     to: Option<Date>,
     /// Only reviewed, or only unreviewed, transactions.
     review: Option<ReviewStatus>,
-    /// Only transactions whose `person` is this member (an id), or that show no member
-    /// (`none`): nothing says who, somebody said nobody, or the bank's name for the buyer is
-    /// no member's.
+    /// Only transactions whose `person` is this member (an id), or no member (`none`).
     #[param(value_type = Option<String>)]
     assignee: Option<Assignee>,
     /// Only transactions with a split in one of these categories: 1 to 100
-    /// comma-separated category ids.
+    /// comma-separated ids.
     #[param(value_type = Option<String>)]
     category: Option<Listed<CategoryId>>,
     /// `true`: only transactions without splits. `false` does not filter.
     uncategorized: Option<bool>,
     /// `true`: only transactions with a split in a `transfer` category and no transfer link.
     /// `false` does not filter. One linked to a transaction the token can't see is listed too,
-    /// and linking it is refused.
+    /// but can't be linked.
     unmatched_transfer: Option<bool>,
-    /// Only what this rule filled and nobody has changed since, category or assignee. A rule
-    /// since deleted still counts.
+    /// Only what this rule, deleted since or not, filled and nobody changed: category or
+    /// assignee.
     rule: Option<RuleId>,
     /// Only pending (`true`) or only posted (`false`) transactions.
     pending: Option<bool>,
@@ -138,8 +136,8 @@ pub struct TransactionQuery {
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
     after: Option<String>,
-    /// The most to return, clamped to 1 to 200 (default 50). An agent asks for about 100 at
-    /// most: a longer answer may be cut before it reads it.
+    /// The most to return, clamped to 1 to 200 (default 50). An agent asks for 100 at most: a
+    /// longer answer may be cut.
     #[param(minimum = 0)]
     limit: Option<u32>,
     /// How much of each transaction to answer.

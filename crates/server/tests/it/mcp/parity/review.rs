@@ -111,6 +111,40 @@ async fn a_review_categorizes_assigns_and_is_audited_to_its_token() {
     );
 }
 
+/// `null` says "nobody", so leaving the field out must not.
+#[tokio::test]
+async fn a_review_without_an_assignee_neither_says_nobody_nor_takes_it_back() {
+    let household = household().await;
+    let Household {
+        server,
+        write,
+        category,
+        transaction,
+        ..
+    } = &household;
+    let review = async |mut operation: serde_json::Value| {
+        operation["id"] = json!(transaction);
+        let sent = json!({"operations": [operation], "view": "full"});
+        match tool(server, write, "review_transactions", sent).await {
+            Answer::Value(answer) => answer["items"][0].clone(),
+            _ => panic!("a review was refused"),
+        }
+    };
+    let filing = json!({"review": "reviewed",
+                        "splits": [{"category": category, "minor_units": -1234}]});
+    let filed = review(filing.clone()).await;
+    assert!(filed["assigned_by"].is_null(), "nothing was said");
+
+    let nobody = review(json!({"assignee": null})).await;
+    assert_eq!(nobody["person"], json!({"member": null, "from": "set"}));
+    review(json!({"review": "unreviewed", "splits": []})).await;
+    let again = review(filing).await;
+    assert!(again["assigned_by"] == nobody["assigned_by"], "nobody stays");
+
+    let forgotten = review(json!({"assignee": "automatic"})).await;
+    assert!(forgotten["assigned_by"].is_null(), "forgotten");
+}
+
 #[tokio::test]
 async fn a_review_is_all_or_nothing_and_says_which_failed() {
     let household = household().await;

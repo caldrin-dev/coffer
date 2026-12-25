@@ -42,7 +42,7 @@ pub struct SpendingQuery {
     /// Only this account.
     #[param(value_type = Option<String>)]
     account: Option<AccountId>,
-    /// Only transactions whose `person` is this member (an id), or that show none (`none`).
+    /// Only transactions whose `person` is this member (an id), or no member (`none`).
     #[param(value_type = Option<String>)]
     assignee: Option<Assignee>,
     /// The most lines per currency and list, by default 50.
