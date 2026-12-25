@@ -16796,7 +16796,7 @@
           },
           "revision": {
             "type": "string",
-            "description": "A digest of the item's state, of all its links that count for nothing, of all its refused\npayments and of every bill of it, on this page or not. It moves when any of that does, so it\nsays whether what you decided on still stands. Opaque."
+            "description": "A digest of the item's state, of all its links that count for nothing, of all its refused\npayments, of every bill of it, on this page or not, and of what was said of dates that have\nno bill now. It moves when any of that does, so it says whether what you decided on still\nstands. Opaque."
           }
         }
       },

@@ -284,8 +284,9 @@ pub struct BilledItemView {
     #[schema(required)]
     pub name: Option<String>,
     /// A digest of the item's state, of all its links that count for nothing, of all its refused
-    /// payments and of every bill of it, on this page or not. It moves when any of that does, so it
-    /// says whether what you decided on still stands. Opaque.
+    /// payments, of every bill of it, on this page or not, and of what was said of dates that have
+    /// no bill now. It moves when any of that does, so it says whether what you decided on still
+    /// stands. Opaque.
     pub revision: String,
     /// A paused item owes nothing, so it has no bills.
     pub paused: bool,
@@ -411,6 +412,13 @@ fn linked_by(record: &BillPaymentRecord) -> Option<BillSaidBy> {
     }
 }
 
+fn answer_view(record: &BillAnswerRecord) -> BillAnswerView {
+    BillAnswerView {
+        said: record.answer.said,
+        said_by: BillSaidBy::new(record.by, record.at),
+    }
+}
+
 /// How long ago what an agent said is still listed.
 type IsRecent<'a> = &'a dyn Fn(Timestamp) -> bool;
 
@@ -480,10 +488,7 @@ impl<'a> Shown<'a> {
                 why: one.why.into(),
             })
         });
-        let answer = self.answers.get(&bill.id).map(|one| BillAnswerView {
-            said: one.answer.said,
-            said_by: BillSaidBy::new(one.by, one.at),
-        });
+        let answer = self.answers.get(&bill.id).map(|one| answer_view(one));
         BillView {
             item: bill.id.item,
             due_on: bill.id.on,
@@ -530,8 +535,18 @@ impl<'a> Shown<'a> {
         let name = of.map(|bills| bills.item.name.as_str().to_owned());
         let paused = of.is_some_and(|bills| !bills.item.active);
         let matching_failed = self.stored.unmatched.contains(&item);
+        // Those of dates with no bill now too, by date.
+        let last = BillId {
+            item,
+            on: Date::MAX,
+        };
+        let answers = self.answers.range(place_of(item)..=last);
+        let answers: Vec<_> = answers
+            .map(|(bill, one)| (bill.on, answer_view(one)))
+            .collect();
         // Of all there is, before anything is cut.
-        let revision = digest_of(&((item, paused, matching_failed), &bills, &idle, &refused))?;
+        let state = (item, paused, matching_failed);
+        let revision = digest_of(&(state, &bills, &idle, &refused, &answers))?;
         Ok(BilledItemView {
             item,
             name,

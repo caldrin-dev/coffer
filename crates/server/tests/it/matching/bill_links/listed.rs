@@ -317,6 +317,49 @@ async fn a_revision_moves_with_its_own_items_bills_alone() {
     moved("an amount").await;
 }
 
+/// `closed_by_agents` lists an answer to a date with no bill now, so the revision covers it too.
+#[tokio::test]
+async fn a_revision_moves_with_the_answer_of_a_date_that_has_no_bill() {
+    let rent = rent().await;
+    let settlement = format!(
+        "/api/v1/plan-items/{}/settlements/2026-11",
+        rent.item.as_str().unwrap()
+    );
+    let settle = async |kind: &str| {
+        let body = json!({ "kind": kind });
+        let settled = rent.world.admin_send(Method::PUT, &settlement, &body);
+        settled.await;
+    };
+    let read = async || {
+        let page = rent.bills("").await;
+        let revision = plan_item(&page, &rent.item)["revision"].clone();
+        (revision, page["closed_by_agents"]["shown"].clone())
+    };
+    settle("paid").await;
+    // It keeps the item on the list while it has no bill.
+    let paid = rent.pay("2026-11-06", 800).await;
+    rent.link_by_hand(paid, date(2026, 11, 5), 800).await;
+    rent.change(&json!({"active": false})).await;
+    let (first, closed) = read().await;
+    assert_eq!(closed[0]["said"], "paid_another_way");
+    assert_eq!(read().await.0, first, "nothing changed");
+
+    settle("skipped").await;
+    let (replaced, closed) = read().await;
+    assert_eq!(closed[0]["said"], "skipped");
+    assert_ne!(replaced, first, "replaced");
+
+    let (status, _) = rent
+        .world
+        .send(Method::DELETE, &settlement, &rent.world.admin, None)
+        .await;
+    assert!(status.is_success());
+    let (taken_back, closed) = read().await;
+    assert_eq!(closed, json!([]));
+    assert_ne!(taken_back, replaced, "taken back");
+    assert_ne!(taken_back, first, "taken back");
+}
+
 /// The names of payments are of every account, so a token that sees one is refused, in the same
 /// words whatever it asks for.
 #[tokio::test]
