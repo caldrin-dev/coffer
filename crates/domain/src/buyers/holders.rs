@@ -116,24 +116,32 @@ impl HolderHistory {
         &self.0
     }
 
-    /// Every member who holds the account on some day.
+    /// Who holds the account on `day`, `None` being before every period with a first day.
+    fn on(&self, day: Option<Date>) -> Option<&BTreeSet<MemberId>> {
+        let mut latest_first = self.0.iter().rev();
+        latest_first
+            .find(|period| period.from <= day)
+            .map(|period| &period.members)
+    }
+
+    /// Every member who holds the account on some day they didn't hold it in `before`.
     #[must_use]
-    pub fn everyone(&self) -> BTreeSet<MemberId> {
-        self.0
-            .iter()
-            .flat_map(|period| period.members.iter().copied())
-            .collect()
+    pub fn gained_since(&self, before: &Self) -> BTreeSet<MemberId> {
+        // Who holds it changes on these days alone, in either history.
+        let days = self.0.iter().chain(&before.0).map(|period| period.from);
+        days.flat_map(|day| {
+            let held = before.on(day);
+            let holds = self.on(day).into_iter().flatten();
+            holds.filter(move |member| !held.is_some_and(|held| held.contains(member)))
+        })
+        .copied()
+        .collect()
     }
 
     /// The one member who holds the account on `day`, if exactly one does.
     #[must_use]
     pub fn sole(&self, day: Date) -> Option<MemberId> {
-        let period = self
-            .0
-            .iter()
-            .rev()
-            .find(|period| period.from.is_none_or(|from| from <= day))?;
-        let mut members = period.members.iter();
+        let mut members = self.on(Some(day))?.iter();
         match (members.next(), members.next()) {
             (Some(only), None) => Some(*only),
             _ => None,
@@ -216,6 +224,41 @@ mod tests {
         assert!(back == HolderHistory::always(all(&[ada])), "hers again");
         let nobodys = HolderHistory::default().handed_over(date(2026, 3, 1), all(&[]));
         assert!(nobodys.unwrap() == HolderHistory::default(), "nobody's");
+    }
+
+    #[test]
+    fn a_member_gains_the_days_they_did_not_hold() {
+        let (ada, bea) = (MemberId::new(), MemberId::new());
+        let (march, june) = (date(2026, 3, 1), date(2026, 6, 1));
+        let beas = HolderHistory::always(all(&[bea]));
+        let until_march = beas.handed_over(march, all(&[ada])).unwrap();
+        let spring = until_march.handed_over(june, all(&[bea])).unwrap();
+        for (case, before, after, gained) in [
+            ("nothing new", &beas, beas.clone(), vec![]),
+            (
+                "from nothing",
+                &HolderHistory::default(),
+                beas.clone(),
+                vec![bea],
+            ),
+            ("a day again later", &until_march, spring.clone(), vec![bea]),
+            ("days between two others", &spring, beas.clone(), vec![bea]),
+            ("fewer days", &beas, until_march.clone(), vec![ada]),
+            (
+                "earlier days",
+                &until_march,
+                HolderHistory::always(all(&[ada])),
+                vec![ada],
+            ),
+            (
+                "no one's any more",
+                &spring,
+                HolderHistory::default(),
+                vec![],
+            ),
+        ] {
+            assert!(after.gained_since(before) == all(&gained), "{case}");
+        }
     }
 
     #[test]

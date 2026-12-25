@@ -261,7 +261,10 @@ fn assignees_are_members_or_nobody() {
     mine.person = SpendingPerson::Member(member, "Alice".to_owned());
     // Two children with one name, each somebody's answer.
     let child = |n: u32, net_minor| SpendingSplit {
-        person: SpendingPerson::NotAMember(BuyerLinkId::from_uuid(id(n)), "CLEO".to_owned()),
+        person: SpendingPerson::NotAMember(
+            BuyerLinkId::from_uuid(id(n)),
+            Buyer::parse("CLEO").unwrap(),
+        ),
         ..split(n, 1, net_minor)
     };
     let mut asked = input(vec![
@@ -271,6 +274,10 @@ fn assignees_are_members_or_nobody() {
         child(4, -100),
     ]);
     asked.by = SpendingBy::Assignee;
+    assert!(
+        !format!("{:?}", asked.splits).contains("CLEO"),
+        "a bank's name never reaches a `Debug`, which a log could print"
+    );
 
     let found = only(&asked);
 

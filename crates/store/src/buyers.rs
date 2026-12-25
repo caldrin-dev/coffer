@@ -117,11 +117,16 @@ pub(crate) fn person_from_row(row: &SqliteRow) -> Result<Person, StoreError> {
     read_shown(row, "person").map(|(person, _)| person)
 }
 
+/// The bank's name for a buyer in `column`.
+fn buyer(row: &SqliteRow, column: &str) -> Result<Buyer, StoreError> {
+    Buyer::parse(&text(row, column)?).map_err(StoreError::backend)
+}
+
 /// The names that spending by person says.
 pub(crate) struct Names {
     members: HashMap<MemberId, String>,
     /// The banks' names that are no member's.
-    others: HashMap<BuyerLinkId, String>,
+    others: HashMap<BuyerLinkId, Buyer>,
 }
 
 impl Names {
@@ -142,7 +147,7 @@ impl Names {
                 .collect::<Result<_, StoreError>>()?,
             others: others
                 .iter()
-                .map(|row| Ok((parsed(row, "id")?, text(row, "name")?)))
+                .map(|row| Ok((parsed(row, "id")?, buyer(row, "name")?)))
                 .collect::<Result<_, StoreError>>()?,
         })
     }
@@ -189,7 +194,7 @@ fn link_from_row(row: &SqliteRow) -> Result<BuyerLinkRecord, StoreError> {
     Ok(BuyerLinkRecord {
         id: parsed(row, "id")?,
         scope: account.map_or(BuyerScope::Household, BuyerScope::Account),
-        buyer: Buyer::parse(&text(row, "buyer")?).map_err(StoreError::backend)?,
+        buyer: buyer(row, "buyer")?,
         is: member.map_or(BuyerIs::NotAMember, BuyerIs::Member),
         set_by_member: parsed(row, "set_by_member")?,
         set_by_agent: parsed_opt(row, "set_by_agent")?,

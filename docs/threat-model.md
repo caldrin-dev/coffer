@@ -589,7 +589,8 @@
       out carries `noopener noreferrer`. The page names other purchases with the same number, only of accounts the reader
       reads, and no API answer or revision tells of them.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
-      origin, day, amount, description and memo and each of those values, and `transaction.merge`, under
+      origin, day, amount, description and memo and each of those values, a chosen "nobody" (`assignee_set`) and a
+      chosen "no category" (empty `splits`) too, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts
       the values back: someone enters them again from the log. No page shows the log: it is read
       through `GET /api/v1/audit`.
@@ -793,7 +794,8 @@
 - **The name of who bought stays in the audit log.** A statement names the buyer, who may be a child. The name goes with the
   purchase's description and amount into the audit entries of an import, a merge and an un-merge, and stays there
   after the purchase is deleted. Whoever reads the audit log reads it: members, and tokens with `transactions` on every
-  account. No log line, error or `Debug` holds it.
+  account. No log line or error holds it. The type coffer reads it into hides it in `Debug`. Two things hold it as plain
+  text, the audit entry and the line that spending by person answers, and neither is ever logged.
 - **A server killed while it stores new credentials loses them.** Between the provider's answer and
   the commit they exist only in memory, never on disk in clear, so a crash, a power cut or a stop
   that outlasts the container's grace period leaves a SimpleFin setup token spent for nothing, or a

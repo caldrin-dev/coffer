@@ -1,5 +1,8 @@
 //! Who bought (buyers design §2 to §4): what links and holders make the `assignee` filter answer,
-//! that they change nothing stored, and how rules, merges and syncs meet them.
+//! that they change nothing stored, and how rules, merges and syncs meet them. Saying them is in
+//! `buyers/said.rs`.
+
+mod said;
 
 use std::collections::BTreeSet;
 
@@ -188,6 +191,21 @@ async fn an_edit_says_a_member_nobody_or_automatic() {
                 shown(Some(ada), "holder"),
                 Some(json!({"assignee": to(Some(bea), None), "assignee_set": set(true, false)})),
             ),
+            (
+                "nobody once more",
+                &Value::Null,
+                None,
+                shown(None, "set"),
+                Some(json!({"assignee_set": set(false, true)})),
+            ),
+            // Not as on a purchase nobody said anything of: an answer was replaced.
+            (
+                "a member after nobody",
+                &json!(bea),
+                Some(bea),
+                shown(Some(bea), "set"),
+                Some(json!({"assignee": to(None, Some(bea)), "assignee_set": set(true, true)})),
+            ),
         ] {
             let answer = world.say(id, sent, batch).await;
             assert!(answer["person"] == person, "{case}: the person shown");
@@ -209,6 +227,10 @@ async fn an_edit_says_a_member_nobody_or_automatic() {
         let read = world.read_transaction(id).await;
         assert!(read["person"] == shown(Some(ada), "set"), "a later holder");
     }
+}
+
+#[tokio::test]
+async fn an_edit_that_says_none_of_them_is_refused_without_an_echo() {
     let world = world().await;
     let card = world.account("Card").await;
     let feed = world.feed(&card).await;
@@ -429,6 +451,61 @@ async fn merged_purchases_show_the_kept_ones_buyer_and_each_its_own_again() {
     }
 }
 
+/// "Nobody" and "in no category" are answers that leave their field empty. A merge that drops one
+/// says so, as it does of a member or a category.
+#[tokio::test]
+async fn a_merge_says_that_it_drops_a_chosen_nobody_or_no_category() {
+    let world = world().await;
+    let groceries = world.category("Groceries").await;
+    let filed = json!({"splits": [{"category": groceries, "minor_units": -4_000}]});
+    let gone = |before: Value| json!({"before": before, "after": null});
+    for (case, edits, dropped) in [
+        (
+            "nobody",
+            vec![json!({"assignee": null})],
+            Some(("assignee_set", gone(json!(true)))),
+        ),
+        (
+            "no category",
+            vec![filed, json!({"splits": []})],
+            Some(("splits", gone(json!("[]")))),
+        ),
+        ("nothing", vec![], None),
+    ] {
+        let card = world.account(case).await;
+        let feed = world.feed(&card).await;
+        let kept = world.purchase(&feed, "kept", NOW, None).await;
+        let copy = NormalizedTransaction {
+            pending: true,
+            ..bought("copy", date(2026, 10, 14), None)
+        };
+        world.sync(&feed, vec![copy]).await;
+        let copy = world.holding(&feed, "copy").await;
+        for edit in edits {
+            world.patch_transaction(copy, edit).await;
+        }
+
+        let ledger = &world.ledger;
+        if dropped.is_some() {
+            let refused = ledger.merge(&world.alice, kept, copy, false).await;
+            assert!(refused.is_err(), "{case}: dropped unasked");
+        }
+        let merged = ledger.merge(&world.alice, kept, copy, true).await;
+        assert!(merged.is_ok(), "{case}: not merged");
+        let events = world.events("transaction.merged").await;
+        let event = events.last().unwrap();
+        assert!(event.entity_id == copy.to_string(), "{case}: which one");
+        let changes = serde_json::to_value(&event.changes).unwrap();
+        for field in ["assignee", "assignee_set", "splits"] {
+            let expected = dropped.as_ref().filter(|(said, _)| *said == field);
+            assert!(
+                changes.get(field) == expected.map(|(_, change)| change),
+                "{case}: what the audit says of {field}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn spending_by_person_has_a_line_for_each_member_and_each_name_that_is_none() {
     let world = world().await;
@@ -558,175 +635,6 @@ async fn a_card_whose_only_holder_is_ada() {
     }
     let after = stored_part(world.stored(ruled).await);
     assert!(after == before, "what is stored stays");
-}
-
-#[tokio::test]
-async fn what_a_link_says_and_who_may_say_it() {
-    let world = world().await;
-    let (ada, bea) = (world.alice.member, world.second_member().await);
-    let everyone = [ada, bea];
-    let card = world.account("Card").await;
-    let feed = world.feed(&card).await;
-    world.hold(card.id, &[ada], HeldFrom::TheStart).await;
-    let id = world.purchase(&feed, "one", NOW, Some("CLEO")).await;
-    let account = BuyerScope::Account(card.id);
-
-    let is_ada = Some(BuyerIs::Member(ada));
-    let is_bea = Some(BuyerIs::Member(bea));
-    world.link(BuyerScope::Household, "cleo", is_bea).await;
-    assert!(
-        world.who(id, &everyone).await == Some(bea),
-        "the household's"
-    );
-    world.link(account, "Cleo", is_ada).await;
-    assert!(world.who(id, &everyone).await == Some(ada), "the account's");
-    let not_one = Some(BuyerIs::NotAMember);
-    world.link(account, "Cleo", not_one).await;
-    assert!(world.who(id, &everyone).await.is_none(), "no member's");
-    // The same again, in another spelling, writes nothing.
-    world.link(account, "CLEO", not_one).await;
-    assert_eq!(world.events("buyer.set").await.len(), 3);
-    world.link(account, "CLEO", None).await;
-    assert!(world.who(id, &everyone).await == Some(bea), "taken back");
-    let events = world.events("buyer.set").await;
-    assert_eq!(events.len(), 4);
-    let taken_back = serde_json::to_value(&events[3].changes).unwrap();
-    assert_eq!(
-        taken_back["is"],
-        json!({"before": "not_a_member", "after": null})
-    );
-    assert_eq!(taken_back["name"], json!({"before": "Cleo", "after": null}));
-
-    let digits = world
-        .ledger
-        .set_buyer(&world.alice, BuyerScope::Household, &name("1234"), is_ada)
-        .await;
-    assert!(matches!(digits, Err(LedgerError::Invalid(_))));
-    world.link(account, "1234", is_ada).await;
-
-    let identity = &world.server.identity;
-    identity.disable_member(&world.alice, bea).await.unwrap();
-    assert!(world.who(id, &everyone).await == Some(bea), "a link stays");
-    let to_disabled = world
-        .ledger
-        .set_buyer(&world.alice, account, &name("CLEO"), is_bea)
-        .await;
-    assert!(matches!(to_disabled, Err(LedgerError::Invalid(_))));
-
-    // Even a token that may do everything.
-    let bearer = world.write.expose_secret();
-    let agent = world.server.agent_tokens.resolve(bearer).await.unwrap();
-    let linked = world
-        .ledger
-        .set_buyer(&agent, account, &name("CLEO"), is_ada)
-        .await;
-    let held = world
-        .ledger
-        .set_holders(&agent, card.id, BTreeSet::from([ada]), HeldFrom::TheStart)
-        .await;
-    for refused in [linked.err(), held.err()] {
-        assert!(matches!(
-            refused,
-            Some(LedgerError::Denied(denied)) if denied.reason == DenyReason::SessionRequired
-        ));
-    }
-    let nowhere = BuyerScope::Account(AccountId::new());
-    let missing = world
-        .ledger
-        .set_buyer(&world.alice, nowhere, &name("CLEO"), is_ada)
-        .await;
-    assert!(matches!(missing, Err(LedgerError::NotFound)));
-}
-
-#[tokio::test]
-async fn a_correction_replaces_the_history_and_a_handover_what_follows() {
-    let world = world().await;
-    let (ada, bea) = (world.alice.member, world.second_member().await);
-    let everyone = [ada, bea];
-    let march = HeldFrom::Day(date(2026, 3, 1));
-    let card = world.account("Card").await;
-    let feed = world.feed(&card).await;
-    let january = world
-        .purchase(&feed, "january", date(2026, 1, 10), None)
-        .await;
-    // Made on the last day of February, posted after the handover.
-    let eve = NormalizedTransaction {
-        transacted_on: Some(date(2026, 2, 28)),
-        ..bought("eve", date(2026, 3, 2), None)
-    };
-    world.sync(&feed, vec![eve]).await;
-    let eve = world.holding(&feed, "eve").await;
-    let april = world
-        .purchase(&feed, "april", date(2026, 4, 10), None)
-        .await;
-    let before = stored_part(world.stored(april).await);
-
-    for (case, first, members, from, old, new) in [
-        (
-            "a correction",
-            Some(ada),
-            vec![bea],
-            HeldFrom::TheStart,
-            Some(bea),
-            Some(bea),
-        ),
-        (
-            "a handover",
-            Some(ada),
-            vec![bea],
-            march,
-            Some(ada),
-            Some(bea),
-        ),
-        (
-            "Bea joins",
-            Some(ada),
-            vec![ada, bea],
-            march,
-            Some(ada),
-            None,
-        ),
-        ("no one", Some(ada), vec![], march, Some(ada), None),
-        ("none before", None, vec![bea], march, None, Some(bea)),
-    ] {
-        let first: Vec<MemberId> = first.into_iter().collect();
-        world.hold(card.id, &first, HeldFrom::TheStart).await;
-        world.hold(card.id, &members, from).await;
-        for (day, id, expected) in [
-            ("January", january, old),
-            ("the eve", eve, old),
-            ("April", april, new),
-        ] {
-            assert!(world.who(id, &everyone).await == expected, "{case}, {day}");
-        }
-    }
-    let after = stored_part(world.stored(april).await);
-    assert!(after == before, "what is stored stays");
-
-    let events = world.events("account.holders").await;
-    let last = serde_json::to_value(&events.last().unwrap().changes).unwrap();
-    let periods: serde_json::Value =
-        serde_json::from_str(last["holders"]["after"].as_str().unwrap()).unwrap();
-    let expected = json!([
-        {"from": null, "members": []},
-        {"from": "2026-03-01", "members": [bea.to_string()]},
-    ]);
-    assert!(periods == expected, "the audited history");
-
-    // Disabled, Bea stays the holder and may be named again, but takes no other account.
-    let identity = &world.server.identity;
-    identity.disable_member(&world.alice, bea).await.unwrap();
-    assert!(
-        world.who(april, &everyone).await == Some(bea),
-        "a disabled holder"
-    );
-    world.hold(card.id, &[ada, bea], march).await;
-    let other = world.account("Other").await;
-    let refused = world
-        .ledger
-        .set_holders(&world.alice, other.id, BTreeSet::from([bea]), march)
-        .await;
-    assert!(matches!(refused, Err(LedgerError::Invalid(_))));
 }
 
 #[tokio::test]

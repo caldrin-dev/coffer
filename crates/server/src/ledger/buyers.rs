@@ -147,15 +147,15 @@ impl Ledger {
     }
 
     /// Says whose `account` is, from the start or from a day on; no `members` for no one's in
-    /// particular. A member who is disabled since stays where they hold it, but holds nothing
-    /// new. What changes nothing writes nothing. Audited as `account.holders`, with the whole
+    /// particular. A member who is disabled since may keep days they hold, but gets no day they
+    /// didn't. What changes nothing writes nothing. Audited as `account.holders`, with the whole
     /// history before and after.
     ///
     /// # Errors
     ///
     /// [`LedgerError::Denied`] for an agent token; [`LedgerError::NotFound`] for an unknown
-    /// account; [`LedgerError::Invalid`] for a member who isn't active and didn't hold it, a
-    /// day out of range and too many periods; storage failures.
+    /// account; [`LedgerError::Invalid`] for a member who isn't active and would hold it on a
+    /// day they didn't, a day out of range and too many periods; storage failures.
     pub async fn set_holders(
         &self,
         actor: &Actor,
@@ -170,15 +170,15 @@ impl Ledger {
         let mut tx = self.store.begin_for(actor, now).await?;
         tx.get_account(account).await?;
         let current = tx.account_holders(account).await?;
-        for member in members.difference(&current.everyone()) {
-            check_active(&mut tx, *member).await?;
-        }
         let history = match from {
             HeldFrom::TheStart => HolderHistory::always(members),
             HeldFrom::Day(day) => current
                 .handed_over(day, members)
                 .map_err(|err| LedgerError::Invalid(holders_message(err)))?,
         };
+        for member in history.gained_since(&current) {
+            check_active(&mut tx, member).await?;
+        }
         if history == current {
             return Ok(current);
         }

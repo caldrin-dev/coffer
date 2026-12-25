@@ -21,7 +21,7 @@ use crate::ids::{BuyerLinkId, CategoryGroupId, CategoryId, MemberId, Transaction
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
 use crate::plan_report::{ReportCaution, rate_cautions};
-use crate::transactions::CategoryKind;
+use crate::transactions::{Buyer, CategoryKind};
 use crate::transfer_rate::CrossCurrencyLink;
 
 /// What a line stands for.
@@ -102,7 +102,7 @@ pub enum SpendingPerson {
     Member(MemberId, String),
     /// Somebody said that the bank's name for the buyer is no member's: what they said, and the
     /// name. Each such answer has a line of its own.
-    NotAMember(BuyerLinkId, String),
+    NotAMember(BuyerLinkId, Buyer),
 }
 
 /// Posted splits in `expense` and `income` categories, linked to no goal, on accounts that
@@ -454,7 +454,9 @@ fn line_of(by: SpendingBy, split: &SpendingSplit) -> (LineKey, Option<&str>) {
         }
         SpendingBy::Assignee => match &split.person {
             SpendingPerson::Member(member, name) => ((None, Some(member.to_string())), Some(name)),
-            SpendingPerson::NotAMember(link, name) => ((None, Some(link.to_string())), Some(name)),
+            SpendingPerson::NotAMember(link, name) => {
+                ((None, Some(link.to_string())), Some(name.as_str()))
+            }
             SpendingPerson::Nobody => ((None, None), None),
         },
     }

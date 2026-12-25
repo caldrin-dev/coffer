@@ -23,7 +23,7 @@ use coffer_domain::transactions::{
 };
 use coffer_store::{
     AssigneeChange, AssigneeFilter, Attribution, BuyerLinkRecord, NewAccount, NewCategory,
-    NewCategoryGroup, NewMember, NewTransaction, PageRequest, SpendingFilter, Store,
+    NewCategoryGroup, NewMember, NewTransaction, Page, PageRequest, SpendingFilter, Store,
     TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 use jiff::civil::{Date, date};
@@ -147,7 +147,7 @@ async fn world() -> World {
 
 impl World {
     /// Every way a purchase is assigned, on every account and day, with every name or none; half
-    /// of them filed.
+    /// of them filed, and half of those in two parts.
     async fn purchases(&self) {
         let ada = self.members[0];
         let mut tx = self.store.begin().await.unwrap();
@@ -190,15 +190,18 @@ impl World {
                             };
                             tx.update_user_fields(record.id, changes).await.unwrap();
                         }
-                        if minor_units % 2 == 0 {
-                            let split = SplitInput {
-                                category: self.category,
-                                minor_units,
-                                goal: None,
-                            };
-                            let filed = by(self.members[1], false);
-                            tx.replace_splits(record.id, &[split], filed).await.unwrap();
-                        }
+                        let split = |minor_units| SplitInput {
+                            category: self.category,
+                            minor_units,
+                            goal: None,
+                        };
+                        let splits = match minor_units % 4 {
+                            0 => vec![split(-1), split(minor_units + 1)],
+                            -2 => vec![split(minor_units)],
+                            _ => continue,
+                        };
+                        let filed = by(self.members[1], false);
+                        tx.replace_splits(record.id, &splits, filed).await.unwrap();
                     }
                 }
             }
@@ -284,25 +287,63 @@ impl World {
         }
     }
 
-    async fn listed(&self, assignee: Option<AssigneeFilter>) -> Vec<TransactionRecord> {
-        let mut page = PageRequest {
-            after: None,
-            limit: 200,
-        };
+    async fn page(
+        &self,
+        assignee: Option<AssigneeFilter>,
+        after: Option<String>,
+        limit: u32,
+    ) -> Page<TransactionRecord> {
+        self.store
+            .list_transactions(&Self::filter(assignee), &PageRequest { after, limit })
+            .await
+            .unwrap()
+    }
+
+    /// Every page after the cursor `after`, or all of them, a few purchases at a time.
+    async fn listed(
+        &self,
+        assignee: Option<AssigneeFilter>,
+        mut after: Option<String>,
+    ) -> Vec<TransactionRecord> {
         let mut all = Vec::new();
         loop {
-            let found = self
-                .store
-                .list_transactions(&Self::filter(assignee), &page)
-                .await
-                .unwrap();
+            let found = self.page(assignee, after, A_FEW).await;
             all.extend(found.items);
             match found.next {
-                Some(next) => page.after = Some(next),
+                Some(next) => after = Some(next),
                 None => return all,
             }
         }
     }
+
+    /// Says what the name `text` is in `scope`, in the store and in `links`.
+    async fn answer(&self, links: &mut BuyerLinks, scope: BuyerScope, text: &str, is: BuyerIs) {
+        let buyer = name(text);
+        links.say(scope, buyer.key(), is);
+        let link = BuyerLinkRecord {
+            id: BuyerLinkId::new(),
+            scope,
+            buyer,
+            is,
+            set_by_member: self.members[0],
+            set_by_agent: None,
+            set_at: at(2),
+        };
+        let mut tx = self.store.begin().await.unwrap();
+        tx.put_buyer_link(&link).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+/// The purchases of a page here: fewer than most answers, so that a cursor goes on, and not a
+/// whole number of the four that differ only in who they are assigned to.
+const A_FEW: u32 = 5;
+
+/// The ids in order, each as often as it comes.
+fn ids(records: &[TransactionRecord]) -> Vec<TransactionId> {
+    let mut ids: Vec<TransactionId> = records.iter().map(|one| one.id).collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// The stored assignee as the domain reads it.
@@ -339,8 +380,11 @@ async fn every_reader_says_who_bought_as_the_domain_does() {
     let mut seen = BTreeSet::new();
     for round in 0..20 {
         let (links, holders) = world.say(&mut dice).await;
-        let all = world.listed(None).await;
+        let all = world.listed(None, None).await;
         assert_eq!(all.len(), 160);
+        let mut each = ids(&all);
+        each.dedup();
+        assert_eq!(each.len(), 160, "round {round}: each purchase once");
         let mut shown: BTreeMap<Option<MemberId>, BTreeSet<TransactionId>> = BTreeMap::new();
         for record in &all {
             let person = expected(&world, &links, &holders, record);
@@ -351,9 +395,11 @@ async fn every_reader_says_who_bought_as_the_domain_does() {
         for member in world.members.iter().copied().map(Some).chain([None]) {
             let theirs = shown.remove(&member).unwrap_or_default();
             let filter = member.map_or(AssigneeFilter::Unassigned, AssigneeFilter::Member);
-            let listed = world.listed(Some(filter)).await;
-            let listed: BTreeSet<TransactionId> = listed.iter().map(|one| one.id).collect();
-            assert!(listed == theirs, "round {round}: the filter");
+            let listed = ids(&world.listed(Some(filter), None).await);
+            assert!(
+                listed.iter().eq(&theirs),
+                "round {round}: the filter, each purchase once"
+            );
             let asked = World::filter(Some(filter));
             let counted = world.store.count_transactions(&asked).await.unwrap();
             let counted = usize::try_from(counted).unwrap();
@@ -384,20 +430,39 @@ async fn check_spending(
         all.iter()
             .filter(move |one| theirs.contains(&one.id) && one.splits.is_empty() != filed)
     };
-    let filed: BTreeSet<TransactionId> = of(true).map(|one| one.id).collect();
-    let spent: BTreeSet<TransactionId> = data.splits.iter().map(|one| one.transaction).collect();
-    assert!(spent == filed, "round {round}: spending");
-    let unfiled: i64 = of(false).map(|one| -one.amount_minor).sum();
-    let left: i64 = data.uncategorized.iter().map(|row| row.out_minor).sum();
+    // Each split as often as it comes, with its signed amount: a set would hide one read twice.
+    let mut filed: Vec<(TransactionId, i64)> = of(true)
+        .flat_map(|one| {
+            let splits = one.splits.iter();
+            splits.map(|split| (one.id, split.minor_units))
+        })
+        .collect();
+    let mut spent: Vec<(TransactionId, i64)> = data
+        .splits
+        .iter()
+        .map(|split| (split.transaction, split.net_minor))
+        .collect();
+    filed.sort_unstable();
+    spent.sort_unstable();
+    assert!(spent == filed, "round {round}: spending, each split once");
+    let total: i64 = of(true).map(|one| one.amount_minor).sum();
+    let spent: i64 = data.splits.iter().map(|split| split.net_minor).sum();
+    assert!(
+        spent == total,
+        "round {round}: what the spending adds up to"
+    );
+    let unfiled: i64 = of(false).map(|one| one.amount_minor).sum();
+    let rows = data.uncategorized.iter();
+    let left: i64 = rows.map(|row| row.in_minor - row.out_minor).sum();
     assert!(left == unfiled, "round {round}: spending not filed");
     for split in &data.splits {
         let record = all.iter().find(|one| one.id == split.transaction).unwrap();
         let as_listed = match &split.person {
             SpendingPerson::Member(member, _) => record.person.member == Some(*member),
-            SpendingPerson::NotAMember(_, text) => {
+            SpendingPerson::NotAMember(_, buyer) => {
                 record.person.member.is_none()
                     && record.person.from == Some(PersonFrom::Buyer)
-                    && record.buyer.as_ref().map(Buyer::key) == Some(name(text).key())
+                    && record.buyer.as_ref().map(Buyer::key) == Some(buyer.key())
             }
             SpendingPerson::Nobody => {
                 record.person.member.is_none() && record.person.from != Some(PersonFrom::Buyer)
@@ -405,6 +470,52 @@ async fn check_spending(
         };
         assert!(as_listed, "round {round}: whose spending it is");
     }
+}
+
+/// Each page is read from what is there then: a name linked between two moves purchases in and out
+/// of the pages still to come, and nothing already read comes again nor is anything skipped.
+#[tokio::test]
+async fn a_link_changed_between_two_pages_changes_only_the_pages_to_come() {
+    let world = world().await;
+    world.purchases().await;
+    let bea = world.members[1];
+    let hers = Some(AssigneeFilter::Member(bea));
+    let nobodys = [HolderHistory::default(), HolderHistory::default()];
+    let mut links = BuyerLinks::default();
+    let (ada_b, cleo) = (NAMES[0], NAMES[1]);
+    let household = BuyerScope::Household;
+    let is_bea = BuyerIs::Member(bea);
+    world.answer(&mut links, household, ada_b, is_bea).await;
+
+    // Every purchase on one page, for the order they come in.
+    let all = world.page(None, None, 200).await.items;
+    assert_eq!(all.len(), 160);
+    let shown = |links: &BuyerLinks, among: &[TransactionRecord]| -> Vec<TransactionId> {
+        let hers = among
+            .iter()
+            .filter(|one| expected(&world, links, &nobodys, one).member == Some(bea));
+        hers.map(|one| one.id).collect()
+    };
+    let in_order = |page: &[TransactionRecord]| -> Vec<TransactionId> {
+        page.iter().map(|one| one.id).collect()
+    };
+    let first = world.page(hers, None, A_FEW).await;
+    let read = in_order(&first.items);
+    assert!(shown(&links, &all).starts_with(&read), "the first page");
+    assert!(first.next.is_some(), "more pages to come");
+
+    // Another name is hers too, and on one account the first name isn't any more.
+    world.answer(&mut links, household, cleo, is_bea).await;
+    let account = BuyerScope::Account(world.accounts[0]);
+    let not_one = BuyerIs::NotAMember;
+    world.answer(&mut links, account, ada_b, not_one).await;
+
+    let last = all.iter().position(|one| Some(&one.id) == read.last());
+    let (passed, to_come) = all.split_at(last.unwrap() + 1);
+    let rest = in_order(&world.listed(hers, first.next).await);
+    assert!(rest == shown(&links, to_come), "the pages to come");
+    // The change reached both sides of the cursor, or this would prove nothing.
+    assert!(shown(&links, passed) != read, "what was read already");
 }
 
 #[tokio::test]

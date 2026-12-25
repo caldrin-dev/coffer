@@ -107,7 +107,8 @@ purchase reads the period of the day it was made, or the day it posted if that i
 | No holder was ever given; Bea from 1 March | Nobody | Bea |
 
 A correction replaces the whole history, a handover only what starts on its date or later. A disabled member stays a
-holder until someone changes it.
+holder until someone changes it. Either way of changing it can leave them days they already hold, or fewer, and gives
+them no other day.
 
 **Transfers count as today.** Ada's wallet pays 30.00 to Bea's: linked, it is out of spending only if both accounts are
 counted cash and were open that day (§8.12).

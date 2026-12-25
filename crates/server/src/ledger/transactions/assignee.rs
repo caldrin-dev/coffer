@@ -63,7 +63,9 @@ impl ToSchema for AssigneeChoice {
 /// `audited` with it. Repeating what somebody chose already changes nothing, nor does forgetting
 /// what nobody chose; choosing the member a rule guessed does, since it is somebody's then.
 ///
-/// The audited `assignee_set` says whether somebody chose, which tells "nobody" from nothing said.
+/// The audited `assignee_set` says whether somebody chose, before and after, which tells "nobody"
+/// from nothing said. It is there whenever `assignee` alone wouldn't tell: always when "nobody"
+/// was chosen before, `true` on both sides if a member takes its place.
 ///
 /// # Errors
 ///
@@ -99,8 +101,10 @@ pub(super) async fn edit_assignee(
     if member != current.assignee {
         audited = audited.change("assignee", current.assignee, member);
     }
-    // A member put in place of another, or of none, says by itself that somebody chose.
-    if set != was_set && (member.is_none() || member == current.assignee) {
+    // A member put in place of another, or where nothing was said, says by itself that somebody
+    // chose. In place of a chosen "nobody" it wouldn't say that an answer was there.
+    let was_nobody = was_set && current.assignee.is_none();
+    if was_nobody || (set != was_set && (member.is_none() || member == current.assignee)) {
         audited = audited.change("assignee_set", was_set, set);
     }
     Ok(audited)

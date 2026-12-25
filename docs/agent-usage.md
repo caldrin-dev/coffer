@@ -262,7 +262,7 @@ level on accounts. A `read` token's is `transactions`.
 ## Endpoints
 
 `GET /api/v1/openapi.json` needs no token, nor does `GET /api/v1/server`, which tells an app
-whether it and this server fit: `{"product": "coffer", "level": 2, "oldest_app_level": 1}`. Every
+whether it and this server fit: `{"product": "coffer", "level": 3, "oldest_app_level": 1}`. Every
 other operation for an agent needs at least `read`:
 
 `/api/v1` only grows, and that includes new enum values and new kinds of a tagged answer (a new
@@ -504,7 +504,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 
   Each page is read from what is there at that moment. A sync can change a posting day between
   two pages (a pending purchase posting, say), which moves the transaction between pages: it can
-  show twice, or on none. There is no snapshot of a listing, so end a review pass by reading the
+  show twice, or on none. Narrowed to an `assignee`, a purchase whose `person` changes between two pages, because a
+  bank's name was linked or a holder set, joins or leaves the pages still to come, and never those already read.
+  There is no snapshot of a listing, so end a review pass by reading the
   queue (`review=unreviewed`) again from the first page.
 - `POST /api/v1/transactions` (`write` on the account) creates a manual
   transaction in an open account from `account`, `posted_on`, `minor_units`,
