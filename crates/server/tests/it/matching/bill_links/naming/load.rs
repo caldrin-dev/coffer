@@ -191,6 +191,7 @@ async fn ten_thousand_payments(rent: &Rent) {
             raw_description: Description::parse(&text).unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: rent.world.server.clock.now(),
         };

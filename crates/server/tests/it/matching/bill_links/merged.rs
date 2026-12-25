@@ -53,6 +53,7 @@ impl Rent {
                 description: shown.raw_description,
                 payee: shown.imported_payee,
                 memo: shown.memo,
+                buyer: shown.buyer,
             },
             amount_raw: shown.amount_minor.to_string(),
             seen_at: now,

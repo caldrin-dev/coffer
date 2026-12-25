@@ -195,6 +195,57 @@ async fn payments_that_two_bills_names_fit_stay_with_the_one_they_paid() {
     assert_eq!(rent.by_date().await, both);
 }
 
+/// 70.00 and 30.00 paid a bill of 100.00, and a mark that came and went closed it with each. Under a
+/// name whose biller also sells other things neither is the bill's by itself, and neither says so of
+/// the other. What a member linked does.
+#[tokio::test]
+async fn parts_of_a_bill_dont_vouch_for_each_other_under_a_name_that_also_sells() {
+    for (what, paid, by_hand, stays) in [
+        ("both fit", [(7_000, COMPANY), (3_000, COMPANY)], false, 0),
+        (
+            "the other way round",
+            [(3_000, COMPANY), (7_000, COMPANY)],
+            false,
+            0,
+        ),
+        (
+            "one doesn't fit",
+            [(7_000, POWER), (3_000, COMPANY)],
+            false,
+            0,
+        ),
+        (
+            "a member's part",
+            [(7_000, "Grocer"), (3_000, COMPANY)],
+            true,
+            2,
+        ),
+    ] {
+        let rent = Rent::electricity(&[]).await;
+        assert_eq!(rent.agent_marks(false).await.0, 200);
+        for (on, (minor, text)) in [NOV_1, "2026-11-03"].into_iter().zip(paid) {
+            let part = rent.pay(on, minor).await;
+            rent.reads(part, text).await;
+            if by_hand && minor == 7_000 {
+                rent.link_by_hand(part, date(2026, 11, 1), minor).await;
+            }
+        }
+        assert_eq!(rent.agent_marks(true).await.0, 200);
+        assert_eq!(rent.agent_marks(false).await.0, 200);
+        assert_eq!(rent.links().await.len(), 2, "{what}");
+        assert!(rent.all_close().await, "{what}");
+        let mut name = named(COMPANY, "confirmed");
+        name["sells_more"] = json!(true);
+
+        let saved = rent.agent_names(&[name]).await;
+
+        let opened = json!([{"item": rent.item, "due_on": NOV_1}]);
+        let opened = if stays == 0 { opened } else { json!([]) };
+        assert_eq!(saved["opens"], opened, "{what}");
+        assert_eq!(rent.links().await.len(), stays, "{what}");
+    }
+}
+
 /// The biller also sells other things under the new name, so 30.00 of 100.00 may be anything, and
 /// 95.00 are the bill's.
 #[tokio::test]

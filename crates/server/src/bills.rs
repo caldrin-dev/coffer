@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillLink, BillName, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
-    still_stands,
+    BillId, BillLink, BillName, BillPayment, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS,
+    match_payments, still_stands,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -259,8 +259,9 @@ impl Household {
                 }
                 ReadItem::Whole(bills) => {
                     let again = self.judged_again(tx, bills, &noted).await?;
+                    let judges = keys(&again);
                     let links = bills.records.payments.iter().map(BillPaymentRecord::link);
-                    let stay = links.filter(|link| !again.contains(link));
+                    let stay = links.filter(|one| !judges.contains(&(one.transaction, one.bill)));
                     let (none, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
                     judged.extend(again);
                     gone.extend(none);
@@ -293,15 +294,14 @@ impl Household {
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };
-        let (stay, mut judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        let (stay, judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
         kept.extend(stay);
         // What still stands is as if nothing had touched it, before anything is matched.
-        let stand = self.those_that_stand(tx, &judged, &payments).await?;
+        let (stand, mut judged) = self.those_that_stand(tx, judged, &payments).await?;
         for link in &stand {
             tx.judge_link_again(link, None).await?;
             self.rest_on_name(tx, link).await?;
         }
-        judged.retain(|link| !stand.contains(link));
         let (none, stay): (Vec<_>, Vec<_>) = stand.into_iter().partition(|link| self.is_gone(link));
         gone.extend(none);
         kept.extend(stay);
@@ -350,23 +350,28 @@ impl Household {
             may.extend(more);
         }
         // The payment of a bill that is gone pays another one now.
-        gone.retain(|link| made.iter().any(|new| new.transaction == link.transaction));
+        let paying: BTreeSet<_> = made.iter().map(|link| link.transaction).collect();
+        gone.retain(|link| paying.contains(&link.transaction));
         judged.extend(gone);
         self.write(tx, now, judged, made).await
     }
 
-    /// Those of `judged` that stand, by what their own payment among `rows`, bill and names are now.
-    /// No other link has a say in it but for how much of the bill it pays. One somebody refused
-    /// doesn't stand, nor one by amount whose payment counts towards a goal.
+    /// Parts `judged` into those that stand, by what their own payment among `rows`, bill and names
+    /// are now, and those that don't. No other link of `judged` has a say in it, and one that isn't
+    /// judged only for how much of the bill it pays. One somebody refused doesn't stand, nor one by
+    /// amount whose payment counts towards a goal.
     ///
     /// A name may fit any text the bank wrote of the payment: a merge gives a link to the one kept,
     /// and with it the record whose text the name was read in.
+    ///
+    /// A name can have thousands of links, and all wait for the write lock meanwhile, so nothing is
+    /// searched for once for each of them.
     async fn those_that_stand(
         &self,
         tx: &mut StoreTx,
-        judged: &[BillLink],
+        judged: Vec<BillLink>,
         rows: &[PaymentRow],
-    ) -> Result<Vec<BillLink>, StoreError> {
+    ) -> Result<(Vec<BillLink>, Vec<BillLink>), StoreError> {
         let by_name = judged.iter().filter(|link| link.basis == LinkBasis::Name);
         let by_name: Vec<BillLink> = by_name.copied().collect();
         let of: BTreeSet<_> = judged.iter().map(|link| link.transaction).collect();
@@ -380,29 +385,41 @@ impl Household {
                 ..row.clone()
             }));
         }
-        let payments = input::payments(read, &by_name);
-        let stands = |link: &&BillLink| {
-            let item = link.bill.item;
-            let Some(bills) = whole(&self.read).find(|one| one.item.id == item) else {
+        let mut payments: BTreeMap<TransactionId, Vec<BillPayment>> = BTreeMap::new();
+        for payment in input::payments(read, &by_name) {
+            let texts = payments.entry(payment.transaction()).or_default();
+            texts.push(payment);
+        }
+        let again = keys(&judged);
+        let items: BTreeSet<PlannedItemId> = judged.iter().map(|link| link.bill.item).collect();
+        let mut names = BTreeMap::new();
+        let mut dates = BTreeMap::new();
+        let mut refused = BTreeSet::new();
+        let mut others: BTreeMap<BillId, i128> = BTreeMap::new();
+        for bills in whole(&self.read).filter(|one| items.contains(&one.item.id)) {
+            let (item, records) = (bills.item.id, &bills.records);
+            names.insert(item, input::confirmed(&records.names));
+            let of_item = self.dates[&item].iter();
+            dates.extend(of_item.map(|due| (BillId { item, on: due.on() }, due)));
+            let of_item = records.refusals.iter();
+            refused.extend(of_item.map(|one| (one.transaction, item)));
+            let of_item = records.payments.iter();
+            for one in of_item.filter(|one| !again.contains(&(one.transaction, one.bill))) {
+                *others.entry(one.bill).or_default() += i128::from(one.amount_minor);
+            }
+        }
+        let stands = |link: &BillLink| {
+            let (item, transaction) = (link.bill.item, link.transaction);
+            let (Some(names), Some(texts)) = (names.get(&item), payments.get(&transaction)) else {
                 return false;
             };
-            let mut refused = bills.records.refusals.iter();
-            if refused.any(|one| one.transaction == link.transaction) {
-                return false;
-            }
-            let others = bills.records.payments.iter();
-            let others = others
-                .filter(|one| one.bill == link.bill && one.transaction != link.transaction)
-                .map(|one| i128::from(one.amount_minor))
-                .sum();
-            let mut dates = self.dates[&item].iter();
-            let due = dates.find(|due| due.on() == link.bill.on);
-            let names = input::confirmed(&bills.records.names);
-            // `still_stands` looks for the payment of the link itself.
-            let mut payments = payments.iter();
-            payments.any(|payment| still_stands(link, payment, due, &names, others))
+            let due = dates.get(&link.bill).copied();
+            let others = others.get(&link.bill).copied().unwrap_or(0);
+            let mut texts = texts.iter();
+            !refused.contains(&(transaction, item))
+                && texts.any(|payment| still_stands(link, payment, due, names, others))
         };
-        Ok(judged.iter().filter(stands).copied().collect())
+        Ok(judged.into_iter().partition(stands))
     }
 
     /// Writes the links `made`, and takes back those `judged` again that aren't among them.
@@ -504,6 +521,12 @@ impl Household {
     fn is_gone(&self, link: &BillLink) -> bool {
         is_coffers(link) && !self.bills.contains(&link.bill)
     }
+}
+
+/// What tells each of `links` from every other.
+fn keys(links: &[BillLink]) -> BTreeSet<(TransactionId, BillId)> {
+    let links = links.iter();
+    links.map(|one| (one.transaction, one.bill)).collect()
 }
 
 fn whole(read: &[ReadItem]) -> impl Iterator<Item = &ItemBills> {

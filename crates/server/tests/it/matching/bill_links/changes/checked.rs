@@ -85,10 +85,12 @@ pub(super) enum Step {
         said: Approximate,
     },
     /// The name of an item was replaced by these words, which fit the same payments. That is no
-    /// reason for a link to go.
+    /// reason for a link to go, unless the biller also sells other things and its amount isn't
+    /// about the bill's.
     Renamed {
         at: usize,
         words: &'static str,
+        sells_more: bool,
     },
 }
 
@@ -99,7 +101,8 @@ pub(super) struct Payment {
     pub amount_minor: i64,
     pub category: CategoryId,
     pub is_a_goals: bool,
-    /// Whether the bank wrote the name in it.
+    /// Whether the text it shows has the name. A record of it that a merge brought may have it too,
+    /// which only a link that came with that record rests on.
     pub has_name: bool,
     pub mark: Option<Mark>,
     /// It was filed otherwise, and since then an item was always paused or the payment marked, which
@@ -152,6 +155,8 @@ pub(super) struct Item {
     pub is_one_off: bool,
     pub is_active: bool,
     pub names: BTreeSet<String>,
+    /// Whether its biller also sells other things.
+    sells_more: bool,
     /// The name that each link by one rests on.
     rests_on: BTreeMap<TransactionId, Option<String>>,
     planned: BTreeMap<Date, i64>,
@@ -218,6 +223,7 @@ impl Item {
         Self {
             is_one_off,
             is_active: stored.item.active,
+            sells_more: names.clone().any(|one| one.name.sells_more()),
             names: names.map(|one| one.name.to_string()).collect(),
             rests_on,
             planned,
@@ -253,6 +259,11 @@ impl Item {
             return Err("an agent changed what a member said of the mark");
         }
         Ok(Some(said))
+    }
+
+    /// The payments linked by name.
+    pub fn by_name(&self) -> impl Iterator<Item = TransactionId> {
+        self.rests_on.keys().copied()
     }
 
     /// The dates of its first bills.
@@ -371,6 +382,14 @@ pub(super) struct Household<'a> {
     /// coffer's links to bills that were open when the plan came to say something else of them, and
     /// that nothing has let it judge since.
     pub replanned: &'a LinksOf,
+    /// coffer's links by a name that was replaced, and that nothing has let it judge since.
+    pub renamed: &'a LinksOf,
+}
+
+/// Whether a biller who also sells other things may have been paid `paid` for a bill of which
+/// `left` is open: from a tenth less to a tenth more.
+fn is_about(paid: i64, left: i64) -> bool {
+    (left * 90..=left * 110).contains(&(paid * 100))
 }
 
 impl Household<'_> {
@@ -394,10 +413,16 @@ impl Household<'_> {
             return Err("the mark isn't what was said last, or is somebody else's");
         }
         let names = match step {
-            Step::Renamed { at: of, words } if of == at => BTreeSet::from([words.to_owned()]),
+            Step::Renamed { at: of, words, .. } if of == at => BTreeSet::from([words.to_owned()]),
             _ => before.names.clone(),
         };
-        if after.names != names {
+        let sells_more = match step {
+            Step::Renamed {
+                at: of, sells_more, ..
+            } if of == at => sells_more,
+            _ => before.sells_more,
+        };
+        if (&after.names, after.sells_more) != (&names, sells_more) {
             return Err("the names aren't what was said last");
         }
         // What a pause or a mark puts off is judged once it is over.
@@ -413,6 +438,7 @@ impl Household<'_> {
         let mut expected = before.moved(after)?;
         for (on, bill) in &mut expected {
             self.happens(at, *on, bill, step);
+            self.is_renamed(at, *on, bill);
         }
         if after.days().iter().any(|on| !expected.contains_key(on)) {
             return Err("a day nobody spoke of has something");
@@ -423,23 +449,35 @@ impl Household<'_> {
         Ok(())
     }
 
+    /// Takes off `bill`, that of `day`, what a new name of its item leaves it no more. All links by
+    /// the old one are judged at once, each for itself: about the bill, or about what is left of it
+    /// by those that aren't judged.
+    fn is_renamed(&self, item: usize, day: Date, bill: &mut Bill) {
+        let after = &self.after[item];
+        let Some(amount) = after.bill(day).amount else {
+            return;
+        };
+        if !after.is_active || !after.sells_more || !after.planned.contains_key(&day) {
+            return;
+        }
+        let is_judged = |payment: &TransactionId, link: &Link| {
+            let is_marked = self.payment(*payment).is_some_and(|one| one.mark.is_some());
+            link.basis == LinkBasis::Name && !is_marked && self.renamed.contains(&(item, *payment))
+        };
+        let others = bill.links.iter().filter(|(id, link)| !is_judged(id, link));
+        let others: i64 = others.map(|(_, link)| link.amount_minor).sum();
+        bill.links.retain(|id, link| {
+            let paid = link.amount_minor;
+            !is_judged(id, link) || is_about(paid, amount) || is_about(paid, amount - others)
+        });
+    }
+
     /// Does to `bill`, that of `day`, what `step` says of it.
     fn happens(&self, item: usize, day: Date, bill: &mut Bill, step: Step) {
         let before = &self.before[item];
         let is_november = day.first_of_month() == date(2026, 11, 1);
         match step {
-            Step::Nothing | Step::Changed => {}
-            Step::Renamed { at, .. } => {
-                // A merge can give a link by name to a payment whose own text has none. These
-                // payments have no bank records, which would keep the other's text, so the new name
-                // fits nothing of it, and the link goes unless it isn't judged for now.
-                let now = self.after[item].links.get(&day);
-                bill.links.retain(|payment, link| {
-                    let has_name = self.payment(*payment).is_none_or(|one| one.has_name);
-                    let is_there = now.is_some_and(|links| links.contains_key(payment));
-                    at != item || link.basis != LinkBasis::Name || has_name || is_there
-                });
-            }
+            Step::Nothing | Step::Changed | Step::Renamed { .. } => {}
             Step::Linked {
                 payment,
                 at,
@@ -456,7 +494,15 @@ impl Household<'_> {
                 }
             }
             Step::Merged { gone, kept } => {
-                if let Some(link) = bill.links.remove(&gone) {
+                let pays = self.payment(kept).map(|one| one.amount_minor);
+                if let (Some(link), Some(pays)) = (bill.links.remove(&gone), pays) {
+                    // Of less it is another payment, which the mark of now decides about.
+                    let is_whole = pays >= link.amount_minor;
+                    let link = Link {
+                        amount_minor: link.amount_minor.min(pays),
+                        closes: link.closes && is_whole || before.is_approximate(),
+                        ..link
+                    };
                     bill.links.insert(kept, link);
                 }
             }
@@ -534,6 +580,18 @@ impl Household<'_> {
         for (payment, link) in &now.links {
             if was.links.get(payment) != Some(link) && !self.may_come(at, on, *payment, link) {
                 return Err("a bill has a payment that isn't its own");
+            }
+            // The first that came found what was left before, and the last what all others leave.
+            let is_new = !was.links.contains_key(payment);
+            if is_new && link.basis == LinkBasis::Name && after.sells_more {
+                let left = [&was.links, &now.links].map(|links| {
+                    let others = links.iter().filter(|(other, _)| *other != payment);
+                    let paid: i64 = others.map(|(_, link)| link.amount_minor).sum();
+                    now.amount.unwrap_or(0) - paid
+                });
+                if !left.iter().any(|left| is_about(link.amount_minor, *left)) {
+                    return Err("a biller who also sells other things was paid by another amount");
+                }
             }
         }
         Ok(())

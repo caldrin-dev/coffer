@@ -196,7 +196,7 @@ and gave it again. The 300 then pay a part, and 700 are open. **A link that is j
 still allow it.** No other link, no other bill and no order of reading has a say in that, so a name replaced by another that fits the same
 payments opens none of the bills they paid, however many there are. It then still closes its bill, which takes no other payment. Only what doesn't stand is matched anew,
 after what does. A link by name stands while a confirmed name of its bill fits the payment, the payment has the amount it was linked for, and that
-could be the bill's: at most twice it, or, where the biller also sells other things, about the bill or about what the other links leave of it. Of a payment made of
+could be the bill's: at most twice it, or, where the biller also sells other things, about the bill or about what the links that aren't judged with it leave of it: 70 and 30 of 100 both go, whichever is read first. Of a payment made of
 several bank records, as after a merge, the name may fit the text of any of them, not only the one it shows. The
 days between the two aren't asked again, as the bill may have moved, nor whether another bill's name fits too. A link by the exact amount rests
 on no name. It stands while the payment is of the bill's amount and filed as the bill is. Somebody's refusal ends either. A payment that the bank withdraws and gives back pays as its link says if that stood

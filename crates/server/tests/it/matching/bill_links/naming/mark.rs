@@ -361,6 +361,26 @@ async fn a_merge_into_another_amount_hands_on_a_persons_link_without_the_closing
     }
 }
 
+/// The mark still stands when the payment a member linked is merged into one of less, which then pays
+/// the bill whole as any payment linked now does, and still does once the mark is taken off.
+#[tokio::test]
+async fn a_merge_into_less_under_the_mark_closes_the_bill_for_good() {
+    let rent = rent().await;
+    let gone = rent.pay("2026-11-06", 300).await;
+    rent.member_names("purchase", true).await;
+    rent.link_by_hand(gone, date(2026, 11, 5), 300).await;
+    let kept = rent.pay("2026-11-07", 290).await;
+
+    let ledger = rent.world.server.app_state().ledger;
+    let merged = ledger.merge(&rent.world.alice, kept, gone, true).await;
+    merged.unwrap();
+    assert!(rent.stored().await.payments[0].closes);
+    rent.member_names("purchase", false).await;
+
+    assert_eq!(rent.links().await, one(NOV_5, 290, "member"));
+    assert!(!rent.is_open().await);
+}
+
 /// The payment turns out to be another record of one that is kept. Of the same amount, that one pays
 /// the bill whole too. Of another, it is matched as any payment is now.
 #[tokio::test]

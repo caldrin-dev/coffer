@@ -198,6 +198,7 @@ async fn an_agents_name_changes_nothing_of_what_a_members_says() {
             raw_description: Description::parse("AMAZON PAYMENTS").unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: rent.world.server.clock.now(),
         };

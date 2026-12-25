@@ -99,7 +99,8 @@ impl SaidOfBills {
                 room -= amount_minor;
                 held.links.push(BillPaymentRecord {
                     amount_minor,
-                    // For less it is another payment, and pays its bill as one is judged now.
+                    // For less it is another payment. Writing its link has it close the bill if
+                    // the mark still stands and the payment counts, as any link made now.
                     closes: one.closes && amount_minor == one.amount_minor,
                     ..one
                 });
