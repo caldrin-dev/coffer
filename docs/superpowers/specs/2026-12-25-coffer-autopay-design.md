@@ -334,7 +334,7 @@ For 60 bills, 5 years and 20,000 purchases:
 - **`answerBills`** reads the item's rows and writes at most two, and takes away agents' later ones. It adds no matching.
 - **`needs_a_look`** gains the query of `bill_ways`. The bills are in its input from step 9 of the matching design on, and `heard_to` is in the provider accounts the forecast already reads (`feeds`, `crates/store/src/forecast.rs`).
 
-Not measured yet: `the_bills_after_five_years` (`tests/it/matching/bill_speed.rs`) times the list with 100 bills and these purchases. **The limit:** step 1 runs it before and after with 60 and with 100 bills, puts both in the pull request, and may add at most 5 %.
+Measured by `the_bills_after_five_years` (`tests/it/matching/bill_speed.rs`), before and after step 1, optimised, in ms: 60 bills all paid 27.0 and 26.0, a tenth never paid 98.9 and 98.9, none paid 79.2 and 79.2; 100 bills 42.1 and 43.5, 117.8 and 121.6, 84.9 and 86.5. The limit was 5 % more.
 
 ## 10. Steps
 
