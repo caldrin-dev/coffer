@@ -257,6 +257,10 @@ were one was never asked about with either.
   lines they held when it was open. 12.00 and 13.20 of one file were corrected and merged since, and coffer asks whether they
   are one. Merging them is refused until the 12.00 is taken out, and the question waits for that. A bakery's line merged into
   one by mistake and taken out again changes nothing: it is asked as before.
+- **So one question may come back that a file has answered by its lines of before.** 13.20 became 14.00 in a later file and the two
+  were merged, and whether the 12.00 is that purchase was never answered. Once a wrong merge of the 12.00 is taken apart, it is
+  asked again, once. Merging is refused, the person says that they are two, and nothing asks again. What the lines alone say
+  can't settle it: the question of the bullet above, which has to come back, has the same lines on its two sides.
 - **What this misses:** a file that ended a question is undone while the merge stands. It is asked again only at the un-merge.
   Merges from before coffer wrote questions down go by resemblance alone.
 - **Resembles** is as above. Whether a file had a reason to list the other goes by the files that list one of the two. If none

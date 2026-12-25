@@ -965,7 +965,7 @@ purchases in it is written down** by the records, and what was entered by hand, 
 two apart, and the next rule doesn't make it wait.
 - **One that would be open about another purchase, or again, waits while merging the two would be refused, unless both hold
   the very records they held when it was open:** then it comes back as it was, since a question can be open while the merge it
-  asks about is refused.
+  asks about is refused. A person can always answer such a one by telling the two apart.
 - **It is forgotten** when it is open again about all that the two hold, when somebody answers it by telling the two apart or
   merging them, or when the last that is left of either side is deleted. One that waits is kept for the next un-merge.
 - **What this misses:** when what ended the question goes while the merge stands, as with a statement undone, it is asked
