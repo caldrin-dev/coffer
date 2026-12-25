@@ -25,6 +25,8 @@ use jiff::civil::{Date, date};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
+use crate::fresh::open;
+
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + seconds).unwrap()
 }
@@ -34,12 +36,6 @@ fn session(member: MemberId) -> IdempotencyOwner {
         member,
         agent: None,
     }
-}
-
-async fn open() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
-    (dir, store)
 }
 
 async fn account(store: &Store, name: &str) -> AccountRecord {

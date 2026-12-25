@@ -26,6 +26,8 @@ use jiff::Timestamp;
 use jiff::civil::date;
 use tempfile::TempDir;
 
+use crate::fresh::open;
+
 pub(crate) fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + seconds).unwrap()
 }
@@ -45,8 +47,7 @@ pub(crate) struct World {
 }
 
 pub(crate) async fn world() -> World {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
+    let (dir, store) = open().await;
     let mut tx = store.begin().await.unwrap();
     let group = tx
         .insert_category_group(NewCategoryGroup {

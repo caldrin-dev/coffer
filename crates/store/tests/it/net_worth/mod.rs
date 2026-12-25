@@ -19,7 +19,8 @@ use coffer_store::{
 };
 use jiff::Timestamp;
 use jiff::civil::{Date, date};
-use tempfile::TempDir;
+
+use crate::fresh::open;
 
 mod batches;
 mod incremental;
@@ -43,12 +44,6 @@ fn cur(code: &str) -> Currency {
 /// A day of October 2026.
 fn oct(day: i8) -> Date {
     date(2026, 10, day)
-}
-
-async fn open() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
-    (dir, store)
 }
 
 async fn holding(store: &Store, code: &str) -> AccountId {

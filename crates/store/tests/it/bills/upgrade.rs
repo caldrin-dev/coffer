@@ -134,6 +134,9 @@ async fn pool(path: &Path) -> SqlitePool {
         SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
+            // As a server keeps it. Without them each migration waits for the disk several times.
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
             .foreign_keys(true),
     )
     .await
@@ -176,12 +179,20 @@ async fn assert_every_answer(store: &Store) {
     assert!(found == expected, "one answer for each date settled");
 }
 
-/// A database at 0047 that holds the seed, at `path`.
+/// A database at 0047 that holds the seed, at `path`. It is made once and copied for each case
+/// of a test, whose upgrade from there is its own.
 async fn seeded(path: &Path) -> SqlitePool {
-    let old = pool(path).await;
-    migrations_up_to(47).run(&old).await.unwrap();
-    sqlx::raw_sql(SEED).execute(&old).await.unwrap();
-    old
+    static MADE: tokio::sync::OnceCell<Vec<u8>> = tokio::sync::OnceCell::const_new();
+    let made = MADE.get_or_init(|| async {
+        let old = pool(path).await;
+        migrations_up_to(47).run(&old).await.unwrap();
+        sqlx::raw_sql(SEED).execute(&old).await.unwrap();
+        // Closing it moves the journal into the file.
+        old.close().await;
+        std::fs::read(path).unwrap()
+    });
+    std::fs::write(path, made.await).unwrap();
+    pool(path).await
 }
 
 /// Opens the database at `path` as a server does that starts at `at`, by its default zone.
