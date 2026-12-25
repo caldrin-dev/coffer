@@ -22,12 +22,16 @@ async fn every_tool_says_how_to_read_it() {
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains(UNTRUSTED_WORDS), "{name}");
         let answer = answers[name].iter().copied();
-        let has_amounts = answer
+        let answer: String = answer
             .flat_map(with_what_it_refers_to)
-            .any(|schema| schema.to_string().contains("\"minor_units\""));
+            .map(Value::to_string)
+            .collect();
+        let has_amounts = answer.contains("\"minor_units\"");
         assert_eq!(description.contains("minor units"), has_amounts, "{name}");
+        // Said only where a planned item can be among the amounts.
         let exception = "except a planned item's amount, a positive magnitude";
-        assert_eq!(description.contains(exception), has_amounts, "{name}");
+        let has_items = has_amounts && answer.contains("/PlannedItemId\"");
+        assert_eq!(description.contains(exception), has_items, "{name}");
     }
     // Text comes from labels, errors, patterns and names as well as from transactions.
     for tool in listed_tools(&household.server, &household.admin).await {
