@@ -263,7 +263,9 @@ impl Story<'_> {
                 assert_asked(one, listed, &before);
             }
         }
-        let asks = questions(&self.watch(card).await);
+        let now = self.watch(card).await;
+        self.noted.none_proven(card, &now);
+        let asks = questions(&now);
         // A file answers a question only by listing both purchases, each as it is.
         let lists = |id: &TransactionId| {
             let one = after.get(id);
@@ -414,8 +416,25 @@ impl Story<'_> {
         world.set_closed(account, false).await;
     }
 
-    async fn check(&self, card: usize) {
+    /// Whether the bank corrected what the one says to what the other says, and neither the person
+    /// nor a file said that they are two.
+    fn may_count_twice(
+        &self,
+        card: usize,
+        one: &TransactionRecord,
+        other: &TransactionRecord,
+    ) -> bool {
+        let its = &self.cards[card];
+        let (look, other_look) = (says(one), says(other));
+        look != other_look
+            && (its.corrected(&look, &other_look) || its.corrected(&other_look, &look))
+            && !self.noted.are_apart(one, other)
+            && !self.noted.lists_both(true, one, other)
+    }
+
+    async fn check(&mut self, card: usize) {
         let all = self.all(card).await;
+        let mut never_asked = 0;
         let its = &self.cards[card];
         let mut records: BTreeMap<Says, usize> = BTreeMap::new();
         for one in all.values() {
@@ -436,13 +455,28 @@ impl Story<'_> {
             let hidden = self.noted.hidden(card, its, &all, look);
             assert!(shown + hidden >= told, "a purchase is lost");
             let alike = all.values().filter(|one| says(one) == *look);
-            let known = |one: &&TransactionRecord| {
-                let asked = self.asked.contains(&one.id) || self.noted.was_asked(one);
-                asked || self.noted.shows_kept(card, one)
-            };
-            let known = alike.filter(known).count();
+            let (mut known, mut unasked) = (0, 0);
+            for one in alike {
+                if self.asked.contains(&one.id) || self.noted.was_asked(one) {
+                    known += 1;
+                } else if self.noted.shows_kept(card, one) {
+                    // No file says it, so it is one more than these tell of, but it counts twice
+                    // only beside another that may be the same purchase.
+                    let mut twice = all
+                        .values()
+                        .filter(|other| self.may_count_twice(card, one, other));
+                    let first = twice.next();
+                    let ruled = |other| self.noted.were_left_alone(one, other);
+                    if first.is_none_or(ruled) && twice.all(ruled) {
+                        known += 1;
+                        unasked += usize::from(first.is_some());
+                    }
+                }
+            }
             assert!(shown <= told + known, "one counts twice, never asked about");
+            never_asked += unasked;
         }
+        self.happened.never_asked += never_asked;
         for (id, note) in &self.notes {
             let one = self.world.server.store.get_transaction(*id).await;
             let has = one.is_ok_and(|one| one.notes.as_ref().map(Notes::as_str) == Some(note));

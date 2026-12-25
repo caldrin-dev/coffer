@@ -155,7 +155,8 @@ pub(crate) async fn hold_records(
 /// Makes `transaction`, which a person entered by hand and whose last record a person took out,
 /// theirs again: a manual transaction of the day, amount, description and memo they entered, with
 /// everything they did to it since. `apart` are the ones it was told apart from while it held
-/// a record, which it still is. Appends what changed to `changes`.
+/// a record, which it still is: none if the caller keeps those of several apart at once
+/// ([`StoreTx::keep_each_apart`]). Appends what changed to `changes`.
 ///
 /// A question between it and another that no bank reports either is dropped, audited by `actor`:
 /// the two can't be merged, and an open question keeps each from being asked about with what a
@@ -176,7 +177,9 @@ pub(crate) async fn return_to_person(
     let entered = tx.as_entered(id).await?.ok_or(StoreError::NotFound)?;
     let changes = apply_imported_fields(tx, transaction, &entered, changes, by).await?;
     tx.hand_back(id).await?;
-    tx.keep_apart(id, apart).await?;
+    if !apart.is_empty() {
+        tx.keep_apart(id, apart).await?;
+    }
     let over = tx.questions_by_hand_only(id).await?;
     drop_candidates(tx, by.at, actor, &over).await?;
     let others = over.into_iter();

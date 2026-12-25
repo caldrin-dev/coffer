@@ -189,6 +189,7 @@ impl Story<'_> {
             ids(&preview.left_as_before) == as_before,
             "others are as before"
         );
+        self.noted.left_alone(card, import, &lines);
         self.cards[card].take_back(listed);
         self.happened.removed += owed.removed.len();
         self.happened.kept += owed.kept.len();
@@ -219,6 +220,7 @@ impl Story<'_> {
     ) -> usize {
         self.noted.without(card, gone);
         let all = self.watch(card).await;
+        self.noted.none_proven(card, &all);
         let asks = questions(&all);
         let by_hand = |id: &TransactionId| all[id].sources.is_empty();
         let asked = questions(before);

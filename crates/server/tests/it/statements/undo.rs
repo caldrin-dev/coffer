@@ -19,6 +19,7 @@ use super::guards::{bank_account, contents};
 use super::kept::{category, part};
 use super::large::{plant_older, rides};
 use super::{COFFEE, STORE, World, counts, file, new_card, service, world};
+use crate::orders::said;
 
 const BEAS: &str = "2026-11-28,2026-11-29,COFFEE,Cup,Bought,4.50,Bea";
 const TIPPED: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.40,Ada";
@@ -351,11 +352,18 @@ async fn a_line_gets_another_record_when_a_person_deletes_its_own() {
     world.land(&[TIPPED], account).await;
     let tip = world.costing(account, 1_440).await[0].id;
     world.merge(first, tip).await;
-    world.land(&[STORE, COFFEE], account).await;
+    let about = world.land(&[STORE, COFFEE], account).await;
     world.note(second, "the second").await;
     assert_eq!(world.undo(two.receipt.id).await.kept, [second]);
 
     world.delete(second).await.unwrap();
+
+    // That file's 12.00 is hidden in the 14.40 since, which the audit log says of the deletion.
+    let action = "transaction.delete";
+    let moved = said(&world.server, second, action, "lines_moved").await;
+    assert_eq!(moved.1, "1");
+    let files = said(&world.server, second, action, "lines_moved_in").await;
+    assert_eq!(files.1, about.receipt.id.to_string());
 
     let rows = file(&[STORE, COFFEE]);
     let again = world.import(&rows, &Target::Account(account)).await;

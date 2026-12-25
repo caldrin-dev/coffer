@@ -67,6 +67,8 @@ pub(super) struct Noted {
     /// The record that each purchase showed when coffer asked about it. A purchase merged and
     /// taken out again has another id, but the same record.
     asked: BTreeSet<SourceRecordId>,
+    /// Of each undo, the records shown that its file listed and no file left did.
+    alone: Vec<BTreeSet<SourceRecordId>>,
     /// How many lines came to stand for another record.
     pub(super) moved: usize,
 }
@@ -285,6 +287,43 @@ impl Noted {
         as_before
     }
 
+    /// `import` was undone and `all` is there since: notes each two of these that it listed both
+    /// and that no file left lists either of. Files shared later may list one each, and nothing
+    /// asks whether these two are one (the ruled gap of §6).
+    pub(super) fn left_alone(&mut self, card: usize, import: StatementImportId, all: &Purchases) {
+        let mut files = self.shared.iter();
+        let undone = files.find(|file| file.import == import).unwrap();
+        let left = self.files(card, false);
+        let shown = all.values().filter_map(|one| self.shows(one));
+        let alone = shown.filter(|shows| {
+            undone.stood.contains(shows) && !left.iter().any(|file| file.stood.contains(shows))
+        });
+        let alone: BTreeSet<_> = alone.collect();
+        self.alone.push(alone);
+    }
+
+    /// Whether an undo left the two so, each as it is now.
+    pub(super) fn were_left_alone(
+        &self,
+        one: &TransactionRecord,
+        other: &TransactionRecord,
+    ) -> bool {
+        let (Some(one), Some(other)) = (self.shows(one), self.shows(other)) else {
+            return false;
+        };
+        let mut alone = self.alone.iter();
+        alone.any(|some| some.contains(&one) && some.contains(&other))
+    }
+
+    /// Checks that no open question of `card` is about two that one file lists, each as it is.
+    pub(super) fn none_proven(&self, card: usize, all: &Purchases) {
+        let proven = |(one, other): &Pair| self.lists_both(true, &all[one], &all[other]);
+        assert!(
+            !self.open[card].iter().any(proven),
+            "a question is open that a file answers"
+        );
+    }
+
     /// The purchases `gone` are no more, and with them each question about one.
     pub(super) fn without(&mut self, card: usize, gone: &BTreeSet<TransactionId>) {
         self.open[card].retain(|(one, other)| !gone.contains(one) && !gone.contains(other));
@@ -373,7 +412,7 @@ impl Noted {
     }
 
     /// Whether the person told the two apart, as they are now.
-    fn are_apart(&self, one: &TransactionRecord, other: &TransactionRecord) -> bool {
+    pub(super) fn are_apart(&self, one: &TransactionRecord, other: &TransactionRecord) -> bool {
         let mut answers = self.apart.iter();
         answers.any(|[a, b]| a.is(one) && b.is(other) || a.is(other) && b.is(one))
     }

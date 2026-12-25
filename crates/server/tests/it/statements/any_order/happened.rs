@@ -25,13 +25,16 @@ pub(super) struct Happened {
     pub(super) deleted: usize,
     pub(super) moved: usize,
     pub(super) as_before: usize,
+    /// Checks that found a kept purchase which may count twice and that nothing asked about: only
+    /// as [`Noted::were_left_alone`](super::noted::Noted::were_left_alone) allows.
+    pub(super) never_asked: usize,
     /// Pairs that an undo asked about again. Not rare.
     pub(super) asked_again: usize,
 }
 
 impl Happened {
     /// All of them, the rare ones last.
-    fn each(&mut self) -> [&mut usize; 19] {
+    fn each(&mut self) -> [&mut usize; 20] {
         [
             &mut self.asked_again,
             &mut self.to_check,
@@ -52,6 +55,7 @@ impl Happened {
             &mut self.deleted,
             &mut self.moved,
             &mut self.as_before,
+            &mut self.never_asked,
         ]
     }
 

@@ -8,9 +8,11 @@ use coffer_store::{StoreError, StoreTx, TransactionRecord};
 use jiff::Timestamp;
 
 use super::drop_candidates;
+use super::orders::unset_orders;
 
 /// Deletes each of `gone`, which hold no record any more, and forgets each question that was
-/// about one of them. Beside each is what its audit entry says of the records it held.
+/// about one of them. Beside each is what its audit entry says of the records it held; the
+/// orders it goes with, an agent's, are added here.
 /// Returns the transactions of the other side of each question.
 ///
 /// # Errors
@@ -27,8 +29,12 @@ pub(crate) async fn delete_untouched(
         .iter()
         .flat_map(|(one, _)| one.duplicate_candidates.iter().copied())
         .collect();
+    let mut said = Vec::new();
+    for (one, changes) in gone {
+        said.push((one, unset_orders(tx, one, changes).await?));
+    }
     let asking = tx.delete_transactions(&ids).await?;
-    let entries = gone.into_iter().map(|(one, changes)| AuditEntry {
+    let entries = said.into_iter().map(|(one, changes)| AuditEntry {
         actor: actor.into(),
         action: "transaction.delete".to_owned(),
         entity_type: "transaction".to_owned(),

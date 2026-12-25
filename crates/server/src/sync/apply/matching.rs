@@ -20,7 +20,8 @@ use super::around::Around;
 use super::kept_apart::Pairs;
 use super::regrouping::Changed;
 use super::rejoining::Moving;
-use super::{Apply, RULES_REASON, Record};
+use super::{Apply, RULES_REASON, Record, sync_actor};
+use crate::canonical::orders::attach_source;
 use crate::canonical::{fill_from_rules, posted_by};
 use crate::sync::SyncError;
 
@@ -589,7 +590,7 @@ impl Apply<'_> {
             .await?;
         let source = match held {
             Some(source) => {
-                self.tx.attach_source(source, created.id).await?;
+                attach_source(self.tx, self.now, &sync_actor(), source, created.id).await?;
                 self.tx.begin_as_left(created.id, source).await?;
                 source
             }

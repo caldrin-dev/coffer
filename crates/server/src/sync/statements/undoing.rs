@@ -4,11 +4,12 @@
 //! [`Undoing`] alone decides which is which. The preview says it and the undo carries it out, once
 //! the plan shows that it is still the same.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{SourceRecordId, StatementImportId, TransactionId};
+use coffer_domain::orders::SetBy;
 use coffer_domain::policy::AccountAccess;
 use coffer_store::{Attribution, MovedLine, StatementImportRecord, StoreTx, TransactionRecord};
 use jiff::Timestamp;
@@ -73,6 +74,9 @@ struct Undoing {
 struct Plan<'a> {
     import: StatementImportId,
     purchases: Vec<(Outcome, TransactionId, Revision)>,
+    /// The orders of each purchase that has a list, which its revision leaves out, and whether
+    /// they are a person's. One without an order says that a person decided there is none.
+    orders: Vec<(TransactionId, bool, Vec<Option<String>>)>,
     /// Each line's import and new record, with the purchase that holds it and whether it shows it.
     moved: Vec<(StatementImportId, SourceRecordId, TransactionId, bool)>,
     asked_again: &'a [Pair],
@@ -140,6 +144,14 @@ impl Undoing {
             self.purchases.iter().cloned().unzip();
         let revisions = revisions(tx, access, &records).await?;
         let purchases = outcomes.into_iter().zip(&records).zip(revisions);
+        let with_orders = records.iter().filter(|one| one.orders.is_some());
+        let with_orders: Vec<TransactionId> = with_orders.map(|one| one.id).collect();
+        let orders: BTreeMap<_, _> = tx.orders_of(&with_orders).await?.into_iter().collect();
+        let orders = orders.into_iter().map(|(purchase, list)| {
+            let texts = list.entries.iter();
+            let texts = texts.map(|entry| Some(entry.order.as_ref()?.stored_text().to_owned()));
+            (purchase, list.set_by == SetBy::Person, texts.collect())
+        });
         let moved = self.moved.iter();
         let moved = moved.map(|line| (line.import, line.to, line.purchase, line.shown));
         Ok(digest_of(&Plan {
@@ -147,6 +159,7 @@ impl Undoing {
             purchases: purchases
                 .map(|((outcome, one), revision)| (outcome, one.id, revision))
                 .collect(),
+            orders: orders.collect(),
             moved: moved.collect(),
             asked_again: &self.asked_again,
         })?)
@@ -181,9 +194,18 @@ impl Undoing {
             .await?;
         tx.move_statement_lines(&self.moved).await?;
         // What each was told apart from is said of their records, so it is read before they go.
-        let mut apart = Vec::new();
-        for one in self.those(Outcome::Returned) {
-            apart.push(tx.told_apart_from(one.id).await?);
+        // All at once: with the answers read for each purchase, 500 of them took ten seconds.
+        let mut apart: BTreeMap<TransactionId, BTreeSet<TransactionId>> = self
+            .those(Outcome::Returned)
+            .map(|one| (one.id, BTreeSet::new()))
+            .collect();
+        if !apart.is_empty() {
+            for side in tx.kept_apart(import.account, &[]).await? {
+                let its = apart.get_mut(&side.transaction);
+                if let Some(its) = its.filter(|_| side.stands || side.waits) {
+                    its.insert(side.from);
+                }
+            }
         }
         tx.delete_statement_records(&self.going).await?;
         let without = |one: &TransactionRecord| {
@@ -203,10 +225,15 @@ impl Undoing {
             rule: None,
             at: now,
         };
-        for (one, mut apart) in self.those(Outcome::Returned).zip(apart) {
-            apart.retain(|other| !deleted.contains(other));
+        let apart = apart.into_iter().map(|(one, others)| {
+            let left = others.difference(&deleted).copied();
+            (one, left.collect())
+        });
+        let apart: Vec<(TransactionId, Vec<TransactionId>)> = apart.collect();
+        tx.keep_each_apart(import.account, &apart).await?;
+        for one in self.those(Outcome::Returned) {
             let (changes, asked_with) =
-                return_to_person(tx, &actor.into(), one, &apart, without(one), &by).await?;
+                return_to_person(tx, &actor.into(), one, &[], without(one), &by).await?;
             let entry = AuditEntry {
                 actor: actor.into(),
                 action: "transaction.returned_to_person".to_owned(),

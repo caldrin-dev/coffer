@@ -131,6 +131,53 @@ async fn an_undo_does_only_what_its_preview_showed() {
     }
 }
 
+/// For how long an undo that gives purchases back holds the write lock: 500 and 5,000 that a person
+/// entered and merged each with its line, 2,000 of them told apart from another one.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn the_most_returned_measured() {
+    for many in [500, 5_000] {
+        let world = world().await;
+        let account = world.card(&[COFFEE]).await;
+        plant_older(&world, account).await;
+        let rows = rides(many);
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let all = world.land(&rows, account).await;
+        let entered = "INSERT INTO entered_by_hand (transaction_id, posted_on, amount_minor, \
+             raw_description) SELECT id, posted_on, amount_minor - 1, 'by hand' FROM transactions \
+             WHERE account_id = ? AND raw_description LIKE 'RIDE %'";
+        let told = "WITH a AS (SELECT t.id, s.id AS record, t.account_id, t.raw_description \
+                 LIKE 'RIDE %' AS ride, row_number() OVER (PARTITION BY t.raw_description \
+                 LIKE 'RIDE %' ORDER BY t.id) AS i FROM transactions t \
+                 JOIN transaction_sources s ON s.transaction_id = t.id WHERE t.account_id = ?) \
+             INSERT INTO kept_apart_records (answer_id, account_id, side, transaction_id, source_id) \
+             SELECT printf('0000eeee-0000-7000-8000-%012x', (i - 1) % 2000), account_id, \
+                 1 + ride, id, record FROM a WHERE i <= 2000";
+        let id = account.to_string();
+        for sql in [entered, told] {
+            let store = &world.server.store;
+            store.execute_unchecked_for_tests(sql, &id).await.unwrap();
+        }
+        let started = Instant::now();
+        let preview = world.undo_preview(all.receipt.id).await;
+        let previewed = started.elapsed();
+        let started = Instant::now();
+        let undone = world
+            .imports
+            .undo(&world.alice, all.receipt.id, &preview.plan);
+        undone.await.unwrap();
+        let took = started.elapsed();
+        let mut tx = world.server.store.begin_read().await.unwrap();
+        let told = tx.kept_apart(account, &[]).await.unwrap();
+        let told = told.iter().filter(|side| side.stands).count() / 2;
+        println!(
+            "{} are given back, {told} answers: preview {previewed:.2?}, undo {took:.2?}",
+            preview.returned.len()
+        );
+    }
+}
+
 /// For how long an undo holds the write lock, at most: 5,000 lines go, and with them the records
 /// that 4,900 lines of two other files stand for and the payments of 100 bills.
 #[tokio::test]

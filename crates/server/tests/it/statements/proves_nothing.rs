@@ -7,6 +7,7 @@ use std::time::Instant;
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_server::sync::statements::{ImportError, Imported};
 use coffer_store::TransactionRecord;
+use jiff::civil::date;
 
 use super::guards::contents;
 use super::{COFFEE, STORE, World, world};
@@ -220,6 +221,38 @@ async fn many_alike_of_the_undone_file_alone_are_not_asked_about() {
     let asked =
         |one: &TransactionRecord| !one.flags.is_empty() || !one.duplicate_candidates.is_empty();
     assert!(!all.iter().any(asked));
+}
+
+/// 13 of one day made, amount and wording, which cleared up to 4 days from the last of them.
+/// Another file lists the 12 others, the farthest first, and only a note keeps the last one.
+#[tokio::test]
+async fn of_more_than_the_most_the_nearest_are_asked_about() {
+    let near = ["24", "24", "25", "26", "28", "29", "30", "30"];
+    let row = |day: &str| {
+        let month = if day == "01" { "12" } else { "11" };
+        format!("2026-11-20,2026-{month}-{day},ACME STORE,Acme,Bought,12.00,Ada")
+    };
+    let mut rows: Vec<String> = ["23", "01", "23", "01"].map(row).to_vec();
+    rows.extend(near.map(row));
+    rows.push(row("27"));
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let world = world().await;
+    let (_, account) = world.first(&rows[..12]).await;
+    let all = world.land(&rows, account).await;
+    let last = world.purchases(account).await;
+    let last = last.iter().find(|one| one.posted_on == date(2026, 11, 27));
+    let last = last.unwrap().id;
+    world.note(last, "with Bea").await;
+
+    assert_eq!(world.undo_preview(all.receipt.id).await.asked_again, 8);
+    world.undo(all.receipt.id).await;
+
+    let mut days = Vec::new();
+    for one in world.one(last).await.duplicate_candidates {
+        days.push(world.one(one).await.posted_on.strftime("%d").to_string());
+    }
+    days.sort_unstable();
+    assert_eq!(days, near);
 }
 
 /// Another file lists nine of the twelve: each of the three others is asked about with 8 of these

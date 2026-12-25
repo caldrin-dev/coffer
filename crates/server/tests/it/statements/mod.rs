@@ -21,6 +21,7 @@ mod races;
 mod stale;
 mod taken_back;
 mod undo;
+mod undo_orders;
 
 use std::time::Duration;
 

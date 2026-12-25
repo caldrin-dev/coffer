@@ -20,7 +20,8 @@ use jiff::civil::Date;
 
 use super::matching::Unplaced;
 use super::regrouping::Changed;
-use super::{Apply, Record, latest_of_owner};
+use super::{Apply, Record, latest_of_owner, sync_actor};
+use crate::canonical::orders::attach_source;
 use crate::canonical::side_by_side::listed_by_windows;
 use crate::sync::SyncError;
 
@@ -366,7 +367,7 @@ impl Apply<'_> {
         let record = Record::from_held(shown.clone());
         let created = self.create(account, &record, Some(shown.id), &[]).await?;
         for one in records.iter().filter(|one| one.id != shown.id) {
-            self.tx.attach_source(one.id, created).await?;
+            attach_source(self.tx, self.now, &sync_actor(), one.id, created).await?;
         }
         self.created.push(Changed {
             transaction: created,

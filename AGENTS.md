@@ -58,7 +58,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
-  `orders`, the orders a purchase paid for, read by nothing yet: `address.rs` what an order's text
+  `orders`, the orders a purchase paid for, written by nothing yet: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
@@ -77,6 +77,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
+  the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
+  `sources.rs`, the one place a record gets another transaction, puts it, and `delete_source` there
+  hands a hold's to the record its caller says replaced it),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
@@ -99,7 +102,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the one read transaction for what needs a look (buckets, thresholds and the review count), and with
   `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines, and `statements/records.rs`, which purchase shows each record, which record each line of an import stood for, and what that proves of two purchases, and `statements/undo.rs`, which records only one import lists and where another's line goes when its record does): the connection an account takes them through (provider `statement`, which
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
-- `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
+- `coffer-server` (`crates/server`): `config` and `secrets`; `places` (the places requests run in, so many for each
+  credential and so many reports for all; `http/places.rs` takes them by the route's class, before the handler, and work
+  that starts a task takes them along); `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
@@ -200,7 +205,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   lost and which pending records an answer may remove); the
   provider-agnostic apply step (`apply.rs`; `apply/record.rs` checks and sanitizes an incoming
   record; `apply/holding.rs` keeps the records of an unbound provider account, a later form of a
-  held one in its place; `apply/rejoining.rs` puts held records back at a bind;
+  held one in its place; `apply/removing.rs` removes what a bank no longer lists, and knows which record
+  replaced a hold; `apply/rejoining.rs` puts held records back at a bind;
   `apply/retiring.rs` ends the open holds of a removed connection, and of a provider account
   dismissed or unbound with its history kept;
   `apply/relisted.rs` asks about a posted record a bank lists again under a new id;
@@ -222,7 +228,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   duplicate candidates; `canonical/side_by_side.rs` says whether one bank's two records make two
   purchases; `canonical/untouched.rs` deletes purchases nobody worked on, for an unbinding and an undo; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
-  when its last record is gone); `cli` and
+  when its last record is gone; `canonical/orders.rs` says what becomes of orders when purchases merge or a
+  record moves, and is the only caller of the store's `attach_source`, so that the audit log says it); `cli` and
   the `coffer` binary (`src/main.rs`); `cli/server_key.rs` alone decides whether a key goes with
   the database, makes one only for an unused database, and replaces a lost one. It never imports `sqlx`.
 

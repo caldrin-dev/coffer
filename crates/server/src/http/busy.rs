@@ -3,79 +3,44 @@
 //! path, a name or an amount.
 
 use std::convert::Infallible;
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use axum::extract::{MatchedPath, Request, State};
-use axum::http::request::Parts;
-use axum::middleware::Next;
-use axum::response::Response;
 use coffer_domain::identity::Actor;
 use coffer_store::{Credential, Going, Store};
 
 use super::AppState;
-use super::routes::{Class, Classes};
+use super::places::log_refused;
+use super::routes::Class;
+use crate::places::Places;
 
 /// How often the numbers are logged and start again. Stopping logs the last ones.
 const EVERY: Duration = Duration::from_secs(300);
 
-/// The request's class, and where its place among those going on is kept until it is
-/// answered.
-#[derive(Debug, Clone)]
-struct Kept {
-    class: Class,
-    place: Arc<OnceLock<Going>>,
-}
-
-/// Ends what [`begun`] counted once the request is answered, or dropped.
-pub(super) async fn count(
-    State(classes): State<Arc<Classes>>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    // Nothing is counted that would never be logged.
+/// Counts a request of `class` as one of `actor`, whose credential was found good, until the
+/// answer is dropped. Nothing is counted that would never be logged.
+pub(super) fn begun(state: &AppState, actor: &Actor, class: Class) -> Option<Going> {
     if !tracing::enabled!(tracing::Level::DEBUG) {
-        return next.run(request).await;
+        return None;
     }
-    let path = request.extensions().get::<MatchedPath>();
-    let kept = Kept {
-        class: classes.of(request.method(), path.map(MatchedPath::as_str)),
-        place: Arc::default(),
-    };
-    request.extensions_mut().insert(kept.clone());
-    let response = next.run(request).await;
-    drop(kept);
-    response
+    tracing::debug!(class = class.word(), "a request's class");
+    Some(state.store.request_of(actor))
 }
 
-/// Counts the request `parts` belong to as one of `actor`, once however often it is asked:
-/// from when its credential was found good.
-pub(super) fn begun(parts: &Parts, state: &AppState, actor: &Actor) {
-    if let Some(Kept { class, place }) = parts.extensions.get::<Kept>() {
-        place.get_or_init(|| {
-            tracing::debug!(class = class.word(), "a request's class");
-            state.store.request_of(actor)
-        });
-    }
-}
-
-/// Logs the numbers of `store` every few minutes, for as long as it is polled.
-pub(crate) async fn log_now_and_then(store: &Store) -> Infallible {
+/// Logs the numbers of `store` every few minutes, and what was refused of `places`, for as long
+/// as it is polled.
+pub(crate) async fn log_now_and_then(store: &Store, places: &Places) -> Infallible {
     loop {
         tokio::time::sleep(EVERY).await;
-        log(store);
+        log(store, places);
     }
 }
 
-/// Logs the numbers of `store` since the last time.
-pub(crate) fn log(store: &Store) {
+/// Logs the numbers of `store`, and what was refused of `places`, since the last time.
+pub(crate) fn log(store: &Store, places: &Places) {
+    log_refused(places);
     let busiest = store.take_busiest();
     for one in busiest.credentials {
-        let (kind, credential) = match one.credential {
-            Credential::Session(id) => ("session", id.to_string()),
-            Credential::App(id) => ("app", id.to_string()),
-            Credential::Agent(id) => ("token", id.to_string()),
-        };
+        let (kind, credential) = kind_and_id(one.credential);
         tracing::debug!(
             kind,
             credential,
@@ -93,4 +58,13 @@ pub(crate) fn log(store: &Store) {
         longest_wait_ms = busiest.longest_wait.as_millis(),
         "the store at its busiest"
     );
+}
+
+/// How a credential is named in the log.
+pub(super) fn kind_and_id(credential: Credential) -> (&'static str, String) {
+    match credential {
+        Credential::Session(id) => ("session", id.to_string()),
+        Credential::App(id) => ("app", id.to_string()),
+        Credential::Agent(id) => ("token", id.to_string()),
+    }
 }
