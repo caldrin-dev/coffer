@@ -634,7 +634,7 @@
     filed nowhere, found by day and amount. A page holds no more items than its `limit`, and 20 of each list of an item with a count of the others. A made-up cursor is refused before the work.
   - *What answering for bills lets an injected instruction do.* This is accepted risk (bill matching design §15). A payment's text that misleads an
     agent with the `plan` area can have it link a payment to a bill, refuse one, or say that a bill was paid another way, was skipped or is still
-    owed (`answerBills`). What bounds it:
+    owed (`answerBills`). It can also have it say once of an item that it ended, that it is paid where coffer can't see, or that it costs what a payment paid, which changes many bills at once. What bounds it:
     - an agent never changes or takes back a link, an answer or a refusal that a member gave themselves, nor a month they settled: 409
       `answered_by_member`, decided under the write lock in one place (`bills/whose.rs`), whichever way the agent comes: settling the month, another item's
       bills, a change of the plan (amount, schedule, pause, end), the mark "approximate" or deleting the item. What a member's "that was all of it" and "still owed"
@@ -642,6 +642,9 @@
       "that was all of it", even if coffer or an agent linked its payment later. Filing that later payment elsewhere, or taking off the name it was linked by, isn't held against this. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
     - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
       a member said nothing of; and change what a bill costs, which leaves the member's answer and whether the bill is open;
+    - an item doesn't end over a bill since that was paid, even in part, or settled, whoever asks. An agent changes neither what a member said of the item nor its schedule while a member's end
+      stands, and doesn't say that it is paid outside over an open bill since that a member answered for or linked a payment to. Its end and "paid outside" are listed for 30 days (`items_by_agents`) and
+      can be taken back. A new planned amount isn't listed: the plan and the audit log (`planned_item.update`) have it, as when the agent changes the plan itself, which the same area allows;
     - it moves no money, the links people made of a payment never add up to more than it, and those of a bill never pay it more than it asks together: coffer's own give way, and a second one by hand is refused;
     - an agent sends the `revision` of what it decided on, so an answer to bills that changed since is refused;
     - what an agent closes beyond what was paid is listed for 30 days, each write is audited (`bills.answer`, `bills.take_back`) with member and

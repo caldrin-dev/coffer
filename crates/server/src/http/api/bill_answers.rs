@@ -71,8 +71,21 @@ pub struct BillPath {
                    `paid_another_way` is a 409 `conflict` while payments may be the bill's own. \
                    `detail` names up to 5: say of each what it is, in the same request if you \
                    like.\n\n\
-                   `getForecast` doesn't read any of this yet: it goes by the payments it finds and \
-                   by the months settled.\n\n\
+                   *Once for the whole item.* `ended_on`: it has no bill from that day on. It is a \
+                   409 `conflict` that names the bills if one since was paid, even in part, or \
+                   settled, and one too unless the day is after the first date of the item's latest \
+                   schedule: say then of each bill what became of it. `paid_outside_from`: it is \
+                   paid from that day on where coffer can't see. `null` takes either back, but an \
+                   end only while nobody changed the schedule since. `becomes_planned` of a payment \
+                   makes what it paid of its bill the planned amount, from the bill's month or this \
+                   one, whichever is later. An agent can't change what a member said of the item, \
+                   nor its schedule while a member's end stands, nor say `paid_outside_from` over \
+                   an open bill that a member answered for or linked a payment to. An end and \
+                   `paid_outside_from` that an agent said are in `items_by_agents` of `listBills` \
+                   for 30 days; a new amount is in the audit log only.\n\n\
+                   `getForecast` counts `ended_on` and `becomes_planned` at once, since they change \
+                   the plan. It doesn't read the rest yet: it goes by the payments it finds and by \
+                   the months settled.\n\n\
                    Needs `write`; a token limited to areas needs `plan`, and one with account \
                    grants also `all` at `write`, decided before anything is looked up. An unknown \
                    item is a 404, and so is a goal, which has no bills.",

@@ -113,14 +113,16 @@ pub struct BillAnswersInput {
     #[serde(default)]
     pub answers: Vec<BillAnswerInput>,
     /// The item ended on this day: it has no bill from that day on, so its schedule ends the day
-    /// before. Refused while a bill since was paid. `null` takes it back and gives the schedule the
-    /// end it had before, unless somebody changed the schedule since. Left out, nothing is said.
+    /// before. Refused while a bill since was paid, even in part, or settled, and for a day that
+    /// isn't after the first date of the item's latest schedule. `null` takes it back and gives the
+    /// schedule the end it had before, unless somebody changed the schedule since. Left out, nothing
+    /// is said.
     #[serde(default)]
     #[schema(value_type = Option<String>, format = Date)]
     pub ended_on: Patch<Date>,
     /// From this day on the item is paid where coffer can't see: each of its bills counts until its
     /// day, and is never held after it or asked about, unless it is said to be `still_owed`. `null`
-    /// takes it back. Left out, nothing is said.
+    /// takes it back. Left out, nothing is said. The forecast doesn't read it yet.
     #[serde(default)]
     #[schema(value_type = Option<String>, format = Date)]
     pub paid_outside_from: Patch<Date>,

@@ -9092,7 +9092,7 @@
           "plan"
         ],
         "summary": "Says what became of a planned item's bills.",
-        "description": "Says what became of one item's bills, all that is sent or none of it: 1 to 500 things. coffer then matches the payments again. The answer is the item with its new `revision`, its bills of the dates you named and every other bill, of another item too, whose state or payments this changed, each as `listBills` shows it. So look at `item` of each: a payment that coffer took for another item's bill leaves that one owed.\n\n`still_owed` is a 409 `conflict` when the payment that closed the bill pays the item's bills of other dates too: `detail` names those dates and what to do. Another answer in its place takes back what it said of payments.\n\n*What can be said.* `paid_by`: this payment paid that bill, whole or in part. It takes the place of coffer's own links of the payment, of a refusal of it and of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the item's, so its links with the item go and it is never offered for it again; `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` closes a bill paid in part, `paid_another_way` and `skipped` close one that payments didn't, and `still_owed` holds one until it is paid and, if payments closed it, says that they aren't the item's. `still_owed` also takes back the settlement of the bill's month. What isn't sent stays as it is, and what is said already writes nothing. If a bill you answer wouldn't be as you say with all that the request says, it is a 409 `conflict` that says why, and nothing is written.\n\n*Who says it.* A member's word stands above an agent's. An agent can't change or take back a link, an answer or a refusal that a member gave themselves: 409 `answered_by_member`. What an agent closes beyond what was paid counts at once and is in `closed_by_agents` of `listBills` for 30 days.\n\n*The revision.* An agent sends the item's `revision` from `listBills`, and a person may. If anything shown of the item changed since, it is a 409 `conflict` and nothing is written. So a retry whose first answer was lost is one too: read the bills again.\n\n`paid_another_way` is a 409 `conflict` while payments may be the bill's own. `detail` names up to 5: say of each what it is, in the same request if you like.\n\n`getForecast` doesn't read any of this yet: it goes by the payments it finds and by the months settled.\n\nNeeds `write`; a token limited to areas needs `plan`, and one with account grants also `all` at `write`, decided before anything is looked up. An unknown item is a 404, and so is a goal, which has no bills.",
+        "description": "Says what became of one item's bills, all that is sent or none of it: 1 to 500 things. coffer then matches the payments again. The answer is the item with its new `revision`, its bills of the dates you named and every other bill, of another item too, whose state or payments this changed, each as `listBills` shows it. So look at `item` of each: a payment that coffer took for another item's bill leaves that one owed.\n\n`still_owed` is a 409 `conflict` when the payment that closed the bill pays the item's bills of other dates too: `detail` names those dates and what to do. Another answer in its place takes back what it said of payments.\n\n*What can be said.* `paid_by`: this payment paid that bill, whole or in part. It takes the place of coffer's own links of the payment, of a refusal of it and of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the item's, so its links with the item go and it is never offered for it again; `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` closes a bill paid in part, `paid_another_way` and `skipped` close one that payments didn't, and `still_owed` holds one until it is paid and, if payments closed it, says that they aren't the item's. `still_owed` also takes back the settlement of the bill's month. What isn't sent stays as it is, and what is said already writes nothing. If a bill you answer wouldn't be as you say with all that the request says, it is a 409 `conflict` that says why, and nothing is written.\n\n*Who says it.* A member's word stands above an agent's. An agent can't change or take back a link, an answer or a refusal that a member gave themselves: 409 `answered_by_member`. What an agent closes beyond what was paid counts at once and is in `closed_by_agents` of `listBills` for 30 days.\n\n*The revision.* An agent sends the item's `revision` from `listBills`, and a person may. If anything shown of the item changed since, it is a 409 `conflict` and nothing is written. So a retry whose first answer was lost is one too: read the bills again.\n\n`paid_another_way` is a 409 `conflict` while payments may be the bill's own. `detail` names up to 5: say of each what it is, in the same request if you like.\n\n*Once for the whole item.* `ended_on`: it has no bill from that day on. It is a 409 `conflict` that names the bills if one since was paid, even in part, or settled, and one too unless the day is after the first date of the item's latest schedule: say then of each bill what became of it. `paid_outside_from`: it is paid from that day on where coffer can't see. `null` takes either back, but an end only while nobody changed the schedule since. `becomes_planned` of a payment makes what it paid of its bill the planned amount, from the bill's month or this one, whichever is later. An agent can't change what a member said of the item, nor its schedule while a member's end stands, nor say `paid_outside_from` over an open bill that a member answered for or linked a payment to. An end and `paid_outside_from` that an agent said are in `items_by_agents` of `listBills` for 30 days; a new amount is in the audit log only.\n\n`getForecast` counts `ended_on` and `becomes_planned` at once, since they change the plan. It doesn't read the rest yet: it goes by the payments it finds and by the months settled.\n\nNeeds `write`; a token limited to areas needs `plan`, and one with account grants also `all` at `write`, decided before anything is looked up. An unknown item is a 404, and so is a goal, which has no bills.",
         "operationId": "answerBills",
         "parameters": [
           {
@@ -16607,6 +16607,14 @@
             },
             "description": "At most one for each date."
           },
+          "ended_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The item ended on this day: it has no bill from that day on, so its schedule ends the day\nbefore. Refused while a bill since was paid, even in part, or settled, and for a day that\nisn't after the first date of the item's latest schedule. `null` takes it back and gives the\nschedule the end it had before, unless somebody changed the schedule since. Left out, nothing\nis said."
+          },
           "may_pay_again": {
             "type": "array",
             "items": {
@@ -16627,6 +16635,14 @@
               "$ref": "#/components/schemas/BillPaidByInput"
             },
             "description": "The payments that paid bills, linked in this order. One payment may pay several, each a part\nof it."
+          },
+          "paid_outside_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "From this day on the item is paid where coffer can't see: each of its bills counts until its\nday, and is never held after it or asked about, unless it is said to be `still_owed`. `null`\ntakes it back. Left out, nothing is said. The forecast doesn't read it yet."
           },
           "revision": {
             "type": [
@@ -16961,6 +16977,7 @@
           "items",
           "plan_items",
           "closed_by_agents",
+          "items_by_agents",
           "next"
         ],
         "properties": {
@@ -16974,6 +16991,10 @@
               "$ref": "#/components/schemas/BillView"
             },
             "description": "By planned item, and then by date. It can be empty before the last page."
+          },
+          "items_by_agents": {
+            "$ref": "#/components/schemas/ItemsByAgents",
+            "description": "The items that an agent said in the last 30 days ended, or are paid where coffer can't see.\nOnly on the first page."
           },
           "next": {
             "type": [
@@ -17043,6 +17064,10 @@
           "transaction"
         ],
         "properties": {
+          "becomes_planned": {
+            "type": "boolean",
+            "description": "Whether what it paid of this bill is what the item costs from now on. The planned amount\nthen changes from the month of this bill on, but from this month at the earliest: what was\nplanned in a past month stays, and so does the amount of every bill already paid. At most\none payment of a request says so."
+          },
           "due_on": {
             "type": "string",
             "format": "date",
@@ -17203,9 +17228,22 @@
           "paused",
           "matching_failed",
           "links_not_counted",
-          "refused_payments"
+          "refused_payments",
+          "ended",
+          "paid_outside"
         ],
         "properties": {
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemEnded",
+                "description": "The day it ended on, if somebody said so with `ended_on`: it has no bill from that day on."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "item": {
             "$ref": "#/components/schemas/PlannedItemId"
           },
@@ -17222,6 +17260,17 @@
               "null"
             ],
             "description": "`null` when something stored of the item can't be read."
+          },
+          "paid_outside": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemPaidOutside",
+                "description": "From when it is paid where coffer can't see, if somebody said so. Its bills are `paid` once\ntheir day is over, with nothing in `payments`, but for one said to be still owed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "paused": {
             "type": "boolean",
@@ -21682,6 +21731,58 @@
           }
         }
       },
+      "ItemByAgent": {
+        "type": "object",
+        "description": "What an agent said of an item.",
+        "required": [
+          "item",
+          "said",
+          "from",
+          "said_by",
+          "schedule_changed_since"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId"
+          },
+          "said": {
+            "$ref": "#/components/schemas/ItemWord"
+          },
+          "said_by": {
+            "$ref": "#/components/schemas/BillSaidBy"
+          },
+          "schedule_changed_since": {
+            "type": "boolean",
+            "description": "Whether the schedule of an item that `ended` was changed since: only another change of its\n`schedule` undoes that."
+          }
+        }
+      },
+      "ItemEnded": {
+        "type": "object",
+        "description": "That an item ended.",
+        "required": [
+          "on",
+          "said_by",
+          "schedule_changed_since"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "said_by": {
+            "$ref": "#/components/schemas/BillSaidBy"
+          },
+          "schedule_changed_since": {
+            "type": "boolean",
+            "description": "Whether somebody changed the item's schedule since. That then says when it ends, and\n`ended_on` can't take this back."
+          }
+        }
+      },
       "ItemLine": {
         "type": "object",
         "description": "One item's part in the window.",
@@ -21805,6 +21906,53 @@
           "unpaid": {
             "$ref": "#/components/schemas/Money",
             "description": "What a recurring bill or one-off dated before the window still needs, back through last\nmonth: the occurrences no transaction paid."
+          }
+        }
+      },
+      "ItemPaidOutside": {
+        "type": "object",
+        "description": "That an item is paid where coffer can't see.",
+        "required": [
+          "from",
+          "said_by"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "said_by": {
+            "$ref": "#/components/schemas/BillSaidBy"
+          }
+        }
+      },
+      "ItemWord": {
+        "type": "string",
+        "description": "What can be said once of all bills of an item.",
+        "enum": [
+          "ended",
+          "paid_outside"
+        ]
+      },
+      "ItemsByAgents": {
+        "type": "object",
+        "description": "What agents said of items.",
+        "required": [
+          "shown",
+          "others"
+        ],
+        "properties": {
+          "others": {
+            "type": "integer",
+            "description": "How many others there are.",
+            "minimum": 0
+          },
+          "shown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemByAgent"
+            },
+            "description": "As many as a page may have bills, the latest said first."
           }
         }
       },
