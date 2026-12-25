@@ -88,6 +88,29 @@ impl ItemsByAgents {
 /// What a month asks of an item: its amount, what kind of item it is, and its category.
 type Terms = (Money, PlanDirection, Option<PlanSpending>, CategoryId);
 
+/// What taking back that an item ended would do to its schedule.
+#[derive(Serialize)]
+enum TakenBack {
+    /// Nobody said that it ended, so there is nothing to take back.
+    Nothing,
+    /// It had no end before, and goes on without one.
+    GoesOn,
+    /// It had this end before.
+    EndsOn(Date),
+}
+
+impl TakenBack {
+    fn of(said: &[BillItemAnswer]) -> Self {
+        let ended = said.iter().find_map(|one| match one.said {
+            BillItemSaid::Ended { had_end_on, .. } => {
+                Some(had_end_on.map_or(Self::GoesOn, Self::EndsOn))
+            }
+            BillItemSaid::PaidOutside => None,
+        });
+        ended.unwrap_or(Self::Nothing)
+    }
+}
+
 /// The plan of an item as its revision covers it, as somebody who says something of its bills goes
 /// by it: what it asks from this month on, each change that waits included, the schedule there is,
 /// the one that waits, and the end that taking back "it ended" would give it. A new name, note or
@@ -97,7 +120,7 @@ pub(super) struct PlanAsRead {
     terms: Vec<(Option<CalendarMonth>, Terms)>,
     schedule: PlanSchedule,
     waiting: Option<PlanSchedule>,
-    had_end_on: Option<Option<Date>>,
+    taken_back: TakenBack,
 }
 
 impl PlanAsRead {
@@ -126,10 +149,7 @@ impl PlanAsRead {
             terms: iter::once((None, terms(month))).chain(later).collect(),
             schedule: item.schedule,
             waiting: item.schedules.pending_after(month),
-            had_end_on: said.iter().find_map(|one| match one.said {
-                BillItemSaid::Ended { had_end_on, .. } => Some(had_end_on),
-                BillItemSaid::PaidOutside => None,
-            }),
+            taken_back: TakenBack::of(said),
         }
     }
 }

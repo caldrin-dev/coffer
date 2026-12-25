@@ -380,7 +380,20 @@ async fn bills_paid_where_coffer_cant_see_count_until_their_day() {
 /// said has it: the plan does, and the audit log.
 #[tokio::test]
 async fn what_a_payment_paid_becomes_the_planned_amount() {
-    for (days, from) in [(0, "2026-11"), (20, "2026-12")] {
+    let in_november = json!([
+        ["2026-11", 0],
+        ["2026-12", 1_120],
+        ["2027-01", 1_120],
+        ["2027-02", 1_120]
+    ]);
+    // Today's forecast takes at most 10 % more for a bill, so December holds November's 1,000 too.
+    let in_december = json!([
+        ["2026-12", 2_120],
+        ["2027-01", 1_120],
+        ["2027-02", 1_120],
+        ["2027-03", 0]
+    ]);
+    for (days, from, held) in [(0, "2026-11", in_november), (20, "2026-12", in_december)] {
         let rent = rent().await;
         let paid = rent.pay("2026-11-06", 1_120).await;
         rent.days_go_by(days);
@@ -406,11 +419,7 @@ async fn what_a_payment_paid_becomes_the_planned_amount() {
         // The forecast finds a payment by its amount: planned at 1,120, November's bill is paid.
         let found = if from == "2026-11" { 1_000 } else { 0 };
         assert_eq!(less, 3 * 120 - found, "{from}: three bills cost 120 more");
-        let months = rent.held_by_month().await;
-        let months = months.as_array().unwrap().iter();
-        let at_new = months.filter(|one| one[1] == 1_120).map(|one| &one[0]);
-        let at_new: Vec<&Value> = at_new.collect();
-        assert_eq!(at_new, ["2026-12", "2027-01", "2027-02"], "{from}");
+        assert_eq!(rent.held_by_month().await, held, "{from}");
 
         let page = read(&rent, "/api/v1/bills").await;
         for list in ["items_by_agents", "closed_by_agents"] {

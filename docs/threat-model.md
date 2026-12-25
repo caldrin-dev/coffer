@@ -651,8 +651,12 @@
       rest on, the links and the agents' refusals, is theirs with it, also a link coffer makes as the request is matched. No agent's answer opens a bill that a member closed with
       "that was all of it", even if coffer or an agent linked its payment later. Filing that later payment elsewhere, or taking off the name it was linked by, isn't held against this. A member's word replaces an agent's, by settling a month too. An agent's "still owed" takes back a month that an agent settled, never a member's;
     - what it can still do beside a member's word: link a payment to a bill a member says is still owed, which is owed until paid; refuse or link payments
-      a member said nothing of; and change what a bill costs, which leaves the member's answer and whether the bill is open;
-    - an item doesn't end over a bill since that was paid, even in part, or settled, whoever asks. An agent changes neither what a member said of the item nor its schedule while a member's end
+      a member said nothing of; and change what a bill costs, which leaves the member's answer. **A lower amount can close a bill that was paid in part,** also by a payment a member linked: 400 of 1,000 are paid,
+      and the agent makes the planned amount 400. The 600 are then owed no more and on no list, only in the audit log (`planned_item.update`). `answerBills` and `undoBillAnswer` refuse an agent that, unless it says
+      `paid_in_full`, which is listed. A plain change of the item's `amount` isn't guarded yet (cof-1bz.32);
+    - **an end that an agent gives by a plain change of the item's `schedule` isn't guarded:** unlike `ended_on` it is on no list, and only the audit log says who set it. It can't end a bill that somebody linked a payment to, nor
+      change the schedule while a member's own end stands;
+    - an item doesn't end over a bill since that was paid, even in part, or take bills from a settled month or give it any, whoever asks. An agent changes neither what a member said of the item nor its schedule while a member's end
       stands, and doesn't say that it is paid outside over an open bill since that a member answered for or linked a payment to. Its end and "paid outside" are listed for 30 days (`items_by_agents`) and
       can be taken back. A new planned amount isn't listed: the plan and the audit log (`planned_item.update`) have it, as when the agent changes the plan itself, which the same area allows;
     - it moves no money, the links people made of a payment never add up to more than it, and those of a bill never pay it more than it asks together: coffer's own give way, and a second one by hand is refused;

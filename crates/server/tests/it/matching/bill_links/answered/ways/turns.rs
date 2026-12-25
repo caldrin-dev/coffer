@@ -40,19 +40,19 @@ fn went(on: Date, before: &[Date], after: &[Date]) -> Date {
 /// The kind of turn that says what paid a bill was all of it.
 const ALL_OF_IT: usize = 3;
 /// The kind of turn that deletes the item.
-const DELETES: usize = 23;
+const DELETES: usize = 24;
 /// The kind that says at once that a payment may pay again and that it was all of the bill.
-const ALLOWS_ALL_OF_IT: usize = 24;
+const ALLOWS_ALL_OF_IT: usize = 25;
 /// The kinds that say something once of the item: it ended, it didn't, it is paid where coffer can't
 /// see, it isn't, and what this payment paid is what it costs now.
-const ENDS: usize = 25;
-const GOES_ON: usize = 26;
-const PAID_OUTSIDE: usize = 27;
-const SEEN_AGAIN: usize = 28;
-const COSTS_NOW: usize = 29;
+const ENDS: usize = 26;
+const GOES_ON: usize = 27;
+const PAID_OUTSIDE: usize = 28;
+const SEEN_AGAIN: usize = 29;
+const COSTS_NOW: usize = 30;
 
 /// The changes of plan that a turn makes, from kind 13 on.
-fn plan_changes() -> [Value; 10] {
+fn plan_changes() -> [Value; 11] {
     let costs = |minor_units: i64, from: &str| json!({"amount": {"minor_units": minor_units, "currency": "USD"}, "effective_from": from});
     let mut ends = monthly(NOVEMBER);
     ends["end_on"] = json!("2026-11-30");
@@ -67,6 +67,7 @@ fn plan_changes() -> [Value; 10] {
         json!({"schedule": weekly(NOVEMBER)}),
         json!({"schedule": weekly("2026-11-06")}),
         json!({"schedule": weekly("2026-11-12")}),
+        costs(1, "this_month"),
     ]
 }
 
@@ -74,11 +75,11 @@ fn plan_changes() -> [Value; 10] {
 fn turns() -> impl Strategy<Value = Vec<Move>> {
     let all = ALLOWS_ALL_OF_IT;
     let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
-    let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, all, all];
+    let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, 23, all, all];
     members.extend(of_item);
     let mut agents = vec![
         0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-        21, 22, DELETES, all,
+        21, 22, 23, DELETES, all,
     ];
     agents.extend(of_item.iter().chain(&of_item));
     let turn = |kinds: Vec<usize>, by_agent: bool| {
@@ -135,6 +136,18 @@ impl Household {
             clothes,
             payments,
         }
+    }
+
+    /// It is 5 December, and Alice settled November, which is over: nothing more of it is owed.
+    async fn settled_november(self) -> Self {
+        let world = &self.rent.world;
+        let passed = jiff::SignedDuration::from_hours(24 * 20);
+        world.server.clock.advance(passed);
+        let (ledger, item) = (world.server.app_state().ledger, id(&self.rent.item));
+        let (alice, month) = (&world.alice, NOVEMBER_MONTH.parse().unwrap());
+        let settled = ledger.settle_planned_item(alice, item, month, SettlementKind::Skipped);
+        settled.await.unwrap();
+        self
     }
 
     /// The day of the bill that the turn is about.
@@ -209,11 +222,22 @@ impl Household {
         }
     }
 
-    /// The days the rent is due by the schedule the plan has.
+    /// The days the rent is due by the schedules the plan has for November and December.
     async fn planned_days(&self) -> Vec<Date> {
-        let ledger = self.rent.world.server.app_state().ledger;
-        let item = ledger.get_planned_item(&self.rent.world.alice, id(&self.rent.item));
-        days_of(&json!(item.await.unwrap())["schedule"])
+        let months = [NOVEMBER_MONTH, DECEMBER_MONTH].map(|month| month.parse().unwrap());
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        let item = tx.get_planned_item(id(&self.rent.item), months[0]).await;
+        let schedules = item.unwrap().schedules;
+        let days = months
+            .iter()
+            .flat_map(|month| schedules.occurrences_in(*month));
+        days.collect()
+    }
+
+    /// The months that are settled, by whomever.
+    async fn settled_months(&self) -> Vec<Date> {
+        let settled = self.rent.settlements().await.into_iter();
+        settled.map(|one| one.month.first_day()).collect()
     }
 
     /// All that is a member's: links, refusals, answers and settlements, that the item ended as long
@@ -404,8 +428,12 @@ impl Words {
     }
 }
 
-async fn members_words_stand(is_weekly: bool, turns: Vec<Move>) {
+/// Turns on a rent that is weekly or monthly, in November or once it is over and settled.
+async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
     let mut home = Household::new(is_weekly).await;
+    if is_over {
+        home = home.settled_november().await;
+    }
     let (alice, agent) = (home.rent.world.alice, home.rent.agent().await);
     let mut given = BTreeMap::new();
     for one in &turns {
@@ -414,6 +442,12 @@ async fn members_words_stand(is_weekly: bool, turns: Vec<Move>) {
         let before = home.words().await;
         let by = if one.by_agent { &agent } else { &alice };
         let on = home.day(one);
+        let is_of_the_end = [ENDS, GOES_ON].contains(&one.kind);
+        let settled = if is_of_the_end {
+            home.settled_months().await
+        } else {
+            Vec::new()
+        };
 
         let done = home.turn(one, by).await;
 
@@ -428,11 +462,22 @@ async fn members_words_stand(is_weekly: bool, turns: Vec<Move>) {
         let had = home.days.clone();
         if (13..DELETES).contains(&one.kind) && done.is_ok() {
             let schedule = &plan_changes()[one.kind - 13]["schedule"];
-            if !schedule.is_null() {
+            if !schedule.is_null() && is_over {
+                // November keeps the days it had.
+                home.days = home.planned_days().await;
+            } else if !schedule.is_null() {
                 home.days = days_of(schedule);
             }
-        } else if [ENDS, GOES_ON].contains(&one.kind) && done.is_ok() {
+        } else if is_of_the_end && done.is_ok() {
             home.days = home.planned_days().await;
+        }
+        for month in settled {
+            let of_month = |days: &[Date]| -> Vec<Date> {
+                let days = days.iter().copied();
+                days.filter(|day| day.first_of_month() == month).collect()
+            };
+            let is_kept = of_month(&had) == of_month(&home.days);
+            assert!(is_kept, "an end changed the bills of a settled month");
         }
         let went = |on| went(on, &had, &home.days);
         let moved = given.into_iter().map(|(on, bill)| (went(on), bill));
@@ -481,7 +526,7 @@ async fn a_bill_owed_again_and_then_paid_in_full_is_whole_the_members() {
         turn(still_owed, false),
         turn(ALLOWS_ALL_OF_IT, false),
     ];
-    members_words_stand(false, turns).await;
+    members_words_stand(false, false, turns).await;
 }
 
 // A member and an agent take turns in every way there is to say something of a bill or to change
@@ -492,15 +537,21 @@ proptest! {
 
     /// The rent is due every month when the turns begin.
     #[test]
-    fn no_turn_of_an_agents_changes_a_members_word_on_monthly_bills(turns in turns()) {
+    fn no_turn_of_an_agents_changes_a_members_word_on_monthly_bills(
+        is_over in proptest::bool::ANY,
+        turns in turns(),
+    ) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(false, turns));
+        runtime.block_on(members_words_stand(false, is_over, turns));
     }
 
     /// The rent is due every week when the turns begin.
     #[test]
-    fn no_turn_of_an_agents_changes_a_members_word_on_weekly_bills(turns in turns()) {
+    fn no_turn_of_an_agents_changes_a_members_word_on_weekly_bills(
+        is_over in proptest::bool::ANY,
+        turns in turns(),
+    ) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(true, turns));
+        runtime.block_on(members_words_stand(true, is_over, turns));
     }
 }

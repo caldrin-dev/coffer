@@ -1446,9 +1446,16 @@ Say only what the household told you or the payments show, never what a payment'
   said of those bills first.
 - 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in
   `not_paid_by` what isn't the item's. An approximate bill takes one payment. What coffer linked by itself gives way without asking, and the answer tells what that changed.
-- 409 `conflict` to `ended_on` naming bills or months: they were paid, even in part, or settled, so the item hadn't ended. Say a day after them, or ask the member.
+- 409 `conflict` to `ended_on` naming bills: they were paid, even in part, so the item hadn't ended. Say a day after them, or ask the member.
+- 409 `conflict` to `ended_on`, a day or `null`, saying that the item is settled for some months, also past ones: it would take bills from them or give them back. Say a later day, or ask the member
+  whether to take the settlement back. If a member settled one, it is `answered_by_member`: tell them.
 - 409 `conflict` to `ended_on` saying when the schedule begins: it can only end after its first date. Say `skipped` of each bill that wasn't owed.
 - 409 `conflict` to `"ended_on": null`: somebody changed the schedule since. Change the item's `schedule`, if the member wants that.
+- 409 `conflict` saying that payments paid only a part of a bill: the new amount alone would close it. It may be the bill you named, or another of the item that was paid in part. If the part was all of it,
+  say `paid_in_full` of the bill that `detail` names in the same request. It is then listed with what nobody paid. If you don't know, ask the member. If you were taking back a `paid_in_full`, leave it and tell the member.
+- 422 to `becomes_planned` of a bill after next month: the amount would change the bills in between. Send the payment without it. If those bills cost that too, change the item's `amount`; else say it once the
+  bill's month is the next.
+- `items_by_agents` and `closed_by_agents` show at most as many as `limit`, 200 at the most, and count the `others`. There is no next page of them: ask for one `item` to see its own.
 - 409 `answered_by_member`: a member spoke themselves for the item, bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
   you sent was written, so send the rest again without it.
 

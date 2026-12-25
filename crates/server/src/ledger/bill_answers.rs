@@ -72,8 +72,9 @@ pub struct BillPaidByInput {
     pub minor_units: Option<i64>,
     /// Whether what it paid of this bill is what the item costs from now on. The planned amount
     /// then changes from the month of this bill on, but from this month at the earliest: what was
-    /// planned in a past month stays, and so does the amount of every bill already paid. At most
-    /// one payment of a request says so.
+    /// planned in a past month stays, and so does the amount of every bill already paid. Refused of
+    /// a bill after next month, unless that is planned already. An agent whose payments are only a
+    /// part of the bill says `paid_in_full` of it too. At most one payment of a request says so.
     #[serde(default)]
     pub becomes_planned: bool,
 }
@@ -113,10 +114,11 @@ pub struct BillAnswersInput {
     #[serde(default)]
     pub answers: Vec<BillAnswerInput>,
     /// The item ended on this day: it has no bill from that day on, so its schedule ends the day
-    /// before. Refused while a bill since was paid, even in part, or settled, and for a day that
-    /// isn't after the first date of the item's latest schedule. `null` takes it back and gives the
-    /// schedule the end it had before, unless somebody changed the schedule since. Left out, nothing
-    /// is said.
+    /// before. Refused while a bill since was paid, even in part, for a day that isn't after the
+    /// first date of the item's latest schedule, and where it would change the bills of a settled
+    /// month, a past one too. `null` takes it back and gives the schedule the end it had before,
+    /// unless somebody changed the schedule since or a settled month would get bills back. Left
+    /// out, nothing is said.
     #[serde(default)]
     #[schema(value_type = Option<String>, format = Date)]
     pub ended_on: Patch<Date>,

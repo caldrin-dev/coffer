@@ -72,13 +72,21 @@ pub struct BillPath {
                    `detail` names up to 5: say of each what it is, in the same request if you \
                    like.\n\n\
                    *Once for the whole item.* `ended_on`: it has no bill from that day on. It is a \
-                   409 `conflict` that names the bills if one since was paid, even in part, or \
-                   settled, and one too unless the day is after the first date of the item's latest \
-                   schedule: say then of each bill what became of it. `paid_outside_from`: it is \
-                   paid from that day on where coffer can't see. `null` takes either back, but an \
-                   end only while nobody changed the schedule since. `becomes_planned` of a payment \
-                   makes what it paid of its bill the planned amount, from the bill's month or this \
-                   one, whichever is later. An agent can't change what a member said of the item, \
+                   409 `conflict` that names the bills if one since was paid, even in part, and one \
+                   that names the months if it would change the bills of a settled month, a past \
+                   one too. It is one as well unless the day is after the first date of the item's \
+                   latest schedule: say then of each bill what became of it. `paid_outside_from`: \
+                   it is paid from that day on where coffer can't see. `null` takes either back, \
+                   but an end only while nobody changed the schedule since and no settled month \
+                   would get bills back.\n\n\
+                   `becomes_planned` of a payment makes what it paid of its bill the planned \
+                   amount, from the bill's month or this one, whichever is later. For a bill after \
+                   next month it is a 422, unless that amount is planned already. An agent gets a \
+                   409 `conflict` when the payments are only a part of the bill, or when the new \
+                   amount would close another bill of the item that was paid in part: `detail` names \
+                   the bill, and `paid_in_full` of it in the same request says that the part was \
+                   all of it.\n\n\
+                   An agent can't change what a member said of the item, \
                    nor its schedule while a member's end stands, nor say `paid_outside_from` over \
                    an open bill that a member answered for or linked a payment to. An end and \
                    `paid_outside_from` that an agent said are in `items_by_agents` of `listBills` \
@@ -127,7 +135,10 @@ pub(super) async fn answer(
                    a bill on that date any more. A settlement of the month stays, and only what it \
                    said of this bill goes.\n\n\
                    An agent takes back what agents said and leaves what a member said themselves. \
-                   When there is nothing else, it is a 409 `answered_by_member`.\n\n\
+                   When there is nothing else, it is a 409 `answered_by_member`. When it takes back \
+                   `paid_in_full` and the planned amount is by now no more than what was paid, the \
+                   bill would stay closed and be on no list: a 409 `conflict` for an agent, and a \
+                   member may.\n\n\
                    Needs `write`; a token limited to areas needs `plan`, and one with account \
                    grants also `all` at `write`, decided before anything is looked up. An unknown \
                    item is a 404, and so is a goal.",
@@ -137,7 +148,8 @@ pub(super) async fn answer(
         (status = 200, description = "The item and its bills as they are now.", body = ItemBillsView),
         (status = 409, description = "`answered_by_member`: only a member said something of this \
                                       bill, and an agent asks. `conflict`: something stored of the \
-                                      item can't be read. Nothing was written.",
+                                      item can't be read, or an agent's undoing would leave a bill \
+                                      closed by a lower amount alone. Nothing was written.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

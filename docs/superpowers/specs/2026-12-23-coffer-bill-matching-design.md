@@ -210,8 +210,10 @@ A mark that comes and goes while the bank has the payment back closes nothing wi
 paid with 100 on the 3rd, and the plan is then raised to 112 from January: January stays paid at 100, and February is planned at 112. Or
 85 paid it under its name and the plan is cut to 40: it stays paid. So the write that changes the amount keeps, in `bill_amounts`, the amount
 of each paid bill from that month on, and leaves its links alone. The rules can't do this by themselves: they read links and today's
-plan, and 100 paid of 112 looks the same whether the plan was raised before the payment or after. If the payment goes later,
-the bill is open again at the amount kept.
+plan, and 100 paid of 112 looks the same whether the plan was raised before the payment or after. The amount is
+kept only while something closes the bill. If the payment goes later, or the word that closed it is taken back or replaced, its row in
+`bill_amounts` goes too: the bill is open again at what the plan says now, and coffer's links to it are judged again. A payment that only
+doesn't count for now still closes it (§7), and a bill whose date is gone keeps its amount for when the date comes back.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
 can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it: the
@@ -330,9 +332,15 @@ can't read the forecast.
   - `ended_on`: the schedule ends the day before, so the forecast counts it at once. A bill since that was paid, even in part, or settled shows that the item hadn't ended: a 409 that names
     the bills or months, and nobody's payment is touched. The day must be after the first date of the item's latest schedule, else a 409 that says so: each bill then gets its own answer. So an item
     whose day was changed in September can't be ended in June. It never makes an item go on for longer than planned. `null` gives back the end there was before, and is a 409 once somebody changed the schedule since.
+    Neither takes bills from a settled month nor gives it any, a past month too: a 409 that names the months, and for an agent `answered_by_member` when a member settled one. An end that the schedule has
+    already is kept as said all the same, so that a member's word is theirs. An end that an agent gives by a plain change of the `schedule` isn't one of these: it is on no list, and only the audit log has it.
   - `paid_outside_from`: its bills are paid once their day is over, unless one is said to be still owed. The forecast reads it from step 9 on, and until then holds them as before. `null` takes it back.
   - `becomes_planned` of one payment in `paid_by`: what it pays of its bill is the planned amount from the bill's month on, or from this month if that one is over. The forecast counts it at once. Paid bills keep the
-    amount they were paid at. It isn't on a list for 30 days: the plan shows it, and the audit log has it.
+    amount they were paid at. It isn't on a list for 30 days: the plan shows it, and the audit log has it. Of a bill after next month it is a 422, as the amount would change the bills in between, unless
+    that amount is planned already.
+  - **No agent's answer closes a bill by a lower amount alone,** since what nobody paid would be on no list: 400 of 1,000 are paid, and 400 becomes the planned amount. A 409 `conflict` that asks for `paid_in_full`
+    of the bill, which is listed with the 600, in two cases: `becomes_planned` of a bill paid in part, and an answer whose new amount would close another bill of the item that was paid in part. Taking back a
+    `paid_in_full` whose bill would then be closed at the lower amount is a 409 as well, and stays with the member. A member can do all three. An agent's plain change of the `amount` still closes such a bill (cof-1bz.32).
   - The end and the amount go through the one path that changes a plan. The item shows `ended` and `paid_outside`, which its `revision` covers, and `items_by_agents` of the list has what agents said in the last 30 days.
   - An agent changes neither what a member said of the item, nor its schedule while a member's end stands, nor says that it is paid outside over an open bill since that a member answered for or
     linked a payment to: 409 `answered_by_member`. A member who says what an agent said makes it theirs.
@@ -404,7 +412,8 @@ the plan says something else of it.
 | A name, or its "also sells", is changed or removed | coffer's links that rest on this name are judged again: each keeps the name coffer read when it made it, whatever the bank writes of the payment since. Those that another confirmed name of the bill fits stand (§5). The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. If a coffer older than the pauses changed the item and wrote none, only months known to be paused are forgiven: taken up with no pause written, none is, and the entry says `pause_start_unknown`; paused again with one still open, that one covers no month, and the entry names the months owed (`owed_again_from`, `owed_again_through`). An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |
 | Somebody says that the item ended (`ended_on`, §6) | Its schedule ends the day before, or stays as it was if it ended earlier. The bills since are gone, as by any change of the schedule, and none of them was paid: else it is refused. Bills before that day keep all that is theirs. What was said of a bill since that wasn't paid stays on its old date and counts for nothing. An agent is refused an end over a bill that a member answered for |
-| The end is taken back | The schedule has the end it had before, or none, so the bills are there again, with what was said of them, and open ones are matched again. Refused once somebody changed the schedule since, as nobody knows what they meant |
+| The end is taken back | The schedule has the end it had before, or none, so the bills are there again, with what was said of them, and open ones are matched again. Refused once somebody changed the schedule since, as nobody knows what they meant, and while a month that would get bills back is settled |
+| What closed a bill goes, and the plan's amount changed meanwhile | The bill is open at what the plan says now, not at the amount it was closed at (§5) |
 | The item is paid where coffer can't see from a day on (`paid_outside_from`, §6) | No link, answer or settlement changes. coffer links no payment to its bills since by itself, and each is paid once its day is over, unless somebody says that it is still owed. Taken back, the bills that nothing else closed are open again and are matched again |
 | The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused (409 `answered_by_member`) when a member linked, answered, refused, settled or named anything of it, or when that can't be read, and the audit entry says what went |
 | A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
