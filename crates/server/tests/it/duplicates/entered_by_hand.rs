@@ -2,9 +2,12 @@
 //! does entering it, and merging the two keeps what the person did, whatever the bank does later.
 
 mod asked_again;
+mod carried;
+mod handed_back;
 mod withdrawn;
 
 use axum::http::StatusCode;
+use coffer_domain::audit::AuditValue;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{ReviewStatus, SplitInput, TransactionOrigin};
@@ -16,8 +19,8 @@ use serde_json::json;
 
 use super::transfer_links::{linked, the_other_side};
 use super::{
-    Link, World, account, apply, category, dismiss, get, holding, link, merge, patch, record, send,
-    transactions, unmerge, world,
+    Link, World, account, apply, before, category, dismiss, get, holding, last_event, link, merge,
+    patch, record, send, transactions, unmerge, world,
 };
 
 pub(super) async fn enter(
@@ -399,7 +402,7 @@ async fn deleting_a_bare_entry_is_refused_as_that() {
         minor_units: -1_250,
         description: "Lunch".into(),
         payee: None,
-        memo: None,
+        memo: Some("table 4".into()),
         notes: None,
     };
     let bare = world
@@ -416,6 +419,11 @@ async fn deleting_a_bare_entry_is_refused_as_that() {
     let body = json!({"duplicate": bare, "discard_duplicate_state": true});
     let (status, _) = merge(&world, entered, body).await;
     assert_eq!(status, StatusCode::OK);
+    let gone = last_event(&world, bare, "transaction.merged").await;
+    assert!(
+        before(&gone, "memo") == AuditValue::Text("table 4".into()),
+        "the log keeps the memo"
+    );
 }
 
 #[tokio::test]
@@ -436,7 +444,8 @@ async fn un_merging_gives_each_its_own_and_tells_them_apart() {
     assert_eq!(questions(&world, &link, entered).await, 0, "answered");
 }
 
-/// Two alike, merged crosswise: the others are asked about together, not both with the first.
+/// Two alike, merged crosswise: the others are asked about together at once. Whether the two
+/// entered are one stays asked too, until the bank's other one is the second: it listed both.
 #[tokio::test]
 async fn what_a_merge_leaves_over_is_paired_again() {
     let world = world().await;
@@ -452,6 +461,14 @@ async fn what_a_merge_leaves_over_is_paired_again() {
 
     merge(&world, first, json!({"duplicate": asks_second})).await;
 
-    assert_eq!(questions(&world, &link, first).await, 0);
-    assert_eq!(questions(&world, &link, second).await, 1);
+    let mut left = all.iter().filter(|one| one.id != asks_second);
+    let left = left.find(|one| !one.entered_by_hand).unwrap().id;
+    assert_eq!(questions(&world, &link, left).await, 1, "with the second");
+    assert_eq!(questions(&world, &link, first).await, 1, "with the second");
+    assert_eq!(questions(&world, &link, second).await, 2);
+
+    merge(&world, second, json!({"duplicate": left})).await;
+
+    assert_eq!(questions(&world, &link, first).await, 0, "the bank says so");
+    assert_eq!(questions(&world, &link, second).await, 0, "nothing is left");
 }
