@@ -149,7 +149,7 @@ impl Undoing {
         let orders: BTreeMap<_, _> = tx.orders_of(&with_orders).await?.into_iter().collect();
         let orders = orders.into_iter().map(|(purchase, list)| {
             let texts = list.entries.iter();
-            let texts = texts.map(|entry| Some(entry.order.as_ref()?.stored_text().to_owned()));
+            let texts = texts.map(|entry| Some(entry.order.as_ref()?.stored_text().clone()));
             (purchase, list.set_by == SetBy::Person, texts.collect())
         });
         let moved = self.moved.iter();
