@@ -121,7 +121,7 @@ pub use kept_balances::{BroughtIn, KeptBalance, ReportedDays};
 pub use left_by_version::{LeftByVersion, VERSION_OF_0_4_0, contents_for_tests};
 pub use members::{Member, NewMember};
 pub use needs_a_look::NeedsALookData;
-pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
+pub use net_worth::{NetWorthChangeData, NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
 pub use noted_questions::{NotedQuestion, QuestionSide, QuestionSideNumber};
 pub use orders::{Attached, MoveEnd, OrderRow, OrdersMoved, StoredOrders};
 pub use passkeys::{NewPasskey, PasskeyRecord};

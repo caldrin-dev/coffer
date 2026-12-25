@@ -12,12 +12,14 @@ mod answer;
 mod balance_days;
 mod bind;
 mod buckets;
+mod change;
 mod conversion;
 mod documented;
 mod fx_api;
 mod manual_rates;
 mod no_balance;
 mod settings;
+mod speed;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};

@@ -18,12 +18,13 @@ use coffer_domain::fx::{FxCoverage, FxFetchStatus, HeldRate, ManualCoverage};
 use coffer_domain::identity::Actor;
 use coffer_domain::money::Currency;
 use coffer_domain::net_worth::{
-    CurrencyState, MIN_VALUE_DATE, NetWorthError, NetWorthInput, NetWorthInterval, NetWorthReport,
-    RateMissingReason, ReportAccount, net_worth_report, period_ends,
+    CurrencyState, MIN_VALUE_DATE, NetWorthChange, NetWorthChangeInput, NetWorthError,
+    NetWorthInput, NetWorthInterval, NetWorthReport, RateMissingReason, ReportAccount,
+    net_worth_change, net_worth_report, period_ends,
 };
 use coffer_domain::plan::{strict_date, validate_as_of};
 use coffer_domain::policy::{AccountLevel, Action, authorize};
-use coffer_store::{AccountRecord, NetWorthData};
+use coffer_store::{AccountRecord, NetWorthData, StoreError};
 use jiff::ToSpan as _;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -56,6 +57,45 @@ pub struct NetWorthQuery {
     pub interval: Option<NetWorthInterval>,
     /// Whether each account's own points are answered too, by default `true`.
     pub account_points: Option<bool>,
+}
+
+/// Between the ends of which two days net worth is compared.
+#[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct NetWorthChangeQuery {
+    /// The day whose end the change starts from, written exactly `YYYY-MM-DD`, in the years
+    /// 1970 to 2200: by default one year before `to` or today, whichever is earlier. For a
+    /// whole month, name the last day of the month before. A `from` after today, or after
+    /// `to`, is refused with 422.
+    #[serde(default, deserialize_with = "strict_date::deserialize_option")]
+    pub from: Option<Date>,
+    /// The day whose end the change goes to, written exactly `YYYY-MM-DD`, in the years 1970
+    /// to 2200: by default the household's today. A later day is answered as today.
+    #[serde(default, deserialize_with = "strict_date::deserialize_option")]
+    pub to: Option<Date>,
+}
+
+/// The days asked for, or the defaults: up to `today`, from a year before the last day that
+/// can be answered.
+fn days_asked(
+    from: Option<Date>,
+    to: Option<Date>,
+    today: Date,
+) -> Result<(Date, Date), LedgerError> {
+    let to = to.unwrap_or(today);
+    validate_as_of(to).map_err(plan_items::invalid)?;
+    let from = match from {
+        Some(from) => from,
+        // No day after today is answered, so that is where a default year ends.
+        None => to
+            .min(today)
+            .checked_sub(1.year())
+            .map_err(|_| refused(NetWorthError::OutOfRange))?
+            .max(MIN_VALUE_DATE),
+    };
+    validate_as_of(from).map_err(plan_items::invalid)?;
+    Ok((from, to))
 }
 
 /// What a report covers, once the defaults of a [`NetWorthQuery`] are filled in.
@@ -199,18 +239,8 @@ impl Ledger {
         let zone = self.timezone().await?;
         let today = self.time.today_in(&zone);
         let query = query_for(today);
-        let to = query.to.unwrap_or(today);
-        validate_as_of(to).map_err(plan_items::invalid)?;
-        // No day after today is answered, so that is where a default year ends.
+        let (from, to) = days_asked(query.from, query.to, today)?;
         let answerable = to.min(today);
-        let from = match query.from {
-            Some(from) => from,
-            None => answerable
-                .checked_sub(1.year())
-                .map_err(|_| refused(NetWorthError::OutOfRange))?
-                .max(MIN_VALUE_DATE),
-        };
-        validate_as_of(from).map_err(plan_items::invalid)?;
         let interval = query.interval.unwrap_or(NetWorthInterval::Month);
 
         // Refused from the query alone, before any read, so a refusal says nothing of what
@@ -239,7 +269,69 @@ impl Ledger {
         today: Date,
         zone: &TimeZone,
     ) -> Result<NetWorthReport, LedgerError> {
-        let input = NetWorthInput {
+        net_worth_report(&self.report_input(data, asked, today, zone)).map_err(refused)
+    }
+
+    /// Why what the accounts `actor` sees at `balances` come to moved between two days, and
+    /// what was paid into investments against what they earned. Of an account whose
+    /// transactions it can't see, only the balances are read; a transfer link with a side in
+    /// such an account, or in one it can't see at all, is as if it weren't there.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::net_worth`].
+    pub async fn net_worth_change(
+        &self,
+        actor: &Actor,
+        query: NetWorthChangeQuery,
+    ) -> Result<NetWorthChange, LedgerError> {
+        authorize(actor, Action::ReadHousehold)?;
+        let access = self.access.resolve(actor).await?;
+        let zone = self.timezone().await?;
+        let today = self.time.today_in(&zone);
+        let (from, to) = days_asked(query.from, query.to, today)?;
+        // Refused from the query alone, before any read, as a report is.
+        if from > to.min(today) {
+            return Err(refused(NetWorthError::RangeInverted));
+        }
+        let data = self
+            .store
+            .net_worth_change_data(
+                &access.scope(AccountLevel::Balances),
+                &access.scope(AccountLevel::Transactions),
+                (from, to.min(today)),
+                &zone,
+            )
+            .await
+            .map_err(|err| match err {
+                StoreError::SumTooLarge => refused(NetWorthError::OutOfRange),
+                other => other.into(),
+            })?;
+        let asked = ReportRange {
+            from,
+            to,
+            interval: NetWorthInterval::Month,
+            account_points: true,
+        };
+        let input = NetWorthChangeInput {
+            report: self.report_input(data.net_worth, asked, today, &zone),
+            details: data.details,
+            lines: data.lines,
+            links: data.links,
+            rates: data.rates,
+        };
+        net_worth_change(&input).map_err(refused)
+    }
+
+    /// What the domain makes a report `asked` for on `today` from.
+    fn report_input(
+        &self,
+        data: NetWorthData,
+        asked: ReportRange,
+        today: Date,
+        zone: &TimeZone,
+    ) -> NetWorthInput {
+        NetWorthInput {
             today,
             from: asked.from,
             to: asked.to,
@@ -258,8 +350,7 @@ impl Ledger {
                 .iter()
                 .map(|record| report_account(record, zone))
                 .collect(),
-        };
-        net_worth_report(&input).map_err(refused)
+        }
     }
 
     /// Why rates may be missing, per currency of a visible account or the display

@@ -70,7 +70,7 @@ fn daily_value_from_row(row: &SqliteRow) -> Result<DailyValue, StoreError> {
 }
 
 /// Pushes `(?, ?, …)` for `values`, which must not be empty.
-fn push_list<T: ToString>(query: &mut QueryBuilder<Sqlite>, values: &[T]) {
+pub(super) fn push_list<T: ToString>(query: &mut QueryBuilder<Sqlite>, values: &[T]) {
     query.push(" (");
     let mut separated = query.separated(", ");
     for value in values {
@@ -90,7 +90,8 @@ fn rows_query(head: &'static str, accounts: &[AccountId], dates: &[Date]) -> Que
     query
 }
 
-async fn fetch_rows(
+/// The rows of `accounts` on `dates`, by account and day.
+pub(super) async fn fetch_rows(
     conn: &mut SqliteConnection,
     accounts: &[AccountId],
     dates: &[Date],
