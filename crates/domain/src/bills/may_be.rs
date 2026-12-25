@@ -1,11 +1,10 @@
-//! The payments that may be an open bill's, and why coffer didn't link them (rule 5).
-
-use std::collections::{BTreeMap, BTreeSet};
+//! What makes a payment one that may be an open bill's, and why coffer didn't link it (rule 5).
+//! [`Offers`](super::offers::Offers) finds them.
 
 use super::EARLY_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
-use super::matching::{is_in_category, is_partly_in_category, judge};
-use super::types::Weight;
+use super::matching::{is_in_category, is_partly_in_category};
+use super::types::{BillId, Weight};
 use crate::ids::TransactionId;
 
 /// The most payments shown for one bill or one item: the closest in amount.
@@ -52,89 +51,53 @@ pub struct Candidates {
 /// Whether `amount` of `paid` has what a payment of `of` for this bill has, linked or not: the
 /// item's name at any amount, or the category, or none yet, at half to double `of`.
 pub(super) fn looks_like(paid: &Paid<'_>, amount: i128, bill: &Standing<'_>, of: i128) -> bool {
-    is_since(paid, bill)
+    paid.is_since(bill)
         && (paid.has_name_of(bill.item.item)
             || is_partly_in_category(paid, bill.due) && amount * 2 >= of && amount <= of * 2)
 }
 
-/// Whether it is in the bill's currency and posted from 7 days before its date on.
-fn is_since(paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    bill.due.amount.currency == paid.payment.amount.currency
-        && days_from(bill.due.on, paid.payment.posted_on) >= -EARLY_DAYS
+/// Whether all of `paid`, or the part linked to nothing, may be this bill's, or its rest once a
+/// part of it is paid.
+pub(super) fn may_be_its(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
+    paid.is_free(book, bill) && looks_like(paid, paid.rest(), bill, bill.left())
 }
 
-/// Whether nobody and nothing said what `paid`, or its rest, is to this bill. The rest of one
-/// that an agent linked to a date of the item isn't offered for another date of it: a member who
-/// refused it would take off the agent's link too.
-fn is_free(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> bool {
-    let is_its = |&(id, by): &(super::BillId, Weight)| {
-        id == bill.id() || id.item == bill.item.item && by < Weight::Member
-    };
-    paid.rest() > 0
-        && bill.takes_payments()
-        && !book.is_refused(paid.payment.transaction, bill.item.item)
-        && !paid.links.iter().any(is_its)
-}
+impl Paid<'_> {
+    /// Whether it is in the bill's currency and posted from 7 days before its date on.
+    pub fn is_since(&self, bill: &Standing<'_>) -> bool {
+        bill.due.amount.currency == self.payment.amount.currency
+            && days_from(bill.due.on, self.payment.posted_on) >= -EARLY_DAYS
+    }
 
-/// The places of the payments of which all, or the part linked to nothing, may be this bill's, or
-/// its rest once a part of it is paid.
-pub(super) fn may_be(book: &Book<'_>, bill: &Standing<'_>) -> BTreeSet<usize> {
-    if !bill.takes_payments() {
-        return BTreeSet::new();
+    /// Whether nobody and nothing said what it, or its rest, is to this bill. The rest of one that
+    /// an agent linked to a date of the item isn't offered for another date of it: a member who
+    /// refused it would take off the agent's link too.
+    pub fn is_free(&self, book: &Book<'_>, bill: &Standing<'_>) -> bool {
+        let is_its = |&(id, by): &(BillId, Weight)| {
+            id == bill.id() || id.item == bill.item.item && by < Weight::Member
+        };
+        self.rest() > 0
+            && bill.takes_payments()
+            && !book.is_refused(self.payment.transaction, bill.item.item)
+            && !self.links.iter().any(is_its)
     }
-    let named = book.named_since(bill).iter();
-    let places = named
-        .chain(book.filed_since(None, bill))
-        .chain(book.filed_since(bill.due.category, bill));
-    let left = bill.left();
-    let is_it = |at: &usize| {
-        let paid = &book.payments[*at];
-        looks_like(paid, paid.rest(), bill, left) && is_free(book, paid, bill)
-    };
-    places.copied().filter(is_it).collect()
-}
 
-/// The payments to show for `bills`, one bill or the open ones of an item.
-pub(super) fn candidates(book: &Book<'_>, bills: &[&Standing<'_>]) -> Candidates {
-    // For the place of each payment, the bill it is closest to.
-    let mut closest = BTreeMap::new();
-    for &bill in bills {
-        for at in may_be(book, bill) {
-            let off = (book.payments[at].rest() - bill.left()).abs();
-            let known = closest.entry(at).or_insert((off, bill));
-            if off < known.0 {
-                *known = (off, bill);
-            }
-        }
-    }
-    let mut others = BTreeSet::new();
-    for &bill in bills {
-        if bill.due.category.is_some() && bill.takes_payments() {
-            let is_other = |at: &usize| {
-                let paid = &book.payments[*at];
-                !closest.contains_key(at) && is_since(paid, bill) && is_free(book, paid, bill)
-            };
-            let filed = book.filed_since(bill.due.category, bill).iter();
-            others.extend(filed.copied().filter(is_other));
-        }
-    }
-    let others = others.len() + closest.len().saturating_sub(MOST_CANDIDATES);
-    let mut found: Vec<_> = closest.into_iter().collect();
-    // Places follow the day and then the transaction.
-    found.sort_by_key(|&(at, (off, _))| (off, at));
-    let shown = found.into_iter().take(MOST_CANDIDATES);
-    let shown = shown.map(|(at, (_, bill))| Candidate {
-        transaction: book.payments[at].payment.transaction,
-        why: why(book, &book.payments[at], bill),
-    });
-    Candidates {
-        shown: shown.collect(),
-        others,
+    /// Whether it may be this bill's, or is filed in its category at another amount.
+    pub fn is_shown_or_counted(&self, book: &Book<'_>, bill: &Standing<'_>) -> bool {
+        let mut parts = self.payment.parts.iter();
+        let category = bill.due.category;
+        let is_filed = category.is_some() && parts.any(|part| part.category == category);
+        may_be_its(book, self, bill) || is_filed && self.is_since(bill) && self.is_free(book, bill)
     }
 }
 
-/// Why `paid`, which may be this bill's, wasn't linked to it.
-fn why(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> NotLinked {
+/// Why `paid`, which may be this bill's, wasn't linked to it. `judged` says why it is linked to no
+/// bill at all, `None` when it would be now.
+pub(super) fn why(
+    paid: &Paid<'_>,
+    bill: &Standing<'_>,
+    judged: impl FnOnce() -> Option<NotLinked>,
+) -> NotLinked {
     if paid.payment.may_be_duplicate {
         return NotLinked::MayBeDuplicate;
     }
@@ -153,10 +116,10 @@ fn why(book: &Book<'_>, paid: &Paid<'_>, bill: &Standing<'_>) -> NotLinked {
             return NotLinked::SeveralBills;
         }
     }
-    match judge(book, paid) {
+    match judged() {
         // By its amount alone it is judged for the dates near it, which this one may not be.
-        Err(NotLinked::NoName) if bill.item.names.is_empty() => NotLinked::OutOfDays,
-        Err(why) => why,
-        Ok(_) => NotLinked::NotMatchedYet,
+        Some(NotLinked::NoName) if bill.item.names.is_empty() => NotLinked::OutOfDays,
+        Some(why) => why,
+        None => NotLinked::NotMatchedYet,
     }
 }

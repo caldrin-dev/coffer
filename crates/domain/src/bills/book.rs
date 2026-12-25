@@ -11,8 +11,8 @@ use super::types::{
     BillId, BillItem, BillLink, BillPayment, BillSaid, BillsInput, DueDate, LinkNotCounted, Weight,
     WhyNotCounted,
 };
-use super::{EARLY_DAYS, LATE_DAYS};
-use crate::ids::{CategoryId, PlannedItemId, TransactionId};
+use super::{EARLY_DAYS, LATE_DAYS, SAME_AMOUNT_DAYS};
+use crate::ids::{PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 
 /// How many days `later` is after `on`, negative when it is before.
@@ -136,11 +136,8 @@ pub(super) struct Book<'a> {
     refused: BTreeMap<(TransactionId, PlannedItemId), Weight>,
     /// The place of each payment in `payments`.
     places: BTreeMap<TransactionId, usize>,
+    /// The bills of each amount, by date.
     by_amount: BTreeMap<(Currency, i64), Vec<BillId>>,
-    /// The places of the payments that have an item's name, the oldest first.
-    by_item: BTreeMap<PlannedItemId, Vec<usize>>,
-    /// The same for those with a part in a category, or with one that nobody filed.
-    by_category: BTreeMap<Option<CategoryId>, Vec<usize>>,
 }
 
 impl<'a> Book<'a> {
@@ -159,8 +156,6 @@ impl<'a> Book<'a> {
             refused: BTreeMap::new(),
             places: BTreeMap::new(),
             by_amount: BTreeMap::new(),
-            by_item: BTreeMap::new(),
-            by_category: BTreeMap::new(),
         };
         for item in &input.items {
             let first = first(item);
@@ -185,29 +180,20 @@ impl<'a> Book<'a> {
                 book.by_amount.entry(amount).or_default().push(id);
             }
         }
+        for bills in book.by_amount.values_mut() {
+            bills.sort_by_key(|bill| bill.on);
+        }
         for one in &input.refusals {
             let known = book.refused.entry((one.transaction, one.item));
             let known = known.or_insert(one.by);
             *known = one.by.max(*known);
         }
-        book.index_payments();
+        let places = book.payments.iter().enumerate();
+        book.places = places
+            .map(|(at, paid)| (paid.payment.transaction, at))
+            .collect();
         book.read_links(input);
         book
-    }
-
-    fn index_payments(&mut self) {
-        for (at, paid) in self.payments.iter().enumerate() {
-            self.places.insert(paid.payment.transaction, at);
-            for item in &paid.named {
-                self.by_item.entry(item.item).or_default().push(at);
-            }
-            for part in &paid.payment.parts {
-                let places = self.by_category.entry(part.category).or_default();
-                if places.last() != Some(&at) {
-                    places.push(at);
-                }
-            }
-        }
     }
 
     /// The links of a payment count for no more than it, the heaviest word first (rule 6).
@@ -284,27 +270,28 @@ impl<'a> Book<'a> {
             .map(|(_, bill)| bill)
     }
 
-    /// The bills of exactly this amount.
-    pub fn of_amount(&self, amount: Money) -> impl Iterator<Item = &Standing<'a>> {
+    /// The bills of exactly this amount, due at most [`SAME_AMOUNT_DAYS`] before or after `day`.
+    pub fn of_amount(&self, amount: Money, day: Date) -> impl Iterator<Item = &Standing<'a>> {
         let ids = self.by_amount.get(&(amount.currency, amount.minor_units));
-        ids.into_iter().flatten().map(|id| &self.bills[id])
+        let ids = ids.map_or(&[][..], Vec::as_slice);
+        let first = ids.partition_point(|id| days_from(id.on, day) > SAME_AMOUNT_DAYS);
+        let ids = ids[first..].iter();
+        let near = ids.take_while(move |id| days_from(id.on, day) >= -SAME_AMOUNT_DAYS);
+        near.map(|id| &self.bills[id])
     }
 
-    /// The places of the payments that have the item's name, from 7 days before the bill on.
-    pub fn named_since(&self, bill: &Standing<'_>) -> &[usize] {
-        self.those_since(bill, self.by_item.get(&bill.item.item))
-    }
-
-    /// The places of those with a part in `category`, from the same day on.
-    pub fn filed_since(&self, category: Option<CategoryId>, bill: &Standing<'_>) -> &[usize] {
-        self.those_since(bill, self.by_category.get(&category))
-    }
-
-    fn those_since<'b>(&self, bill: &Standing<'_>, places: Option<&'b Vec<usize>>) -> &'b [usize] {
-        let places = places.map_or(&[][..], Vec::as_slice);
+    /// The place of the first payment posted from 7 days before the bill on.
+    pub fn first_since(&self, bill: &Standing<'_>) -> usize {
         let is_before =
-            |&at: &usize| days_from(bill.due.on, self.payments[at].payment.posted_on) < -EARLY_DAYS;
-        &places[places.partition_point(is_before)..]
+            |paid: &Paid<'_>| days_from(bill.due.on, paid.payment.posted_on) < -EARLY_DAYS;
+        self.payments.partition_point(is_before)
+    }
+
+    /// The items for which somebody refused the payment.
+    pub fn refused_for(&self, transaction: TransactionId) -> impl Iterator<Item = PlannedItemId> {
+        let of = |item: uuid::Uuid| (transaction, PlannedItemId::from_uuid(item));
+        let items = of(uuid::Uuid::nil())..=of(uuid::Uuid::max());
+        self.refused.range(items).map(|((_, item), _)| *item)
     }
 }
 

@@ -55,7 +55,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
   each bill and whether it is closed, `matching.rs` with `judge_payments`, the only place that links a
-  payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
+  payment by itself, `may_be.rs` what makes a payment one that may be an open bill's and why it wasn't linked, `offers.rs` with the payments
+  to show for each bill and `asked.rs` with those in question for a budget, both found by day and amount on the shelves of `shelf.rs`,
+  never by a walk past every payment for each bill (`tests/plain.rs` compares them with that walk),
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
   `orders`, the orders a purchase paid for: `address.rs` what an order's text
