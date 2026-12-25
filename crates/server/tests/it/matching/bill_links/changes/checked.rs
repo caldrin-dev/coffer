@@ -16,8 +16,23 @@ use super::super::marked::Mark;
 /// The one name an item can have, as coffer folds it.
 const NAME: &str = "purchase";
 
-/// What a link pays, on what basis, and the name it rests on.
-type Link = (i64, LinkBasis, Option<String>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Link {
+    amount_minor: i64,
+    basis: LinkBasis,
+    /// The name it rests on.
+    name: Option<String>,
+    /// Whether it pays its bill whole, whatever its amount.
+    closes: bool,
+}
+
+/// What was said last of whether an item is approximate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Approximate {
+    pub is_so: bool,
+    pub by_agent: bool,
+}
+
 type Links = BTreeMap<TransactionId, Link>;
 /// Links by the place of their bill's item and their payment.
 pub(super) type LinksOf = BTreeSet<(usize, TransactionId)>;
@@ -65,6 +80,11 @@ pub(super) enum Step {
     Unsettled {
         at: usize,
     },
+    /// An item was said to be approximate, or not to be.
+    Approximate {
+        at: usize,
+        said: Approximate,
+    },
 }
 
 /// A payment as the steps so far left it.
@@ -93,8 +113,9 @@ struct Bill {
 
 impl Bill {
     fn is_paid(&self) -> bool {
-        let paid: i64 = self.links.values().map(|(paid, ..)| paid).sum();
+        let paid: i64 = self.links.values().map(|link| link.amount_minor).sum();
         self.amount.is_some_and(|all| paid >= all)
+            || self.links.values().any(|link| link.closes)
             || match self.said.map(|one| one.said) {
                 Some(BillSaid::PaidAnotherWay) => true,
                 Some(BillSaid::PaidInFull) => paid > 0,
@@ -116,8 +137,8 @@ impl Bill {
     }
 }
 
-fn is_somebodys((_, basis, _): &Link) -> bool {
-    matches!(basis, LinkBasis::Member | LinkBasis::Agent)
+fn is_somebodys(link: &Link) -> bool {
+    matches!(link.basis, LinkBasis::Member | LinkBasis::Agent)
 }
 
 /// The rows of one item, and what its plan says of each date.
@@ -134,6 +155,7 @@ pub(super) struct Item {
     kept: BTreeMap<Date, i64>,
     /// How November is settled, by whom and when.
     settled: Option<Said>,
+    approximate: Option<Approximate>,
 }
 
 impl Item {
@@ -164,7 +186,12 @@ impl Item {
         let mut links: BTreeMap<Date, Links> = BTreeMap::new();
         for one in &stored.records.payments {
             let name = tx.name_behind_link(&one.link()).await.unwrap();
-            let link = (one.amount_minor, one.made_by.basis(), name);
+            let link = Link {
+                amount_minor: one.amount_minor,
+                basis: one.made_by.basis(),
+                name,
+                closes: one.closes,
+            };
             let of_day = links.entry(one.bill.on).or_default();
             of_day.insert(one.transaction, link);
         }
@@ -193,7 +220,27 @@ impl Item {
                 by_agent: one.agent.is_some(),
                 at: one.settled_at,
             }),
+            approximate: stored.said_mark().map(|one| Approximate {
+                is_so: one.approximate,
+                by_agent: one.by.agent.is_some(),
+            }),
         }
+    }
+
+    pub fn is_approximate(&self) -> bool {
+        self.approximate.is_some_and(|one| one.is_so)
+    }
+
+    /// What is said of the mark once `said` was, unless an agent changed a member's word by that. A
+    /// member's word becomes theirs even where an agent said the same.
+    fn approximate_after(&self, said: Approximate) -> Result<Option<Approximate>, &'static str> {
+        if said.by_agent && said.is_so == self.is_approximate() {
+            return Ok(self.approximate);
+        }
+        if said.by_agent && self.approximate.is_some_and(|one| !one.by_agent) {
+            return Err("an agent changed what a member said of the mark");
+        }
+        Ok(Some(said))
     }
 
     /// The dates of its first bills.
@@ -327,6 +374,13 @@ impl Household<'_> {
         if !matches!(step, Step::Changed) && before.planned != after.planned {
             return Err("the plan changed by itself");
         }
+        let approximate = match step {
+            Step::Approximate { at: of, said } if of == at => before.approximate_after(said)?,
+            _ => before.approximate,
+        };
+        if after.approximate != approximate {
+            return Err("the mark isn't what was said last, or is somebody else's");
+        }
         let mut expected = before.moved(after)?;
         for (on, bill) in &mut expected {
             self.happens(at, *on, bill, step);
@@ -353,7 +407,12 @@ impl Household<'_> {
                 amount_minor,
             } => {
                 if (at, on) == (item, day) {
-                    let link = (amount_minor, LinkBasis::Member, None);
+                    let link = Link {
+                        amount_minor,
+                        basis: LinkBasis::Member,
+                        name: None,
+                        closes: before.is_approximate(),
+                    };
                     bill.links.insert(payment, link);
                 }
             }
@@ -382,6 +441,12 @@ impl Household<'_> {
                 let is_its_own = bill.said.map(|one| one.at) == before.settled.map(|one| one.at);
                 if at == item && is_november && is_its_own {
                     bill.said = None;
+                }
+            }
+            Step::Approximate { at, said } => {
+                // Taking the mark off changes no link.
+                if at == item && said.is_so {
+                    bill.links.values_mut().for_each(|link| link.closes = true);
                 }
             }
         }
@@ -452,22 +517,29 @@ impl Household<'_> {
         let is_gone = !after.planned.contains_key(&on);
         let pays_another = is_gone && self.bills_of(id) > 0;
         let is_elsewhere = payment.is_a_goals || !after.is_of(on, payment.category);
-        let is_filed_away = link.1 == LinkBasis::Exact && payment.is_refiled && is_elsewhere;
+        let is_filed_away = link.basis == LinkBasis::Exact && payment.is_refiled && is_elsewhere;
         // An open one is judged again for any new filing, too.
         let is_open = !after.bill_with(on, id, link).is_closed();
         let is_judged = payment.is_refiled || self.replanned.contains(&(at, id));
         pays_another || is_filed_away || (is_open && is_judged)
     }
 
-    /// Whether coffer may have linked this payment to the bill of `on` by itself.
+    /// Whether coffer may have linked this payment to the bill of `on` by itself. The link closes its
+    /// bill by the mark as it is now, and by no earlier one.
     fn may_come(&self, at: usize, on: Date, id: TransactionId, link: &Link) -> bool {
-        let (amount_minor, basis, name) = link;
+        let Link {
+            amount_minor,
+            basis,
+            name,
+            closes,
+        } = link;
         let after = &self.after[at];
         let Some(payment) = self.payment(id) else {
             return false;
         };
         after.planned.contains_key(&on)
             && *amount_minor == payment.amount_minor
+            && *closes == after.is_approximate()
             && payment.mark.is_none()
             && !payment.is_a_goals
             && match basis {

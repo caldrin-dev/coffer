@@ -7,9 +7,10 @@ mod checked;
 use coffer_domain::bills::{BillAnswer, BillSaid};
 use coffer_domain::plan::{CalendarMonth, SettlementKind};
 use coffer_server::ledger::LedgerError;
+use coffer_server::ledger::bill_names::{BillNameInput, BillNamesInput};
 use coffer_store::BillAnswerRecord;
 
-use self::checked::{Household, Item, LinksOf, Payment, Said, Step};
+use self::checked::{Approximate, Household, Item, LinksOf, Payment, Said, Step};
 use super::marked::Mark;
 use super::*;
 
@@ -53,7 +54,8 @@ fn recurring(chance: &mut Chance) -> Value {
 /// A household and the payments of it that are left.
 struct Life {
     rent: Rent,
-    /// What an agent says.
+    agent: Actor,
+    /// What the agent says.
     by_agent: SaidBy,
     savings: AccountId,
     goal: Value,
@@ -84,6 +86,7 @@ impl Life {
         Self {
             items: [id(&rent.item), repair],
             categories: [rent.category, clothes],
+            agent,
             by_agent: SaidBy {
                 agent: Some(token),
                 ..rent.by()
@@ -363,6 +366,34 @@ impl Life {
         is_done.then_some(step)
     }
 
+    /// A member or an agent says that an item is approximate, or that it isn't, and leaves its names.
+    async fn say_approximate(&self, chance: &mut Chance) -> Option<Step> {
+        let at = chance.below(2);
+        let is_so = chance.below(2) == 0;
+        let by_agent = chance.below(2) == 0;
+        let world = &self.rent.world;
+        let actor = if by_agent { &self.agent } else { &world.alice };
+        let ledger = world.server.app_state().ledger;
+        let listed = ledger.bill_names(actor).await.unwrap().items;
+        let mut listed = listed.into_iter();
+        let bill = listed.find(|one| one.item == self.items[at]).unwrap();
+        let names = bill.names.into_iter().map(|one| BillNameInput {
+            words: one.words,
+            sells_more: one.sells_more,
+            state: one.state,
+        });
+        let asked = BillNamesInput {
+            item: bill.item,
+            revision: bill.revision,
+            names: names.collect(),
+            approximate: Some(is_so),
+            proposes_approximate: false,
+        };
+        let said = Approximate { is_so, by_agent };
+        let is_done = was_done(ledger.set_bill_names(actor, vec![asked]).await);
+        is_done.then_some(Step::Approximate { at, said })
+    }
+
     async fn change(&self, chance: &mut Chance, before: &[Item; 2]) -> Option<Step> {
         let at = chance.below(2);
         let patch = self.patch(chance, before[at].is_one_off);
@@ -385,7 +416,7 @@ impl Life {
         let second = jiff::SignedDuration::from_secs(1);
         self.rent.world.server.clock.advance(second);
         let before = self.read().await;
-        let (name, step) = match chance.below(18) {
+        let (name, step) = match chance.below(20) {
             0..=2 => ("pay", Some(self.pay(chance).await)),
             3 => ("link", Some(self.link(chance, &before).await)),
             4 => ("merge", Some(self.merge(chance).await)),
@@ -393,6 +424,7 @@ impl Life {
             7 | 8 => ("file", Some(self.file(chance).await)),
             9 => ("settle", self.settle(chance).await),
             10 | 11 => ("mark", Some(self.mark(chance).await)),
+            12 | 13 => ("approximate", self.say_approximate(chance).await),
             _ => ("change", self.change(chance, &before).await),
         };
         let after = self.read().await;
