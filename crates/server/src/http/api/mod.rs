@@ -75,13 +75,20 @@ pub(super) async fn never_stored(request: Request, next: Next) -> Response {
     response
 }
 
+/// `router` with net worth: what it is, and why it moved.
+fn with_net_worth(router: ApiRouter) -> ApiRouter {
+    router
+        .op(Class::Report, routes!(reports::net_worth))
+        .op(Class::Report, routes!(reports::net_worth_change))
+}
+
 /// Every API operation, routed and documented.
 fn routes() -> ApiRouter {
     use Class::{Long, Open, Read, Report, ReportingWrite, Write};
     // Asks a provider and changes a connection, so it takes one of the provider's places.
     let provider = Class::Provider(Place::Taken);
 
-    ApiRouter::new()
+    with_net_worth(ApiRouter::new())
         .op(Class::HeldRead, routes!(changes::get))
         .op(Open, routes!(app_sessions::create))
         .op_untagged(Read, routes!(app_sessions::get))
@@ -156,8 +163,6 @@ fn routes() -> ApiRouter {
         .op(Report, routes!(future::get))
         .op(Write, routes!(future::update_settings))
         .op(Report, routes!(reports::plan_vs_actual))
-        .op(Report, routes!(reports::net_worth))
-        .op(Report, routes!(reports::net_worth_change))
         .op(Report, routes!(spending::get))
         .op(Report, routes!(spending_comparison::get))
         .op(Read, routes!(fx::coverage))
