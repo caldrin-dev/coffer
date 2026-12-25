@@ -204,13 +204,24 @@ pub(crate) async fn write_mark(
 
 #[cfg(all(test, feature = "testkit"))]
 mod tests {
-    use std::sync::mpsc;
+    use std::sync::{Arc, mpsc};
+
+    use coffer_domain::ids::AgentTokenId;
+    use coffer_store::Credential;
 
     use super::*;
+    use crate::places::{Needs, Places, holding};
 
     /// The request goes away while its count goes on.
     #[tokio::test]
-    async fn a_count_keeps_its_place_to_its_end() {
+    async fn a_count_keeps_its_place_and_its_requests_to_its_end() {
+        let one = Credential::Agent(AgentTokenId::new());
+        let requests = Arc::new(Places::default());
+        let reading = Needs {
+            running: true,
+            ..Needs::NOTHING
+        };
+        let of_request = requests.enter(one).unwrap().hold(reading).await.unwrap();
         let places = count_places();
         let mut held = Vec::new();
         while places.has_room() {
@@ -218,13 +229,18 @@ mod tests {
         }
         let (go_on, waits) = mpsc::channel::<()>();
         let work = move || waits.recv().unwrap();
-        let request = tokio::spawn(count_in(held.pop().unwrap(), work));
+        let count = count_in(held.pop().unwrap(), work);
+        let request = tokio::spawn(holding(of_request, count));
         tokio::task::yield_now().await;
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
         assert!(!places.has_room(), "its count still goes on");
+        assert_eq!(requests.entered(one), 1, "and counts among its token's");
 
         go_on.send(()).unwrap();
         assert!(places.place().await.is_some(), "it is through");
+        while requests.entered(one) > 0 {
+            tokio::task::yield_now().await;
+        }
     }
 }
