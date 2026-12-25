@@ -199,7 +199,7 @@ async fn a_list_of_two_records_names_none_while_one_of_them_is_held() {
         .await;
     let own = fed.id_of("a").await;
     let (b, c) = (fed.id_of("b").await, fed.id_of("c").await);
-    let (ledger, alice) = (fed.world.ledger.clone(), fed.world.alice.clone());
+    let (ledger, alice) = (fed.world.ledger.clone(), fed.world.alice);
     ledger.merge(&alice, own, b, false).await.unwrap();
     fed.give(own, &[X], givers.person).await;
     fed.unbind(1).await;
