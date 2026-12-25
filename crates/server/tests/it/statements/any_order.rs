@@ -7,7 +7,7 @@
 //! - nothing a person did, and no buyer, has moved to another purchase;
 //! - a line is asked about with all it resembles, and only an answer or a file ends a question;
 //! - a card costs what its lines say, but for purchases that coffer asked about;
-//! - the household's few bills are paid by what matching everything again would find, and an
+//! - the household's few bills are paid once, by what matching everything again would find, and an
 //!   import takes no payment off a bill.
 //!
 //! Of several equal purchases, the person may merge a correction with the wrong one, and dismiss
@@ -111,6 +111,7 @@ struct Happened {
 
 struct Story<'w> {
     world: &'w World,
+    owed: plan::Owed,
     cards: [Card; 2],
     bank: ProviderAccountId,
     category: CategoryId,
@@ -509,7 +510,7 @@ impl Story<'_> {
             }
         }
         self.check(card).await;
-        self.happened.paid += plan::check(self.world).await;
+        self.happened.paid += plan::check(self.world, &self.owed).await;
     }
 }
 
@@ -530,9 +531,9 @@ async fn live(seed: u64) -> Happened {
         card(&world, &mut chance, "SECOND").await,
     ];
     let food = category(&world, "Food").await;
-    plan::owe(&world, food).await;
     let mut story = Story {
         world: &world,
+        owed: plan::owe(&world, food).await,
         cards,
         bank: bank_account(&world).await,
         category: food,

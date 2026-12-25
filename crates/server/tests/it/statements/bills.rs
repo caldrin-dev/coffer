@@ -151,13 +151,18 @@ impl World {
     }
 
     /// Imports `new` into the card of `old` a minute later: the purchase it adds.
-    async fn bring(&self, old: TransactionId, new: &str) -> TransactionId {
+    pub(super) async fn bring(&self, old: TransactionId, new: &str) -> TransactionId {
+        self.bring_beside(&[old], new).await
+    }
+
+    /// The same, of a card with several.
+    pub(super) async fn bring_beside(&self, old: &[TransactionId], new: &str) -> TransactionId {
         self.server.clock.advance(SignedDuration::from_mins(1));
-        let card = self.one(old).await.account;
+        let card = self.one(old[0]).await.account;
         let done = self.import(&file(&[new]), &Target::Account(card)).await;
         assert_eq!((done.receipt.new, done.receipt.to_check), (1, 1));
         let all = self.purchases(card).await;
-        all.iter().find(|one| one.id != old).unwrap().id
+        all.iter().find(|one| !old.contains(&one.id)).unwrap().id
     }
 }
 
