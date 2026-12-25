@@ -179,7 +179,8 @@ async fn a_question_that_waits_for_a_line_to_leave_outlives_a_wrong_merge() {
 
 /// 12.00 and 13.20 came in one file. 13.20 became 14.00, and then 14.40, which the person merges
 /// with the 12.00. Coffer goes on asking whether 14.00 and 14.40 are one. They are, but the first
-/// file lists both as they were before, so a merge waits until the 12.00 is taken out.
+/// file lists both as they were before, so a merge waits until the 12.00 is taken out. Whether the
+/// 12.00 is the other one was open too, so it is asked again, once, and the person says no.
 #[tokio::test]
 async fn two_that_a_file_lists_as_they_were_are_one_once_the_wrong_line_is_out() {
     let world = world().await;
@@ -205,10 +206,30 @@ async fn two_that_a_file_lists_as_they_were_are_one_once_the_wrong_line_is_out()
     both.sort_unstable();
     assert_eq!(named, both);
 
-    world.take_out_twelve(account, twelve).await;
+    let left = world.take_out_twelve(account, twelve).await;
     world.merge(thirteen, twelve).await;
     assert_eq!(world.one(thirteen).await.amount_minor, -1_440);
     assert_eq!(world.spent(account).await, 1_200 + 1_440);
-    let all = world.purchases(account).await;
-    assert!(all.iter().all(|one| one.flags.is_empty()));
+
+    // It asked whether 12.00 is what 13.20 became before 14.40 came, and nobody answered that.
+    let asked = world.one(left).await.duplicate_candidates;
+    assert_eq!(asked, [thirteen], "one question is left");
+    world.two_by_a_file(left, thirteen).await;
+    let ledger = &world.server.ledger;
+    let told = ledger.dismiss_duplicate(&world.alice, left, &asked).await;
+    told.unwrap();
+    let settled = async |when: &str| {
+        let all = world.purchases(account).await;
+        assert!(all.iter().all(|one| one.flags.is_empty()), "{when}");
+    };
+    settled("a person answered it").await;
+    // Nor does a line that passes through it ask again.
+    let bakery = "2026-11-20,2026-11-21,BAKERY,,Bought,30.00,Ada";
+    world.land(&[bakery], account).await;
+    world.merge(left, world.only(account, 3_000).await).await;
+    let held = world.one(left).await;
+    let mut lines = held.sources.iter();
+    let line = lines.find(|line| line.fields.amount_minor == -3_000);
+    world.part(left, line.unwrap().id).await;
+    settled("it was answered before").await;
 }
