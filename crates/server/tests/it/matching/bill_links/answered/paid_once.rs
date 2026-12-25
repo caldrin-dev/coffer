@@ -38,11 +38,6 @@ impl Rent {
         self.change(&json!({"schedule": schedule})).await;
     }
 
-    async fn needed(&self) -> Value {
-        let forecast = read(self, "/api/v1/forecast").await;
-        json!([forecast["needed"], forecast["surplus"]])
-    }
-
     async fn is_settled(&self) -> bool {
         let store = &self.world.server.store;
         let settled = store.settlements_of_item(id(&self.item)).await.unwrap();
@@ -119,11 +114,11 @@ async fn still_owed_takes_a_settled_month_back() {
     for by_agent in [false, true] {
         let rent = rent().await;
         rent.every_two_weeks().await;
-        let before = rent.needed().await;
+        let before = rent.forecast().await;
         let paid = json!({"kind": "paid"});
         let settled = rent.item_send(Method::PUT, SETTLED, Some(&paid)).await;
         assert_eq!(settled.0, 200);
-        assert_ne!(rent.needed().await, before, "settling frees the money");
+        assert_ne!(rent.forecast().await, before, "settling frees the money");
 
         let said = if by_agent {
             rent.asks(answer(NOVEMBER, "still_owed")).await.1
@@ -135,7 +130,7 @@ async fn still_owed_takes_a_settled_month_back() {
         assert_eq!(said["bills"][0]["due_on"], NOVEMBER);
         assert_eq!(said["bills"][0]["state"], "open");
         assert!(!rent.is_settled().await);
-        assert_eq!(rent.needed().await, before, "it is held again");
+        assert_eq!(rent.forecast().await, before, "it is held again");
         assert_eq!(rent.status(LATER).await, "paid", "the other date");
         let log = read(&rent, "/api/v1/audit").await;
         let mut log = log["items"].as_array().unwrap().iter();
@@ -150,7 +145,7 @@ async fn still_owed_takes_a_settled_month_back() {
 async fn a_members_settlement_is_taken_back_only_by_a_members_still_owed() {
     let rent = rent().await;
     let alice = &rent.world.alice;
-    let before = rent.needed().await;
+    let before = rent.forecast().await;
     rent.alice_settles_november().await;
     rent.takes_back(alice, NOVEMBER).await.unwrap();
 
@@ -169,7 +164,7 @@ async fn a_members_settlement_is_taken_back_only_by_a_members_still_owed() {
         .await
         .unwrap();
     assert!(!rent.is_settled().await, "said once more");
-    assert_eq!(rent.needed().await, before);
+    assert_eq!(rent.forecast().await, before);
 }
 
 /// coffer had the bill of the 5th paid by one payment of 1,000, and an agent says that another did.

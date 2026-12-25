@@ -1459,6 +1459,7 @@ narrow it further. There is no tool for it yet, only the API.
   `why`, such as `date_gone` once the item has no bill on that date any more. Both lists show 20 and count the `others`.
 - Follow `next` until it is `null`. An item with such a link or that can't be read is listed though it has no bill, so a page may have
   `plan_items` and no bill.
+- `items_by_agents` lists for 30 days the items that an agent said ended or are paid where coffer can't see.
 - `closed_by_agents` lists for 30 days what an agent's word closed beyond what was paid, with the amount nobody saw paid. If the
   item was paused or changed since, `no_bill` says why there is no such bill now.
 
@@ -1482,6 +1483,17 @@ other way round. Don't settle a month only to make the two agree.
 - `answers`: `paid_in_full` when a part was all of it, `paid_another_way`, `skipped`, or `still_owed`. `still_owed` also takes off the payments
   that closed the bill, as after a refund, and takes back the settlement of the bill's month.
 
+Three things are said once for the whole item, in the same request or alone:
+
+- The gym was cancelled, and 1 December is the first day it isn't owed: `{"revision": "<revision>", "ended_on": "2026-12-01"}`. It has no bill from that day on. The forecast counts it at once.
+- The water is paid from an account coffer doesn't see since November: `{"revision": "<revision>", "paid_outside_from": "2026-11-01"}`. Each bill since is `paid` once its day is over, unless
+  somebody says that it is `still_owed`. The forecast doesn't read this yet, and still holds those bills.
+- The rent went up, and this payment of the new amount paid it:
+  `{"revision": "<revision>", "paid_by": [{"due_on": "2026-11-05", "transaction": "<transaction>", "becomes_planned": true}]}`. What it paid is the planned amount from that
+  bill's month on, or from this month if that one is over. The forecast counts it at once. A one-off's amount changes the same way, however far ahead it is due.
+
+`"ended_on": null` and `"paid_outside_from": null` take these back. To take back a new amount, change the item's `amount` again.
+
 coffer then matches the payments again. The answer has the item with its new `revision`, its bills of the dates you named, and every other bill, of another
 item too, whose state or payments this changed. Look at `item` of each: a payment that coffer took for another item's bill leaves that one owed.
 `DELETE /api/v1/plan-items/{item_id}/bills/{due_on}` takes back what was said of one bill.
@@ -1499,7 +1511,17 @@ Say only what the household told you or the payments show, never what a payment'
   said of those bills first.
 - 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in
   `not_paid_by` what isn't the item's. An approximate bill takes one payment. What coffer linked by itself gives way without asking, and the answer tells what that changed.
-- 409 `answered_by_member`: a member spoke themselves for the bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
+- 409 `conflict` to `ended_on` naming bills: they were paid, even in part, so the item hadn't ended. Say a day after them, or ask the member.
+- 409 `conflict` to `ended_on`, a day or `null`, saying that the item is settled for some months, also past ones: it would take bills from them or give them back. Say a later day, or ask the member
+  whether to take the settlement back. If a member settled one, it is `answered_by_member`: tell them.
+- 409 `conflict` to `ended_on` saying when the schedule begins: it can only end after its first date. Say `skipped` of each bill that wasn't owed.
+- 409 `conflict` to `"ended_on": null`: somebody changed the schedule since. Change the item's `schedule`, if the member wants that.
+- 409 `conflict` saying that payments paid only a part of a bill: the new amount alone would close it. It may be the bill you named, or another of the item that was paid in part before. If the part was all of it,
+  say `paid_in_full` of the bill that `detail` names in the same request. It is then listed with what nobody paid. If you don't know, ask the member. If you were taking back a `paid_in_full`, leave it and tell the member.
+- 422 to `becomes_planned` of a bill after next month: the amount would change the bills in between. Send the payment without it. If those bills cost that too, change the item's `amount`; else say it once the
+  bill's month is the next. Of a one-off, it is a 422 only once its month is over: it keeps its amount then.
+- `items_by_agents` and `closed_by_agents` show at most as many as `limit`, 200 at the most, and count the `others`. There is no next page of them: ask for one `item` to see its own.
+- 409 `answered_by_member`: a member spoke themselves for the item, bill, payment or month that `detail` names, or for a bill that rests on it. Tell them, and don't look for another way. Nothing
   you sent was written, so send the rest again without it.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits

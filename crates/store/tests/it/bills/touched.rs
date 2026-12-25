@@ -44,8 +44,11 @@ const NOTED: [(&str, &str); 24] = [
     ("transfer_links", "INSERT"),
 ];
 
-/// The same, of the tables whose writes come with each transaction and pause.
-const NOTED_TOO: [(&str, &str); 9] = [
+/// The same, of the tables whose writes come with each transaction, pause and word on an item.
+const NOTED_TOO: [(&str, &str); 12] = [
+    ("bill_item_answers", "DELETE"),
+    ("bill_item_answers", "INSERT"),
+    ("bill_item_answers", "UPDATE"),
     ("planned_item_pauses", "DELETE"),
     ("planned_item_pauses", "INSERT"),
     ("planned_item_pauses", "UPDATE"),

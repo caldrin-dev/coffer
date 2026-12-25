@@ -1,6 +1,16 @@
 //! What a request wrote, for its audit entry.
 
 use coffer_domain::audit::AuditChanges;
+use coffer_store::SaidBy;
+
+/// `text` of what was said before, and that an agent had said it, if one had.
+pub(super) fn by_whom(text: String, by: SaidBy) -> String {
+    if by.agent.is_some() {
+        format!("{text} by an agent")
+    } else {
+        text
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Written {

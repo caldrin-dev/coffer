@@ -21,9 +21,14 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use self::of_item::{PlanAsRead, said_of_item};
 use super::bill_names::{BillSaidBy, is_listed_since, month_of};
 use super::{Ledger, LedgerError, digest_of};
 use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
+
+mod of_item;
+
+pub use self::of_item::{ItemByAgent, ItemEnded, ItemPaidOutside, ItemWord, ItemsByAgents};
 
 /// How many bills a page holds unless another number is asked for, and at most.
 const PAGE: u32 = 50;
@@ -283,7 +288,8 @@ pub struct BilledItemView {
     /// `null` when something stored of the item can't be read.
     #[schema(required)]
     pub name: Option<String>,
-    /// A digest of the item's state, of all its links that count for nothing, of all its refused
+    /// A digest of the item's state, of its planned amounts, categories and schedules, those that
+    /// wait for a later month included, of all its links that count for nothing, of all its refused
     /// payments, of every bill of it, on this page or not, and of what was said of dates that have
     /// no bill now. It moves when any of that does, so it says whether what you decided on still
     /// stands. Opaque.
@@ -295,6 +301,13 @@ pub struct BilledItemView {
     pub matching_failed: bool,
     pub links_not_counted: IdleLinks,
     pub refused_payments: RefusedPayments,
+    /// The day it ended on, if somebody said so with `ended_on`: it has no bill from that day on.
+    #[schema(required)]
+    pub ended: Option<ItemEnded>,
+    /// From when it is paid where coffer can't see, if somebody said so. Its bills are `paid` once
+    /// their day is over, with nothing in `payments`, but for one said to be still owed.
+    #[schema(required)]
+    pub paid_outside: Option<ItemPaidOutside>,
 }
 
 /// A bill that an agent's word closed beyond what was paid.
@@ -337,6 +350,9 @@ pub struct BillPage {
     /// `state` and dates are asked for, and those it closed that are no bills now. Only on the first
     /// page. Deleting an item deletes what was said of its bills, so only the audit log has that.
     pub closed_by_agents: ClosedByAgents,
+    /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see.
+    /// Only on the first page.
+    pub items_by_agents: ItemsByAgents,
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
     pub next: Option<String>,
@@ -364,8 +380,8 @@ pub(super) fn item_as_shown(
     let is_changed = |bill: &Bill| {
         before.is_some_and(|before| {
             before.get(bill.id).is_none_or(|was| {
-                let is_as_it_was = was.state == bill.state && was.payments == bill.payments;
-                !is_as_it_was
+                let says = |bill: &Bill| (bill.state, bill.is_held, bill.amount);
+                says(was) != says(bill) || was.payments != bill.payments
             })
         })
     };
@@ -582,9 +598,14 @@ impl<'a> Shown<'a> {
             .map(|(bill, one)| (bill.on, answer_view(one)))
             .collect();
         // Of all there is, before anything is cut.
-        let state = (item, paused, matching_failed);
+        let (ended, paid_outside) = said_of_item(of.map_or(&[], |bills| &bills.of_item));
+        let month = month_of(self.stored.day())?;
+        let plan = of.map(|bills| PlanAsRead::of(&bills.item, &bills.of_item, month));
+        let state = (item, paused, matching_failed, &ended, &paid_outside, plan);
         let revision = digest_of(&(state, &bills, &idle, &refused, &answers))?;
         Ok(BilledItemView {
+            ended,
+            paid_outside,
             item,
             name,
             revision,
@@ -678,6 +699,12 @@ impl<'a> Shown<'a> {
                 .map(|item| self.item(item))
                 .collect::<Result<_, _>>()?,
             closed_by_agents: closed.unwrap_or_default(),
+            items_by_agents: if after.is_none() {
+                let said = self.items.values().flat_map(|bills| &bills.of_item);
+                ItemsByAgents::of(said, filter, is_recent)
+            } else {
+                ItemsByAgents::default()
+            },
         })
     }
 }

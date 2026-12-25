@@ -6,6 +6,7 @@ mod agent_tokens;
 mod app_sessions;
 mod audit;
 mod balances;
+mod bill_items;
 mod bills;
 mod busy;
 mod buyers;
@@ -76,6 +77,7 @@ pub use app_sessions::{
 };
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
+pub use bill_items::{BillItemAnswer, BillItemSaid};
 pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
     BillMatcher, BillNameRecord, BillNameState, BillPauseRecord, BillPaymentRecord,

@@ -18,7 +18,7 @@ use jiff::civil::Date;
 use super::BillAnswerInput;
 use super::links::Links;
 use super::outcome::{Outcome, SaidPaid, is_closed_by_payments};
-use super::written::Written;
+use super::written::{Written, by_whom};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::{About, Speaker};
 use crate::ledger::LedgerError;
@@ -159,6 +159,7 @@ impl<'a> Writer<'a> {
             self.stand_above(had.by, About::Bill(on))?;
             let text = format!("{} {on}", had.answer.said.as_str());
             self.tx.delete_bill_answer(self.bill(on)).await?;
+            let text = by_whom(text, had.by);
             self.answers.remove(&on);
             self.written.answers_before.push(text);
         }
@@ -176,7 +177,7 @@ impl<'a> Writer<'a> {
         self.tx.put_bill_answer(&record).await?;
         let had = self.answers.insert(on, record);
         let text = |said: BillSaid| format!("{} {on}", said.as_str());
-        let had = had.map(|had| text(had.answer.said));
+        let had = had.map(|had| by_whom(text(had.answer.said), had.by));
         self.written.answers_before.extend(had);
         self.written.answers_after.push(text(said));
         Ok(())
