@@ -42,6 +42,7 @@ use self::relisted::Listed;
 pub(super) use self::retiring::{end_holds, retire};
 use super::SyncError;
 use super::dating::{RecordDating, Zones};
+use crate::canonical::orders::{attach_source, unset_orders};
 use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
 
 mod around;
@@ -673,7 +674,7 @@ impl Apply<'_> {
         let current = self.tx.get_transaction(transaction).await?;
         let source = match held {
             Some(source) => {
-                self.tx.attach_source(source, transaction).await?;
+                attach_source(self.tx, self.now, &sync_actor(), source, transaction).await?;
                 source
             }
             None => self.insert_source(record, Some(transaction)).await?,
@@ -789,11 +790,12 @@ impl Apply<'_> {
         let current = self.tx.get_transaction(transaction).await?;
         if !current.is_someones() {
             let listing = self.tx.listed_as_candidate(transaction).await?;
+            let changes = unset_orders(self.tx, &current, AuditChanges::new()).await?;
             self.tx.delete_transaction(transaction).await?;
             self.touched.remove(&transaction);
             // The other side of each question it was in may be the same purchase as another.
             self.touched.extend(&current.duplicate_candidates);
-            let changes = AuditChanges::new()
+            let changes = changes
                 .unset("account", current.account)
                 .unset("origin", current.origin.as_str())
                 .unset("posted_on", current.posted_on)

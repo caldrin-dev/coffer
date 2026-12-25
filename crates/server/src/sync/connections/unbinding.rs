@@ -37,6 +37,7 @@ use utoipa::ToSchema;
 
 use super::{audit, requester};
 use crate::canonical::by_hand::return_to_person;
+use crate::canonical::orders::unset_orders;
 use crate::canonical::{apply_imported_fields, drop_candidate};
 use crate::sync::SyncError;
 use crate::sync::apply::{handed_over, look_again_without};
@@ -424,10 +425,14 @@ async fn delete_untouched(
     plan: &Plan,
 ) -> Result<Vec<TransactionId>, SyncError> {
     let ids: Vec<TransactionId> = plan.deleted.iter().map(|one| one.id).collect();
-    let asking = tx.delete_transactions(&ids).await?;
+    let mut deleted = Vec::new();
     for gone in &plan.deleted {
-        let changes = plan
-            .without_records(gone)
+        let changes = unset_orders(tx, gone, plan.without_records(gone)).await?;
+        deleted.push((gone, changes));
+    }
+    let asking = tx.delete_transactions(&ids).await?;
+    for (gone, changes) in deleted {
+        let changes = changes
             .unset("account", gone.account)
             .unset("origin", gone.origin.as_str())
             .unset("posted_on", gone.posted_on)

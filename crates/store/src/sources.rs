@@ -20,7 +20,7 @@ use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 use crate::convert::{corrupt, parsed, parsed_opt, text, text_opt, time};
 use crate::members::expect_one;
 use crate::transactions::flag_column;
-use crate::{StoreError, StoreTx};
+use crate::{Attached, StoreError, StoreTx};
 
 macro_rules! columns {
     () => {
@@ -430,8 +430,9 @@ impl StoreTx {
         expect_one(result.rows_affected())
     }
 
-    /// Link a source record to `transaction`. One that was held forgets the transaction it
-    /// left when its provider account was unbound.
+    /// Link a source record to `transaction`, with the orders that came with it (see `orders`).
+    /// One that was held forgets the transaction it left when its provider account was unbound.
+    /// No other statement gives a stored record a transaction.
     ///
     /// # Errors
     ///
@@ -441,17 +442,26 @@ impl StoreTx {
         &mut self,
         id: SourceRecordId,
         transaction: TransactionId,
-    ) -> Result<(), StoreError> {
-        let result = sqlx::query(
+    ) -> Result<Attached, StoreError> {
+        // Nearly none has any, so the same statement says whether to look.
+        let has_orders_elsewhere: Vec<bool> = sqlx::query_scalar(
             "UPDATE transaction_sources SET transaction_id = ?, left_transaction_id = NULL, \
-             left_shown = 0 WHERE id = ?",
+             left_shown = 0 WHERE id = ? \
+             RETURNING EXISTS (SELECT 1 FROM transaction_orders o \
+                 WHERE o.source_id = transaction_sources.id \
+                 AND o.transaction_id <> transaction_sources.transaction_id)",
         )
         .bind(transaction.to_string())
         .bind(id.to_string())
-        .execute(&mut *self.tx)
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        expect_one(result.rows_affected())
+        let orders = match has_orders_elsewhere.first() {
+            None => return Err(StoreError::NotFound),
+            Some(false) => None,
+            Some(true) => self.take_orders_along(id, transaction).await?,
+        };
+        Ok(Attached { orders })
     }
 
     /// Delete a source record, detaching it from its transaction. One that was held leaves

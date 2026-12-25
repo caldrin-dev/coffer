@@ -1,8 +1,8 @@
 //! The orders a purchase paid for
 //! (`docs/superpowers/specs/2026-12-24-coffer-order-links-design.md`): what an order's text may
 //! be (`address.rs`), the shops coffer knows (`shops.rs`) and which list the one kept gets when
-//! two purchases merge (`merge.rs`). The store (the design's step 2) and writing and reading
-//! (step 3) are its callers to be.
+//! two purchases merge (`merge.rs`). The store keeps them; writing and reading (step 3 of the
+//! design) are its callers to be.
 
 mod address;
 mod merge;
@@ -124,6 +124,34 @@ impl Order {
     /// The rule of the design's sections 3 and 4 that the text breaks.
     pub fn parse(text: &str, own_host: &str) -> Result<Self, OrderError> {
         address::parse(text, own_host).map(Self)
+    }
+
+    /// The order the store kept as `text`, its [`Order::stored_text`]; `None` if it has neither
+    /// form. The rules judged it when it was written: a shop listed since, or another address of
+    /// coffer's own, doesn't take it from its purchase.
+    #[must_use]
+    pub fn from_stored(text: &str) -> Option<Self> {
+        let kind = if let Some(rest) = text.strip_prefix("https://") {
+            let (host, path) = rest.split_at(rest.find('/')?);
+            Kind::Address {
+                host: host.to_owned(),
+                path: path.to_owned(),
+            }
+        } else {
+            let (site, number) = text.split_once(':')?;
+            Kind::Numbered {
+                site: site.to_owned(),
+                number: number.to_owned(),
+            }
+        };
+        Some(Self(kind))
+    }
+
+    /// Whether it is an https address coffer doesn't check, which the store keeps with an
+    /// [`EntryMark`].
+    #[must_use]
+    pub fn is_unchecked_address(&self) -> bool {
+        matches!(self.0, Kind::Address { .. })
     }
 
     /// The shop's site, or the host of an unchecked address.

@@ -8,6 +8,7 @@ use coffer_domain::ids::{
     AccountId, AgentTokenId, CategoryId, MemberId, PlannedItemId, RuleId, SplitId, TransactionId,
 };
 use coffer_domain::money::Currency;
+use coffer_domain::orders::SetBy;
 use coffer_domain::policy::AccountScope;
 use coffer_domain::rules::{RuleSubject, TransferLeg};
 use coffer_domain::transactions::{
@@ -25,7 +26,7 @@ use crate::convert::{corrupt, parsed, parsed_opt, text, text_opt, time, time_opt
 use crate::sources::{SourceRecord, candidates_by_transaction, sources_by_transaction};
 use crate::transfer_links::{TransferLinkSide, sides_by_transaction};
 use crate::unbinding::AT_ONCE;
-use crate::{Page, PageRequest, Store, StoreError, StoreTx};
+use crate::{Page, PageRequest, Store, StoreError, StoreTx, orders};
 
 macro_rules! columns {
     () => {
@@ -39,7 +40,9 @@ macro_rules! columns {
          WHERE e.transaction_id = transactions.id) AS entered_by_hand, \
          EXISTS (SELECT 1 FROM bill_payments l WHERE l.transaction_id = transactions.id \
          AND l.made_by_member IS NOT NULL) OR EXISTS (SELECT 1 FROM bill_refusals r \
-         WHERE r.transaction_id = transactions.id) AS said_of_bills"
+         WHERE r.transaction_id = transactions.id) AS said_of_bills, \
+         (SELECT MAX(o.set_by_agent IS NULL) FROM transaction_orders o \
+         WHERE o.transaction_id = transactions.id) AS orders_by_person"
     };
 }
 pub(crate) use columns;
@@ -85,6 +88,8 @@ pub struct TransactionRecord {
     /// merged the two.
     pub entered_by_hand: bool,
     pub said_of_bills: BillsWord,
+    /// Who decided its orders, if it has a list: a person's may be empty.
+    pub orders: Option<SetBy>,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub pending: bool,
@@ -142,12 +147,14 @@ impl TransactionRecord {
         }
     }
 
-    /// Whether it holds anything a person did, entering it and saying which bill it paid
-    /// included: then nothing deletes it but a person.
+    /// Whether it holds anything a person did, entering it, saying which bill it paid and
+    /// deciding its orders included: then nothing deletes it but a person. Orders an agent gave
+    /// don't count, as the mail it read still has them.
     #[must_use]
     pub fn is_someones(&self) -> bool {
         self.entered_by_hand
             || self.said_of_bills == BillsWord::Something
+            || self.orders == Some(SetBy::Person)
             || !self.user_state().is_empty()
     }
 
@@ -451,6 +458,7 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
         } else {
             BillsWord::Nothing
         },
+        orders: orders::decided_by(row)?,
         posted_on: parsed(row, "posted_on")?,
         transacted_on: parsed_opt(row, "transacted_on")?,
         pending: flag(row, "pending")?,

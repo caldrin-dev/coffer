@@ -24,6 +24,9 @@
 //!   duplicate's is ended if the caller discards it, which needs write access to the other leg.
 //! - A goal link the caller can't see goes to the target's splits where one can hold it, see
 //!   `unseen::carry_unseen_links`.
+//! - The orders of both are joined by `coffer_domain::orders::merge`, each noting the bank record
+//!   it came with, and an un-merge takes along those of its record (order links design §2). Two
+//!   people's that differ are refused, and only a person discards one.
 //!
 //! A token holding `review` without `everything` merges only two that one of them lists as its
 //! possible duplicate now, and discards only at both revisions it read.
@@ -39,34 +42,35 @@
 
 mod said;
 mod shown;
+mod unmerging;
 
 use std::collections::BTreeSet;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
-use coffer_domain::identity::Actor;
-use coffer_domain::ids::{SourceRecordId, TransactionId};
+use coffer_domain::identity::{Actor, Via};
+use coffer_domain::ids::TransactionId;
+use coffer_domain::orders::{MergeError, SetBy};
 use coffer_domain::policy::{AccountLevel, WriteArea, authorize_account, authorize_account_change};
-use coffer_domain::transactions::{Memo, Payee, ReviewStatus, TransactionFlag, TransactionOrigin};
-use coffer_store::{
-    KeptApart, NewTransaction, SourceRecord, StoreError, StoreTx, TransactionRecord,
-};
+use coffer_domain::transactions::{Payee, ReviewStatus, TransactionFlag, TransactionOrigin};
+use coffer_store::{KeptApart, SourceRecord, StoreError, StoreTx, TransactionRecord};
 use jiff::Timestamp;
 
 pub(crate) use self::said::MERGE_CUTS_SAID;
-use self::shown::representative;
+use self::shown::shown_record;
+pub use self::unmerging::Unmerged;
 use super::transactions::{
     Revision, TransactionView, attribution, check_revision, current_splits, splits_value,
 };
 use super::transfer_links::discard_in_merge;
 use super::unseen::{carry_unseen_links, view_in_tx};
-use super::{Ledger, LedgerError, audit, complete_created};
+use super::{Ledger, LedgerError, audit};
 use crate::bills::{Matched, SaidOfBills};
-use crate::canonical::by_hand::{ask_about_entered, hold_records, return_to_person};
+use crate::canonical::by_hand::{ask_about_entered, hold_records};
+use crate::canonical::orders::{MergedOrders, attach_source};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates,
-    side_by_side::{Question, forget_renamed, reported_as_two},
+    side_by_side::{Question, reported_as_two},
 };
-use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 use crate::sync::{SyncError, apply};
 
@@ -86,14 +90,19 @@ const MERGE_REPORTED_APART: &str =
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
                               payee or something else of its own: set discard_duplicate_state \
                               to discard them";
+const MERGE_ORDERS_DIFFER: &str = "people gave the two transactions different orders, or said that \
+     one has none: set discard_duplicate_state to discard the duplicate's, with whatever else it \
+     has of its own";
+const MERGE_MEMBERS_ORDERS: &str = "people gave the two transactions different orders, or said that \
+     one has none, and an agent can't discard a member's word: ask a member to merge them";
+const MERGE_TOO_MANY_ORDERS: &str =
+    "the two transactions hold more than 10 orders together: shorten the list of one first";
 /// Said only of two transactions the token may change.
 const MERGE_NOT_FLAGGED: &str = "a token without `everything` merges two transactions only while \
      one lists the other in its `duplicate_candidates`, and neither of these does: ask a member \
      to merge them if they are one purchase";
 const DISCARD_UNREAD: &str = "discard_duplicate_state needs expected_revision and \
      expected_duplicate_revision: read both transactions and send the revision of each";
-const SOURCE_NOT_OWN: &str = "the source is not one of the transaction's records";
-const LAST_SOURCE: &str = "a transaction keeps at least one source record";
 /// A dismissal of another question than the one there is. It says the same of an id there is
 /// nothing of, or in an account the caller isn't shown.
 const ASKED_ANEW: &str = "these are not the ones it may duplicate now: look at the question again";
@@ -136,6 +145,39 @@ fn would_lose(duplicate: &TransactionRecord, turned: bool, cuts_said: bool) -> &
     } else {
         MERGE_CONFLICT
     }
+}
+
+/// The orders the one kept gets. `turned` says that it was the one asked to be deleted: what the
+/// caller agreed to discard is then what stays, which is no word about the other one's.
+async fn merged_orders(
+    tx: &mut StoreTx,
+    actor: &Actor,
+    (target, duplicate): (&TransactionRecord, &TransactionRecord),
+    turned: bool,
+    discard_duplicate_state: bool,
+) -> Result<MergedOrders, LedgerError> {
+    let merger = match actor.via {
+        Via::Agent { .. } => SetBy::Token,
+        _ => SetBy::Person,
+    };
+    let discard = discard_duplicate_state && !turned;
+    let read = MergedOrders::read(tx, target, duplicate, merger, discard).await?;
+    read.map_err(|error| match (error, merger) {
+        (MergeError::TooMany, _) => {
+            LedgerError::Conflict(ProblemCode::Conflict, MERGE_TOO_MANY_ORDERS)
+        }
+        (MergeError::PeopleDiffer, SetBy::Token) => {
+            LedgerError::Conflict(ProblemCode::MergeConflict, MERGE_MEMBERS_ORDERS)
+        }
+        (MergeError::PeopleDiffer, SetBy::Person) => {
+            let differ = if turned {
+                MERGE_INTO_ENTERED
+            } else {
+                MERGE_ORDERS_DIFFER
+            };
+            LedgerError::Conflict(ProblemCode::MergeConflict, differ)
+        }
+    })
 }
 
 /// The duplicate's audit record as it is merged away: what identified it,
@@ -200,6 +242,7 @@ async fn look_again(
 /// target, or isn't to.
 async fn delete_into(
     tx: &mut StoreTx,
+    (now, by): (Timestamp, &AuditActor),
     target: &TransactionRecord,
     duplicate: &TransactionRecord,
     mut changes: AuditChanges,
@@ -228,7 +271,7 @@ async fn delete_into(
         .filter(|candidate| *candidate != target.id && !never.contains(candidate))
         .collect();
     for source in &duplicate.sources {
-        tx.attach_source(source.id, target.id).await?;
+        attach_source(tx, now, by, source.id, target.id).await?;
     }
     if target.origin == TransactionOrigin::Manual && !duplicate.sources.is_empty() {
         // What it was told apart from isn't the purchase of its first record either.
@@ -270,8 +313,9 @@ async fn delete_into(
 }
 
 /// Merges `duplicate`, as it is now, into `target` for `by`: see [`Ledger::merge`], which
-/// checks first that they may be merged, and what the target then shows. `changes` is what
-/// is known of the target's. The caller looks again at what ends with it.
+/// checks first that they may be merged, and what the target then shows. `orders` are what the
+/// target gets of both, read in this transaction, and `changes` is what is known of the
+/// target's. The caller looks again at what ends with it.
 ///
 /// # Errors
 ///
@@ -282,6 +326,7 @@ pub(crate) async fn absorb(
     by: &AuditActor,
     target: &TransactionRecord,
     duplicate: &TransactionRecord,
+    orders: MergedOrders,
     changes: AuditChanges,
 ) -> Result<(), LedgerError> {
     let entry = |action: &str, id: TransactionId, changes: AuditChanges| AuditEntry {
@@ -293,8 +338,17 @@ pub(crate) async fn absorb(
     };
     let said = SaidOfBills::read(tx, duplicate.id).await?;
     let matched = Matched::read(tx, duplicate.id).await?;
-    let discarded = said.unset(merged_away(duplicate, target.id)?);
-    let (changes, listers) = delete_into(tx, target, duplicate, changes).await?;
+    let discarded = orders.unset(said.unset(merged_away(duplicate, target.id)?));
+    // One that held several records, or that a person entered, may have orders of its own.
+    let own = match target.sources.as_slice() {
+        [only] if !target.entered_by_hand => Some(only.id),
+        _ => None,
+    };
+    let noted = [own, shown_record(duplicate)];
+    // Before the records, which would each take only their own along.
+    let sides = (target.id, duplicate.id);
+    let changes = orders.carry(tx, sides, noted, changes).await?;
+    let (changes, listers) = delete_into(tx, (now, by), target, duplicate, changes).await?;
     let own = SaidOfBills::read(tx, target.id).await?;
     let kept = tx.get_transaction(target.id).await?;
     let carried = said.beside(&own, kept.amount_minor.saturating_neg());
@@ -344,8 +398,10 @@ impl Ledger {
     /// someone was asked about them and it didn't list both in one answer since;
     /// [`LedgerError::Conflict`] (`merge_conflict`) when the duplicate has
     /// user state and `discard_duplicate_state` is false, when `target` has and
-    /// only `duplicate` was entered by hand, or a transfer link
-    /// whose other leg the actor can't write; storage failures.
+    /// only `duplicate` was entered by hand, a transfer link
+    /// whose other leg the actor can't write, or when people gave the two different orders,
+    /// which a token can't discard; [`LedgerError::Conflict`] when they hold too many orders
+    /// together; storage failures.
     pub async fn merge(
         &self,
         actor: &Actor,
@@ -422,6 +478,7 @@ impl Ledger {
         let shows = shown::once_merged(&mut tx, &target, &duplicate, first_record).await?;
         let sides = (&target, &duplicate);
         let cuts_said = said::is_cut(&mut tx, actor, &access, sides, shows.amount_minor).await?;
+        let orders = merged_orders(&mut tx, actor, sides, turned, discard_duplicate_state).await?;
         // Turned, what the caller agreed to discard is what stays: that is no word about the
         // other one's.
         let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();
@@ -461,7 +518,8 @@ impl Ledger {
         changes = carry_unseen_links(&mut tx, &access, &duplicate, target.id, changes).await?;
 
         let told = tx.kept_apart(target.account, &[]).await?;
-        absorb(&mut tx, now, &actor.into(), &target, &duplicate, changes).await?;
+        let by = actor.into();
+        absorb(&mut tx, now, &by, &target, &duplicate, orders, changes).await?;
         // Either side's record names the account; a side someone wrote on may have none left.
         let held = duplicate.sources.first().or(target.sources.first());
         if let Some(source) = held {
@@ -469,128 +527,6 @@ impl Ledger {
         }
         let record = tx.get_transaction(target.id).await?;
         let view = view_in_tx(&mut tx, &access, &record).await?;
-        tx.commit().await?;
-        Ok(view)
-    }
-
-    /// Moves `source` out of `transaction` into a new imported transaction
-    /// of the same account, with the record's fields and no user state,
-    /// flags or candidates. The transaction keeps its user state and shows
-    /// the fields of its remaining records (a posted one before a pending
-    /// one, then the one seen last); a single split follows a new amount.
-    /// Later syncs keep them apart: a record stays on the transaction that
-    /// holds it, and the pair is remembered as two purchases. An answer about
-    /// records that are now in both ends, and may be asked for again at once.
-    /// With `slot`, the idempotency key is completed with the response in the
-    /// same transaction.
-    ///
-    /// # Errors
-    ///
-    /// [`LedgerError::NotFound`] for an unknown transaction or one in a
-    /// hidden account; [`LedgerError::Denied`] without write access to its
-    /// account; [`LedgerError::Invalid`] when `source` is not one of its
-    /// records; [`LedgerError::Conflict`] when it is its only record;
-    /// storage failures.
-    pub async fn unmerge(
-        &self,
-        actor: &Actor,
-        transaction: TransactionId,
-        source: SourceRecordId,
-        slot: Option<IdempotencySlot>,
-    ) -> Result<TransactionView, LedgerError> {
-        let access = self.access.resolve(actor).await?;
-        let now = self.clock.now();
-        let mut tx = self.store.begin_for(actor, now).await?;
-        let current = tx.get_transaction(transaction).await?;
-        authorize_account_change(actor, &access, current.account, WriteArea::Review)?;
-        let Some(moving) = current.sources.iter().find(|s| s.id == source) else {
-            return Err(LedgerError::Invalid(SOURCE_NOT_OWN));
-        };
-        let remaining: Vec<&SourceRecord> =
-            current.sources.iter().filter(|s| s.id != source).collect();
-        let kept_fields = representative(&remaining);
-        // One entered by hand is the person's again without any record.
-        if kept_fields.is_none() && !current.entered_by_hand {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, LAST_SOURCE));
-        }
-        let apart = tx.told_apart_from(current.id).await?;
-
-        let fields = &moving.fields;
-        let created = tx
-            .insert_transaction(NewTransaction {
-                origin: TransactionOrigin::Imported,
-                account: current.account,
-                posted_on: fields.posted_on,
-                transacted_on: fields.transacted_on,
-                pending: fields.pending,
-                amount_minor: fields.amount_minor,
-                currency: current.currency,
-                raw_description: fields.description.clone(),
-                imported_payee: fields.payee.clone(),
-                memo: fields.memo.clone(),
-                buyer: fields.buyer.clone(),
-                notes: None,
-                created_at: now,
-            })
-            .await?;
-        let told = tx.kept_apart(current.account, &[]).await?;
-        tx.attach_source(source, created.id).await?;
-        forget_renamed(&mut tx, moving, &remaining).await?;
-        tx.keep_apart(current.id, &[created.id]).await?;
-        let changes = AuditChanges::new()
-            .unset("source", source)
-            .set("unmerged_into", created.id);
-        let by = attribution(actor, now);
-        let changes = match kept_fields {
-            Some(fields) => apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?,
-            None => return_to_person(&mut tx, &current, &apart, changes, &by).await?,
-        };
-        tx.forget_hold(current.id).await?;
-
-        let created_changes = AuditChanges::new()
-            .set("unmerged_from", current.id)
-            .set("account", created.account)
-            .set("origin", created.origin.as_str())
-            .set("posted_on", created.posted_on)
-            .set("transacted_on", created.transacted_on)
-            .set("pending", created.pending)
-            .set("amount_minor", created.amount_minor)
-            .set("currency", created.currency.as_str())
-            .set("description", created.raw_description.as_str())
-            .set("payee", created.payee.as_ref().map(Payee::as_str))
-            .set("memo", created.memo.as_ref().map(Memo::as_str))
-            .set(
-                "buyer",
-                fields
-                    .buyer
-                    .as_ref()
-                    .map(coffer_domain::transactions::Buyer::as_str),
-            )
-            .set("source", source);
-        audit(
-            &mut tx,
-            now,
-            actor,
-            "transaction.unmerge",
-            "transaction",
-            current.id,
-            changes,
-        )
-        .await?;
-        audit(
-            &mut tx,
-            now,
-            actor,
-            "transaction.unmerged",
-            "transaction",
-            created.id,
-            created_changes,
-        )
-        .await?;
-        look_again(&mut tx, now, moving, told, &[current.id, created.id]).await?;
-        let record = tx.get_transaction(created.id).await?;
-        let view = view_in_tx(&mut tx, &access, &record).await?;
-        complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
         Ok(view)
     }
@@ -693,7 +629,8 @@ mod tests {
     use jiff::Timestamp;
     use jiff::civil::date;
 
-    use super::{listed, representative};
+    use super::listed;
+    use super::shown::representative;
 
     fn source(connection: ConnectionId, pending: bool, seen: i64, amount: i64) -> SourceRecord {
         SourceRecord {
