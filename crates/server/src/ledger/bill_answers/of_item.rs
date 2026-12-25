@@ -298,11 +298,7 @@ fn end_before(had: &BillItemAnswer) -> Option<Option<Date>> {
 }
 
 /// `schedule` with another end, from `month` on.
-fn ending(
-    mut schedule: PlanSchedule,
-    end: Option<Date>,
-    month: CalendarMonth,
-) -> PlannedItemPatch {
+fn ending(mut schedule: PlanSchedule, end: Option<Date>, month: CalendarMonth) -> PlannedItemPatch {
     if let PlanSchedule::Recurring { end_on, .. } = &mut schedule {
         *end_on = end;
     }

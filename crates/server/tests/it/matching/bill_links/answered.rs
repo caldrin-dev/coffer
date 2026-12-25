@@ -102,6 +102,15 @@ impl Rent {
         let mut bills = shown["bills"].as_array().unwrap().iter();
         bills.find(|one| one["due_on"] == on).unwrap()["state"].clone()
     }
+
+    /// What the forecast says is there, needed and left. Without a number it would compare nothing.
+    async fn forecast(&self) -> Value {
+        let forecast = read(self, "/api/v1/forecast").await;
+        for number in [&forecast["surplus"], &forecast["totals"][0]["cash_needed"]] {
+            assert!(number["minor_units"].is_i64(), "the forecast has no number");
+        }
+        json!([forecast["totals"], forecast["surplus"]])
+    }
 }
 
 fn answer(on: &str, said: &str) -> Value {

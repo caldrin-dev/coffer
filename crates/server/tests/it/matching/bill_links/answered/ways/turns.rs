@@ -42,6 +42,13 @@ const ALL_OF_IT: usize = 3;
 const DELETES: usize = 23;
 /// The kind that says at once that a payment may pay again and that it was all of the bill.
 const ALLOWS_ALL_OF_IT: usize = 24;
+/// The kinds that say something once of the item: it ended, it didn't, it is paid where coffer can't
+/// see, it isn't, and what this payment paid is what it costs now.
+const ENDS: usize = 25;
+const GOES_ON: usize = 26;
+const PAID_OUTSIDE: usize = 27;
+const SEEN_AGAIN: usize = 28;
+const COSTS_NOW: usize = 29;
 
 /// The changes of plan that a turn makes, from kind 13 on.
 fn plan_changes() -> [Value; 10] {
@@ -65,11 +72,14 @@ fn plan_changes() -> [Value; 10] {
 /// A member's turn is mostly one that says something of a whole bill, and an agent's any there is.
 fn turns() -> impl Strategy<Value = Vec<Move>> {
     let all = ALLOWS_ALL_OF_IT;
-    let members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, all, all];
-    let agents = vec![
+    let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
+    let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, all, all];
+    members.extend(of_item);
+    let mut agents = vec![
         0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
         21, 22, DELETES, all,
     ];
+    agents.extend(of_item.iter().chain(&of_item));
     let turn = |kinds: Vec<usize>, by_agent: bool| {
         let kinds = proptest::sample::select(kinds);
         // The last is of December in a weekly schedule too.
@@ -185,6 +195,10 @@ impl Household {
                 body["may_pay_again"] = json!([payment]);
                 rent.says(by, body).await.map(|_| ())
             }
+            ENDS..=COSTS_NOW => {
+                let said = rent.says(by, said_of_item(one, on, payment)).await;
+                said.map(|_| ())
+            }
             kind => {
                 let patch = plan_changes()[kind - 13].clone();
                 let patch = serde_json::from_value(patch).unwrap();
@@ -194,10 +208,25 @@ impl Household {
         }
     }
 
-    /// All that is a member's: links, refusals, answers and settlements.
+    /// The days the rent is due by the schedule the plan has.
+    async fn planned_days(&self) -> Vec<Date> {
+        let ledger = self.rent.world.server.app_state().ledger;
+        let item = ledger.get_planned_item(&self.rent.world.alice, id(&self.rent.item));
+        days_of(&json!(item.await.unwrap())["schedule"])
+    }
+
+    /// All that is a member's: links, refusals, answers and settlements, that the item ended as long
+    /// as no other schedule came since, and that it is paid where coffer can't see.
     async fn words(&self) -> Words {
         let settled = self.rent.settlements().await.into_iter();
+        let item = self.rent.shown().await["plan_item"].clone();
+        let of_item = [&item["ended"], &item["paid_outside"]].into_iter();
+        let of_item = of_item.filter(|one| {
+            let stands = one["schedule_changed_since"] != true;
+            one.is_object() && one["said_by"]["agent"].is_null() && stands
+        });
         Words {
+            of_item: of_item.map(ToString::to_string).collect(),
             of_bills: members_words(self.rent.stored().await),
             settled: settled.filter(|one| one.agent.is_none()).collect(),
         }
@@ -301,8 +330,30 @@ impl Given {
     }
 }
 
+/// What a turn says once of the item, from the day of its bill on. No item ends on its first day, so
+/// it is the day after that one.
+fn said_of_item(one: &Move, on: Date, payment: TransactionId) -> Value {
+    let from = if one.on == 0 {
+        on.tomorrow().unwrap()
+    } else {
+        on
+    };
+    match one.kind {
+        ENDS => json!({"ended_on": from}),
+        GOES_ON => json!({"ended_on": null}),
+        PAID_OUTSIDE => json!({"paid_outside_from": from}),
+        SEEN_AGAIN => json!({"paid_outside_from": null}),
+        _ => {
+            let mut body = paid_by(&on.to_string(), payment);
+            body["paid_by"][0]["becomes_planned"] = json!(true);
+            body
+        }
+    }
+}
+
 /// All that members said themselves.
 struct Words {
+    of_item: Vec<String>,
     of_bills: BillRecords,
     settled: Vec<SettlementRecord>,
 }
@@ -321,7 +372,8 @@ impl Words {
         let refusals = self.of_bills.refusals.iter().map(|one| format!("{one:?}"));
         let settled = self.settled.iter().map(|one| format!("{one:?}"));
         let words = links.chain(answers).chain(refusals).chain(settled);
-        let mut words: Vec<String> = words.collect();
+        let of_item = self.of_item.iter().cloned();
+        let mut words: Vec<String> = words.chain(of_item).collect();
         words.sort();
         words
     }
@@ -354,6 +406,8 @@ async fn members_words_stand(is_weekly: bool, turns: Vec<Move>) {
             if !schedule.is_null() {
                 home.days = days_of(schedule);
             }
+        } else if [ENDS, GOES_ON].contains(&one.kind) && done.is_ok() {
+            home.days = home.planned_days().await;
         }
         let went = |on| went(on, &had, &home.days);
         let moved = given.into_iter().map(|(on, bill)| (went(on), bill));

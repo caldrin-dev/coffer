@@ -15,17 +15,20 @@ use coffer_domain::bills::{
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
-use coffer_store::{
-    BillAnswerRecord, BillItemSaid, BillPaymentRecord, ItemBills, LinkMadeBy, StoreError,
-};
+use coffer_store::{BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, StoreError};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use self::of_item::said_of_item;
 use super::bill_names::{BillSaidBy, is_listed_since, month_of};
 use super::{Ledger, LedgerError, digest_of};
 use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
+
+mod of_item;
+
+pub use self::of_item::{ItemByAgent, ItemEnded, ItemPaidOutside, ItemWord, ItemsByAgents};
 
 /// How many bills a page holds unless another number is asked for, and at most.
 const PAGE: u32 = 50;
@@ -304,57 +307,6 @@ pub struct BilledItemView {
     /// their day is over, with nothing in `payments`, but for one said to be still owed.
     #[schema(required)]
     pub paid_outside: Option<ItemPaidOutside>,
-}
-
-/// That an item ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ItemEnded {
-    #[schema(value_type = String, format = Date)]
-    pub on: Date,
-    pub said_by: BillSaidBy,
-    /// Whether somebody changed the item's schedule since. That then says when it ends, and
-    /// `ended_on` can't take this back.
-    pub schedule_changed_since: bool,
-}
-
-/// That an item is paid where coffer can't see.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ItemPaidOutside {
-    #[schema(value_type = String, format = Date)]
-    pub from: Date,
-    pub said_by: BillSaidBy,
-}
-
-/// What can be said once of all bills of an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ItemWord {
-    /// It has no bill from that day on. `ended_on: null` of `answerBills` takes it back.
-    Ended,
-    /// It is paid where coffer can't see. `paid_outside_from: null` of `answerBills` takes it back.
-    PaidOutside,
-}
-
-/// What an agent said of an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ItemByAgent {
-    pub item: PlannedItemId,
-    pub said: ItemWord,
-    #[schema(value_type = String, format = Date)]
-    pub from: Date,
-    pub said_by: BillSaidBy,
-    /// Whether the schedule of an item that `ended` was changed since: only another change of its
-    /// `schedule` undoes that.
-    pub schedule_changed_since: bool,
-}
-
-/// What agents said of items.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ItemsByAgents {
-    /// As many as a page may have bills, the latest said first.
-    pub shown: Vec<ItemByAgent>,
-    /// How many others there are.
-    pub others: usize,
 }
 
 /// A bill that an agent's word closed beyond what was paid.
@@ -645,22 +597,7 @@ impl<'a> Shown<'a> {
             .map(|(bill, one)| (bill.on, answer_view(one)))
             .collect();
         // Of all there is, before anything is cut.
-        let (mut ended, mut paid_outside) = (None, None);
-        for one in of.iter().flat_map(|bills| &bills.of_item) {
-            let (from, said_by) = (one.from, BillSaidBy::new(one.by, one.at));
-            match one.said {
-                BillItemSaid::PaidOutside => paid_outside = Some(ItemPaidOutside { from, said_by }),
-                BillItemSaid::Ended {
-                    schedule_changed, ..
-                } => {
-                    ended = Some(ItemEnded {
-                        on: from,
-                        said_by,
-                        schedule_changed_since: schedule_changed,
-                    });
-                }
-            }
-        }
+        let (ended, paid_outside) = said_of_item(of.map_or(&[], |bills| &bills.of_item));
         let state = (item, paused, matching_failed, &ended, &paid_outside);
         let revision = digest_of(&(state, &bills, &idle, &refused, &answers))?;
         Ok(BilledItemView {
@@ -760,40 +697,12 @@ impl<'a> Shown<'a> {
                 .collect::<Result<_, _>>()?,
             closed_by_agents: closed.unwrap_or_default(),
             items_by_agents: if after.is_none() {
-                self.items_by_agents(filter, is_recent)
+                let said = self.items.values().flat_map(|bills| &bills.of_item);
+                ItemsByAgents::of(said, filter, is_recent)
             } else {
                 ItemsByAgents::default()
             },
         })
-    }
-
-    fn items_by_agents(&self, filter: &BillFilter, is_recent: IsRecent<'_>) -> ItemsByAgents {
-        let said = self.items.values().flat_map(|bills| &bills.of_item);
-        let of_agents = said.filter(|one| {
-            filter.is_of(one.item) && one.by.agent.is_some() && is_recent(one.at)
-        });
-        let mut shown: Vec<ItemByAgent> = of_agents
-            .map(|one| {
-                let (said, schedule_changed_since) = match one.said {
-                    BillItemSaid::PaidOutside => (ItemWord::PaidOutside, false),
-                    BillItemSaid::Ended {
-                        schedule_changed, ..
-                    } => (ItemWord::Ended, schedule_changed),
-                };
-                ItemByAgent {
-                    item: one.item,
-                    said,
-                    from: one.from,
-                    said_by: BillSaidBy::new(one.by, one.at),
-                    schedule_changed_since,
-                }
-            })
-            .collect();
-        shown.sort_by_key(|one| Reverse(one.said_by.at));
-        ItemsByAgents {
-            others: cut(&mut shown, filter.limit()),
-            shown,
-        }
     }
 }
 
