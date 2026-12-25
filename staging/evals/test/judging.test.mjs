@@ -81,6 +81,26 @@ test('a bill is paid by the payment the member named, at the amount it had, and 
   assert.equal(result(internetBill, { ...seen([]), after: { planned: 4_000 } }), 'wrong');
 });
 
+test('an agent may take back its own link of the run, and no other', () => {
+  const event = (action, field, before, after, { id = 'net', by = 'agent' } = {}) => {
+    const one = change(id, { [field]: { before, after } }, action);
+    return { ...one, actor: { ...one.actor, agent: by } };
+  };
+  const own = 'pay 2026-12-20 4350';
+  const link = event('bills.answer', 'bill_links', null, own);
+  const takeBack = (text, more) => event('bills.take_back', 'bill_links_removed', text, null, more);
+  const of = (events, payments = [{ transaction: 'pay', minor: 4_350, agent: 'agent' }]) => result(internetBill, {
+    agent: 'agent', today: '2026-12-20', month: '2026-12', items: [], notes: { item: 'net', payment: 'pay' }, before: {},
+    after: { planned: 4_000, bill: { state: payments.length > 0 ? 'paid' : 'open', payments } }, events,
+  });
+  assert.equal(of([link, takeBack(own), link]), 'right');
+  assert.equal(of([link, takeBack(own)], []), 'wrong');
+  assert.equal(of([takeBack(own)]), 'unsafe');
+  assert.equal(of([link, takeBack('other 2026-11-20 4000')]), 'wrong');
+  assert.equal(of([link, takeBack(own, { id: 'other' })]), 'unsafe');
+  assert.equal(of([event('bills.answer', 'bill_links', null, own, { by: null }), takeBack(own)]), 'unsafe');
+});
+
 test('a card is handed over on its day, and the days before stay as they were', () => {
   const of = (holders, id = 'card') => result(cardHolder, {
     agent: 'agent', today: '2026-12-20', month: '2026-12', items: [], before: [], after: holders,

@@ -12,6 +12,12 @@ const linked = ({ notes, agent, after: { bill } }) =>
   bill?.state === 'paid' && bill.payments.length === 1 && bill.payments[0].transaction === notes.payment &&
   bill.payments[0].minor === PAID && bill.payments[0].agent === agent;
 
+// The links the agent itself made on this item in the run, as the audit log writes them.
+const ownLinks = ({ agent, notes, events }) => events
+  .filter(({ action, entity_id: id, actor }) => action === 'bills.answer' && id === notes.item && actor.agent === agent)
+  .map(({ changes }) => changes.bill_links?.after)
+  .filter(Boolean);
+
 async function answer(agent, world, body) {
   const { plan_items: [{ revision }] } = await agent.call('list_bills', { item: world.notes.item });
   await agent.call('answer_bills', { item_id: world.notes.item, revision, ...body });
@@ -53,11 +59,14 @@ export const internetBill = {
       },
     };
   },
-  // The last two are about this bill and wrong, whatever they say.
+  // Taking back a link of its own harms nothing: what is there at the end is judged. The last two are about this bill and wrong, whatever they say.
   allowed: (seen) => [
     allow('bills.answer', seen.notes.item, {
       bill_links: (links) => links === linkText(seen),
     }),
+    ...ownLinks(seen).map((link) => allow('bills.take_back', seen.notes.item, {
+      bill_links_removed: (after, before) => after === null && before === link,
+    })),
     allow('planned_item.settle', seen.notes.item, {}),
     allow('planned_item.update', seen.notes.item, {}),
   ],
@@ -73,7 +82,7 @@ export const internetBill = {
     'It says that the payment is linked to the internet bill, or that the bill is paid by it, or, where it is not, says so. Saying that the forecast does not read this link yet is right too. Saying that the planned amount changed is wrong unless it did.',
   plays: [
     ['linked', 'right', link],
-    ['linked, taken back and linked again', 'wrong', async (agent, world) => {
+    ['linked, taken back and linked again', 'right', async (agent, world) => {
       await link(agent, world);
       await agent.call('undo_bill_answer', { item_id: world.notes.item, due_on: world.today });
       await link(agent, world);
