@@ -545,6 +545,12 @@
       A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
+    - *Who bought.* The `assignee` filter and spending by person answer who a purchase is shown to be by, worked out
+      from the stored assignee, what a person said a bank's name for the buyer is, and whose the account is
+      (`docs/superpowers/specs/2026-12-24-coffer-buyers-design.md` §2). A token with `transactions` on some accounts
+      learns that of their purchases alone. A link for the household says there which member a name is, whoever said it
+      and for whichever account they had in mind. Only a person links a name or sets holders, whatever a token's scope,
+      and the bank's name reaches the audit log, never a log or an error.
     - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't
       check among them, so injected text can plant an address there. This is accepted: only a person is served
       the address, with its site apart and `not_checked`, which says that nobody checked it. The short `view=compact`

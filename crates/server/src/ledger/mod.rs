@@ -9,6 +9,7 @@ mod balances;
 pub mod bill_names;
 pub mod bills;
 pub mod buckets;
+pub mod buyers;
 pub mod categories;
 pub mod covers;
 pub mod duplicates;
