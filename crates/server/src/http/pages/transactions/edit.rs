@@ -260,7 +260,7 @@ fn changes(
         assignee: match assignee.change()? {
             None => Patch::Absent,
             Some(None) => Patch::Clear,
-            Some(Some(member)) => Patch::Set(member),
+            Some(Some(member)) => Patch::Set(member.into()),
         },
         ..TransactionPatch::default()
     })

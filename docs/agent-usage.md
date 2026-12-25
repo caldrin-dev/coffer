@@ -262,7 +262,7 @@ level on accounts. A `read` token's is `transactions`.
 ## Endpoints
 
 `GET /api/v1/openapi.json` needs no token, nor does `GET /api/v1/server`, which tells an app
-whether it and this server fit: `{"product": "coffer", "level": 2, "oldest_app_level": 1}`. Every
+whether it and this server fit: `{"product": "coffer", "level": 3, "oldest_app_level": 1}`. Every
 other operation for an agent needs at least `read`:
 
 `/api/v1` only grows, and that includes new enum values and new kinds of a tagged answer (a new
@@ -424,6 +424,19 @@ with `rule` the [rule](#rules) that chose the value, if one did); `origin` is
 `manual` or `imported`. `entered_by_hand` is `true` for a manual one, and stays so once a bank's
 record is merged into it, when its `origin` becomes `imported`.
 
+`person` is who a purchase is shown to be by, `{member, from}`, and is worked out when read.
+The first of these that answers, named in `from`:
+
+- `set`: somebody chose a member, or chose nobody, and then `member` is `null`;
+- `buyer`: the bank names who bought, and a person said which member that name is, or that it is
+  no member's, and then `member` is `null`;
+- `rule`: a rule guessed it;
+- `holder`: the bank names nobody, and the account had one holder that day.
+
+When nothing answers, both are `null`, and the short answer leaves `person` out. `assignee` is only
+what somebody chose or a rule guessed, so the two can differ: report `person`. It can change, and
+`revision` with it, without an edit of the transaction.
+
 An imported transaction lists the provider records it came from in
 `sources` (`[{id, connection, provider_account, pending, posted_on,
 amount_raw, first_seen_at}]`). A sync matches each record to one
@@ -461,7 +474,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
     not exist or that the token cannot see is a 404 `not_found`.
   - `from` (inclusive) and `to` (exclusive): `YYYY-MM-DD` posting days.
   - `review`: `reviewed` or `unreviewed`.
-  - `assignee`: a member id, or `none` for unassigned transactions.
+  - `assignee`: a member id, or `none`. It goes by `person`, not by the stored `assignee`: `none`
+    finds what shows no member, whether nothing says who, somebody chose nobody, or the bank's
+    name for the buyer is no member's.
   - `category`: 1 to 100 comma-separated category ids; a transaction
     matches when one of its splits uses one of them. Unlike `account`, an
     unknown category id is not an error: it matches nothing, so the result
@@ -489,7 +504,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 
   Each page is read from what is there at that moment. A sync can change a posting day between
   two pages (a pending purchase posting, say), which moves the transaction between pages: it can
-  show twice, or on none. There is no snapshot of a listing, so end a review pass by reading the
+  show twice, or on none. Narrowed to an `assignee`, a purchase whose `person` changes between two pages, because a
+  bank's name was linked or a holder set, joins or leaves the pages still to come, and never those already read.
+  There is no snapshot of a listing, so end a review pass by reading the
   queue (`review=unreviewed`) again from the first page.
 - `POST /api/v1/transactions` (`write` on the account) creates a manual
   transaction in an open account from `account`, `posted_on`, `minor_units`,
@@ -501,7 +518,7 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 - `GET /api/v1/transactions/{transaction_id}` reads one transaction.
 - `PATCH /api/v1/transactions/{transaction_id}` (`write`) changes any of
   `payee` (`null` restores the source's), `notes` (`null` or `""` clears),
-  `review`, `assignee` (an active member, or `null`) and `splits` (`[]`
+  `review`, `assignee` (an active member, `null` or `"automatic"`, below) and `splits` (`[]`
   uncategorizes; otherwise 1 to 50 non-zero splits on categories that are
   not archived, summing exactly to the amount, each with an optional `goal`
   whose target was in the transaction's currency in the month it posted; a split
@@ -513,6 +530,12 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   without a `goal` for the same amount, so sending back what it read changes
   nothing and recategorizing keeps it; divided into other amounts it is gone,
   and the audit log says so. A patch that changes nothing records nothing.
+
+  For `assignee`, `null` is an answer: **nobody**. No rule, bank's name or holder fills it after
+  that. Leave the field out to change nothing, and don't send back a `null` you read. A member is
+  stored as chosen even where `person` shows the same already. `"automatic"` forgets what was
+  chosen, so `person` is worked out again; it leaves a rule's guess, and a rule fills what it opened
+  only when next run. To undo an answer given where nobody had chosen, send `"automatic"`.
 
   **`orders`** replaces the list of shop orders the purchase paid for: at most 10, `[]` for none. Each is
   `site:number`, such as `amazon.com:112-1234567-1234567`, or an https address without `?`, for a shop

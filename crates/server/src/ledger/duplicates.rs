@@ -188,6 +188,7 @@ fn merged_away(
     duplicate: &TransactionRecord,
     target: TransactionId,
 ) -> Result<AuditChanges, LedgerError> {
+    let chosen = duplicate.user_state();
     let mut changes = AuditChanges::new()
         .set("merged_into", target)
         .unset("account", duplicate.account)
@@ -207,10 +208,14 @@ fn merged_away(
     if duplicate.review == ReviewStatus::Reviewed {
         changes = changes.unset("review", duplicate.review.as_str());
     }
+    // "Nobody", when somebody chose it, is an answer the field alone doesn't show.
     if let Some(assignee) = duplicate.assignee {
         changes = changes.unset("assignee", assignee);
+    } else if chosen.assignee {
+        changes = changes.unset("assignee_set", true);
     }
-    if !duplicate.splits.is_empty() {
+    // So is "in no category".
+    if !duplicate.splits.is_empty() || chosen.splits {
         changes = changes.unset("splits", splits_value(&current_splits(duplicate))?);
     }
     if let Some(candidates) = listed(&duplicate.duplicate_candidates) {

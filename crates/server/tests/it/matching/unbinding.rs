@@ -290,7 +290,7 @@ async fn touch_cases(fed: &Fed) {
     categorize(world, cleared, &[(food, amount("category cleared"))]).await;
     categorize(world, cleared, &[]).await;
     let assigned = TransactionPatch {
-        assignee: Patch::Set(world.alice.member),
+        assignee: Patch::Set(world.alice.member.into()),
         ..TransactionPatch::default()
     };
     fed.patch("assigned", assigned).await;

@@ -3,6 +3,7 @@
 //! remember, and what a token can't see never does, which would tell it something had happened
 //! (spec §8.4, "Changing what was read").
 
+use coffer_domain::buyers::Person;
 use coffer_domain::ids::{
     AccountId, AgentTokenId, CategoryId, ConnectionId, MemberId, PlannedItemId, ProviderAccountId,
     RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
@@ -176,8 +177,15 @@ pub struct TransactionView {
     #[schema(required)]
     pub notes: Option<String>,
     pub review: ReviewStatus,
+    /// The member somebody, or a rule, said bought it; `null` for nobody, whether that was said
+    /// or nothing was, which `assigned_by` tells apart.
     #[schema(required)]
     pub assignee: Option<MemberId>,
+    /// Who it is shown to be by, which the `assignee` filter and spending by `assignee` go by:
+    /// `assignee` if somebody chose it; or else whom the bank's name for the buyer was said to
+    /// be; or a rule's guess; or, if the bank names no buyer, the account's only holder on the
+    /// day it was made. It can change with no edit of the transaction.
+    pub person: Person,
     /// In order; empty when uncategorized.
     pub splits: Vec<SplitView>,
     pub flags: Vec<TransactionFlag>,
@@ -243,6 +251,7 @@ impl TransactionView {
             notes: record.notes.as_ref().map(|n| n.as_str().to_owned()),
             review: record.review,
             assignee: record.assignee,
+            person: record.person,
             splits: record
                 .splits
                 .iter()

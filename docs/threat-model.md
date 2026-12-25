@@ -545,6 +545,15 @@
       A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
+    - *Who bought.* The `assignee` filter and spending by person answer who a purchase is shown to be by, worked out
+      from the stored assignee, what a person said a bank's name for the buyer is, and whose the account is
+      (`docs/superpowers/specs/2026-12-24-coffer-buyers-design.md` §2). A token with `transactions` on some accounts
+      learns that of their purchases alone. It is served as `person`, in the short answer too, and is part of the
+      `revision`: a link or a holder that changes it makes an edit decided on the old revision a 409. An agent with
+      `review` can choose a member or nobody over the bank's name, or forget with `automatic` what a person chose.
+      This is accepted: each is audited with its token, and none changes a link or a holder. A link for the household says there which member a name is, whoever said it
+      and for whichever account they had in mind. Only a person links a name or sets holders, whatever a token's scope,
+      and the bank's name reaches the audit log, never a log or an error.
     - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't
       check among them, so injected text can plant an address there. This is accepted: only a person is served
       the address, with its site apart and `not_checked`, which says that nobody checked it. The short `view=compact`
@@ -580,7 +589,8 @@
       out carries `noopener noreferrer`. The page names other purchases with the same number, only of accounts the reader
       reads, and no API answer or revision tells of them.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
-      origin, day, amount, description and memo and each of those values, and `transaction.merge`, under
+      origin, day, amount, description and memo and each of those values, a chosen "nobody" (`assignee_set`) and a
+      chosen "no category" (empty `splits`) too, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts
       the values back: someone enters them again from the log. No page shows the log: it is read
       through `GET /api/v1/audit`.
@@ -803,7 +813,8 @@
 - **The name of who bought stays in the audit log.** A statement names the buyer, who may be a child. The name goes with the
   purchase's description and amount into the audit entries of an import, a merge and an un-merge, and stays there
   after the purchase is deleted. Whoever reads the audit log reads it: members, and tokens with `transactions` on every
-  account. No log line, error or `Debug` holds it.
+  account. No log line or error holds it. The type coffer reads it into hides it in `Debug`. Two things hold it as plain
+  text, the audit entry and the line that spending by person answers, and neither is ever logged.
 - **A server killed while it stores new credentials loses them.** Between the provider's answer and
   the commit they exist only in memory, never on disk in clear, so a crash, a power cut or a stop
   that outlasts the container's grace period leaves a SimpleFin setup token spent for nothing, or a
