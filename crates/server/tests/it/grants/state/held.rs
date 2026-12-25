@@ -4,9 +4,11 @@
 //! In most of these time stands still but where the test moves it, so nothing here depends on
 //! how quick the machine is.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::task::Poll;
 use std::time::Duration;
 
 use coffer_domain::plan::CurrencyThresholds;
@@ -336,19 +338,20 @@ async fn past_the_limits_the_answer_comes_at_once() {
     until("a place isn't free", || world.waiting() == 0).await;
 }
 
-/// Runs `meanwhile` at one of its readings.
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// Runs each of `meanwhile` at the reading it is kept under, the first being 1.
 struct Interrupting {
     clock: Arc<ManualClock>,
-    /// The readings until then.
-    left: AtomicUsize,
-    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    readings: AtomicUsize,
+    meanwhile: Mutex<BTreeMap<usize, Meanwhile>>,
 }
 
 impl Clock for Interrupting {
     fn now(&self) -> Timestamp {
-        if self.left.fetch_sub(1, Ordering::SeqCst) == 1
-            && let Some(meanwhile) = self.meanwhile.lock().unwrap().take()
-        {
+        let reading = self.readings.fetch_add(1, Ordering::SeqCst) + 1;
+        let meanwhile = self.meanwhile.lock().unwrap().remove(&reading);
+        if let Some(meanwhile) = meanwhile {
             meanwhile();
         }
         self.clock.now()
@@ -360,18 +363,27 @@ impl Clock for Interrupting {
 }
 
 /// The day is looked at right after the number of changes was read, and once more before the
-/// question waits: a write at either isn't in the state compared, and has to ring.
+/// question waits: a write at either isn't in the state compared, and has to ring. So does one
+/// right after the number was read again, here because midnight passed at that second look.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_write_between_the_reading_and_the_wait_is_not_missed() {
     let (world, mut auth) = world_with_passkey().await;
     let phone = world.phone(&mut auth).await;
     let server = &world.server;
-    for reading in [2, 3] {
+    let today = server.clock.now();
+    for (reading, over_midnight) in [(2, false), (3, false), (5, true)] {
         let clock = Arc::new(Interrupting {
             clock: Arc::clone(&server.clock),
-            left: AtomicUsize::new(0),
-            meanwhile: Mutex::new(None),
+            readings: AtomicUsize::new(0),
+            meanwhile: Mutex::new(BTreeMap::new()),
         });
+        let next_day = {
+            let clock = Arc::clone(&server.clock);
+            move || clock.set("2027-01-16T00:00:00Z".parse().unwrap())
+        };
+        if over_midnight {
+            next_day();
+        }
         let mut state = server.app_state();
         state.household_state = Arc::new(HouseholdState::new(
             server.store.clone(),
@@ -383,17 +395,83 @@ async fn a_write_between_the_reading_and_the_wait_is_not_missed() {
         let since = told(&first);
 
         let store = server.store.clone();
-        *clock.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        let mut meanwhile: BTreeMap<usize, Meanwhile> = BTreeMap::new();
+        if over_midnight {
+            server.clock.set(today);
+            meanwhile.insert(3, Box::new(next_day));
+        }
+        let writes = move || {
             tokio::task::block_in_place(|| Handle::current().block_on(write(&store)));
-        }));
-        clock.left.store(reading, Ordering::SeqCst);
+        };
+        meanwhile.insert(reading, Box::new(writes));
+        *clock.meanwhile.lock().unwrap() = meanwhile;
+        clock.readings.store(0, Ordering::SeqCst);
         let uri = held_uri(&since);
         let question = ask_of(app, Method::GET, &uri, &phone, &[], None);
         let answer = tokio::time::timeout(LIMIT, question).await;
         let answer = answer.unwrap_or_else(|_| panic!("missed at reading {reading}"));
         assert_ne!(told(&answer), since);
-        assert!(clock.meanwhile.lock().unwrap().is_none(), "nothing written");
+        assert!(
+            clock.meanwhile.lock().unwrap().is_empty(),
+            "nothing written"
+        );
     }
+}
+
+/// Rings the bell with nothing written, as a commit does whose request went away while it was
+/// being made: it can't tell what came of it.
+async fn ring_for_nothing(store: &Store) {
+    let mut bell = store.bell();
+    let began = std::time::Instant::now();
+    // It goes away a little later each time, until that is while it commits.
+    for polls in (1..200).cycle() {
+        assert!(began.elapsed() < LIMIT, "nothing rang");
+        let mut commit = Box::pin(store.begin().await.unwrap().commit());
+        let mut left = polls;
+        std::future::poll_fn(|context| {
+            left -= 1;
+            match commit.as_mut().poll(context) {
+                Poll::Pending if left > 0 => Poll::Pending,
+                _ => Poll::Ready(()),
+            }
+        })
+        .await;
+        drop(commit);
+        // Its turn comes just before the bell of the one before.
+        drop(store.begin().await.unwrap());
+        tokio::select! {
+            biased;
+            () = bell.rung() => return,
+            () = std::future::ready(()) => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_ring_with_nothing_written_only_goes_on_waiting() {
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = world.phone(&mut auth).await;
+    let _still = still_time();
+    let since = world.state_for(&phone).await;
+    let question = world.hold(&phone, &since).await;
+    let began = Instant::now();
+    for _ in 0..2 {
+        ring_for_nothing(&world.server.store).await;
+        assert_eq!(
+            world.state_for(&phone).await,
+            since,
+            "something was written"
+        );
+        tokio::time::advance(SECOND).await;
+        write_nothing(&world).await;
+        assert!(!question.is_finished());
+    }
+    // It still hears of a change.
+    write(&world.server.store).await;
+    let now = world.state_for(&phone).await;
+    tokio::time::advance(SECOND).await;
+    assert_eq!(told(&answered(question).await), now);
+    assert_eq!(began.elapsed(), SECOND * 3);
 }
 
 #[tokio::test]
@@ -485,44 +563,54 @@ impl Serving {
         client.write_all(head.as_bytes()).await.unwrap();
         client
     }
+
+    /// Returns once the server has written what it writes as it starts, which moves the state.
+    /// Here, with no connection, no source of rates and no plan, that is the zone of earlier
+    /// records, before it answers anything, and the days of the net worth table.
+    async fn started(&self, world: &World, by: &str) {
+        let mut client = self.hold(by, "nothing").await;
+        let mut answer = [0; 12];
+        client.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 200");
+        let zone = world.server.config.default_timezone.clone();
+        let today = world.server.clock.now().to_zoned_datetime(zone).date();
+        let began = std::time::Instant::now();
+        loop {
+            let table = world.server.store.net_worth_state().await.unwrap();
+            if table.current_through().is_some_and(|day| day >= today) {
+                return;
+            }
+            assert!(began.elapsed() < LIMIT, "the table isn't filled");
+            tokio::task::yield_now().await;
+        }
+    }
 }
 
-/// Eight tokens, each with its state.
-async fn eight_agents(world: &World) -> Vec<(String, String)> {
+/// A server that has started, and eight tokens, each with its state since.
+async fn serving_eight_agents(world: &World) -> (Serving, Vec<(String, String)>) {
     let mut agents = Vec::new();
     for _ in 0..8 {
         agents.push(world.agent(Scope::Read, Vec::new()).await);
     }
+    let server = serving(world).await;
+    server.started(world, &agents[0]).await;
     let mut with_states = Vec::new();
     for agent in agents {
         let state = world.state_for(&agent).await;
         with_states.push((agent, state));
     }
-    with_states
+    (server, with_states)
 }
 
 #[tokio::test]
 async fn the_server_stops_at_once_with_thirty_two_waiting() {
     let (world, _) = world_with_passkey().await;
-    let agents = eight_agents(&world).await;
-    let server = serving(&world).await;
-    // What the server writes as it starts moves the state: they ask again until all wait.
-    let (mut agents, mut clients) = (agents, Vec::new());
-    while world.waiting() < 32 {
-        clients.clear();
-        until("a client left and its question waits", || {
-            world.waiting() == 0
-        })
-        .await;
-        for (agent, since) in &mut agents {
-            *since = world.state_for(agent).await;
-        }
-        for (agent, since) in agents.iter().cycle().take(32) {
-            clients.push(server.hold(agent, since).await);
-        }
-        let all = until("not all wait", || world.waiting() == 32);
-        let _ = tokio::time::timeout(SECOND, all).await;
+    let (server, agents) = serving_eight_agents(&world).await;
+    let mut clients = Vec::new();
+    for (agent, since) in agents.iter().cycle().take(32) {
+        clients.push(server.hold(agent, since).await);
     }
+    until("not all wait", || world.waiting() == 32).await;
     drop(clients.pop());
     until("a client left and its question waits", || {
         world.waiting() == 31
@@ -560,9 +648,7 @@ fn process() -> String {
 #[expect(clippy::print_stdout, reason = "the numbers are what it is run for")]
 async fn thirty_two_waiting_measured() {
     let (world, _) = world_with_passkey().await;
-    let agents = eight_agents(&world).await;
-    let server = serving(&world).await;
-    tokio::time::sleep(SECOND * 3).await;
+    let (server, agents) = serving_eight_agents(&world).await;
     println!("none waiting: {}", process());
     tokio::time::sleep(SECOND * 20).await;
     println!("20 s later: {}", process());
