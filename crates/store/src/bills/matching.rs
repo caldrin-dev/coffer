@@ -10,11 +10,12 @@ use std::sync::Arc;
 use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart, PaymentWords};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::plan::CalendarMonth;
+use coffer_domain::plan::{CalendarMonth, PlanItemType};
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
+use super::naming::{BillMarkRecord, BillMarkState};
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::open_tx;
@@ -141,22 +142,40 @@ pub struct PaymentRow {
 pub struct ItemBills {
     pub item: PlannedItemRecord,
     pub records: BillRecords,
-    /// From which month on, in the order they were written, its amount is only about what will be
-    /// paid, or no longer is.
-    pub approximate: Vec<(CalendarMonth, bool)>,
+    /// What was proposed and said of whether its amount is only about what will be paid, the oldest
+    /// first.
+    pub marks: Vec<BillMarkRecord>,
     /// It was there at the upgrade, and the job of the first matching hasn't come to it.
     pub awaits_first_matching: bool,
 }
 
 impl ItemBills {
-    /// Whether the amount of `month` is only about what will be paid: what the version in force in
-    /// it says, by the rule of
-    /// [`PlanVersions::in_force`](coffer_domain::plan::PlanVersions::in_force).
+    /// Whether the amount of the bills of `month` is only about what will be paid: what was said
+    /// last of those that count by then, whatever else the plan became since. A one-off has one
+    /// bill, so its mark is that bill's on whatever day it is due.
     #[must_use]
     pub fn is_approximate_in(&self, month: CalendarMonth) -> bool {
-        let mut by_then = self.approximate.iter().rev();
-        let found = by_then.find(|(from, _)| *from <= month);
-        found.or(self.approximate.first()).is_some_and(|one| one.1)
+        let is_one_off = self.item.schedule.item_type() == PlanItemType::OneOff;
+        let counts = |one: &&BillMarkRecord| {
+            let from = one.counts_from();
+            from.is_some_and(|from| is_one_off || from <= month)
+        };
+        let last = self.marks.iter().rev().find(counts);
+        last.is_some_and(|one| one.approximate)
+    }
+
+    /// What was said last of whether it is approximate, and by whom.
+    #[must_use]
+    pub fn said_mark(&self) -> Option<&BillMarkRecord> {
+        let mut all = self.marks.iter().rev();
+        all.find(|one| one.state != BillMarkState::Proposed)
+    }
+
+    /// The proposal that it is approximate, while nobody answered it.
+    #[must_use]
+    pub fn proposed_mark(&self) -> Option<&BillMarkRecord> {
+        let last = self.marks.last();
+        last.filter(|one| one.state == BillMarkState::Proposed)
     }
 }
 
@@ -261,30 +280,22 @@ impl StoreTx {
         month: CalendarMonth,
     ) -> Result<Vec<ItemBills>, StoreError> {
         let items = planned_items::read_all(&mut self.tx, true, month).await?;
-        let rows = sqlx::query(
-            "SELECT item_id, effective_from, is_approximate FROM planned_item_versions \
-             ORDER BY item_id, seq",
-        )
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let marks = super::naming::marks(&mut self.tx, None).await?;
         let mut found: BTreeMap<PlannedItemId, ItemBills> = items
             .into_iter()
             .map(|item| {
                 let bills = ItemBills {
                     item,
                     records: BillRecords::default(),
-                    approximate: Vec::new(),
+                    marks: Vec::new(),
                     awaits_first_matching: false,
                 };
                 (bills.item.id, bills)
             })
             .collect();
-        for row in &rows {
-            if let Some(of) = found.get_mut(&parsed(row, "item_id")?) {
-                let from = parsed(row, "effective_from")?;
-                of.approximate
-                    .push((from, int(row, "is_approximate")? == 1));
+        for one in marks {
+            if let Some(of) = found.get_mut(&one.item) {
+                of.marks.push(one);
             }
         }
         let first = sqlx::query("SELECT item_id FROM bills_first_matching")
@@ -328,23 +339,6 @@ impl StoreTx {
         month: CalendarMonth,
     ) -> Result<ItemBills, StoreError> {
         let record = planned_items::fetch(&mut self.tx, item, month).await?;
-        let rows = sqlx::query(
-            "SELECT effective_from, is_approximate FROM planned_item_versions \
-             WHERE item_id = ? ORDER BY seq",
-        )
-        .bind(item.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        let approximate = rows
-            .iter()
-            .map(|row| {
-                Ok((
-                    parsed(row, "effective_from")?,
-                    int(row, "is_approximate")? == 1,
-                ))
-            })
-            .collect::<Result<_, StoreError>>()?;
         let awaits_first_matching = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM bills_first_matching WHERE item_id = ?)",
         )
@@ -355,7 +349,7 @@ impl StoreTx {
         Ok(ItemBills {
             item: record,
             records: records(&mut self.tx, Some(item)).await?,
-            approximate,
+            marks: self.bill_marks_of(item).await?,
             awaits_first_matching,
         })
     }

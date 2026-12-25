@@ -132,6 +132,14 @@ impl Standing {
         self.open.first().copied()
     }
 
+    /// Whether a bill is paid only because it is approximate.
+    pub(super) fn is_paid_by_mark(&self) -> bool {
+        self.bills.values().any(|bill| {
+            let is_less = (1..bill.amount.minor_units).contains(&bill.paid_minor);
+            bill.is_approximate && is_less
+        })
+    }
+
     /// From which day on `item` can stop being approximate, asked for from `from` on.
     pub(super) fn exact_from(&self, item: PlannedItemId, from: Date) -> Date {
         self.read.exact_from(item, from)

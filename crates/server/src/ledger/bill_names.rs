@@ -15,7 +15,7 @@ use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, MAX_PLAN_ITEMS, PlanItemType};
 use coffer_store::{
-    BillMarkRecord, BillNameRecord, BillNameState, BillNaming, ItemBills, SaidBy, StoreTx,
+    BillMarkRecord, BillMarkState, BillNameRecord, BillNameState, ItemBills, SaidBy, StoreTx,
 };
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{Ledger, LedgerError, audit, digest_of};
-use crate::bills::naming::{BillsStanding, common_words, is_approximate, is_bill};
+use crate::bills::naming::{BillsStanding, WordsRead, is_approximate, is_bill, write_mark};
 use crate::http::problem::ProblemCode;
 
 /// How long what an agent confirmed is listed.
@@ -38,10 +38,9 @@ const SAME_NAME: &str = "a bill is sent the same name twice";
 const SAME_BILL: &str = "an operation before it is of the same item";
 const HOW_MANY: &str = "operations must hold 1 to 500 bills";
 const NOT_A_BILL: &str = "the planned item is not a bill, so nobody can be named that it pays";
-const ONLY_AGENTS_PROPOSE: &str = "a person confirms a name or takes it off: only an agent proposes \
-     one";
-const CONFIRMED_MARKS_NOTHING: &str = "only a proposed name proposes that the bill is \
-     approximate: send `approximate` with a confirmed one";
+const ONLY_AGENTS_PROPOSE: &str = "a person says it or leaves it out: only an agent proposes";
+const SAYS_AND_PROPOSES: &str = "send `approximate` when you are sure and `proposes_approximate` \
+     when you aren't, not both";
 const CHANGED: &str = "the names of this bill changed since the revision you sent: read them \
      again, decide again, and send the revision they have then";
 const MEMBERS_NAME: &str = "a member confirmed a name that this would change or take off, and an \
@@ -62,6 +61,25 @@ pub enum NameState {
     Confirmed,
 }
 
+impl From<BillNameState> for NameState {
+    fn from(state: BillNameState) -> Self {
+        match state {
+            BillNameState::Proposed { .. } => Self::Proposed,
+            BillNameState::Confirmed => Self::Confirmed,
+        }
+    }
+}
+
+impl From<NameState> for BillNameState {
+    fn from(state: NameState) -> Self {
+        match state {
+            // That the bill is approximate is proposed of the item, not with a name.
+            NameState::Proposed => Self::Proposed { approximate: false },
+            NameState::Confirmed => Self::Confirmed,
+        }
+    }
+}
+
 /// Who said something of a bill, and when.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct BillSaidBy {
@@ -77,6 +95,10 @@ impl BillSaidBy {
         let SaidBy { member, agent } = by;
         Self { member, agent, at }
     }
+
+    fn of_mark(mark: &BillMarkRecord) -> Self {
+        Self::new(mark.by, mark.at)
+    }
 }
 
 /// A name of whom a bill pays.
@@ -86,27 +108,19 @@ pub struct BillNameView {
     /// when its bank's text has each of them as a whole word.
     pub words: String,
     /// Whether the biller also sells the household other things. coffer then links only a payment
-    /// near the bill's amount.
+    /// near the bill's amount, unless another name of the bill that doesn't say so fits it too.
     pub sells_more: bool,
     pub state: NameState,
-    /// Whether it is proposed with the name that the bill is approximate. Always `false` on a
-    /// confirmed name.
-    pub proposes_approximate: bool,
     /// Who confirmed it, or proposed it while it is only that.
     pub said_by: BillSaidBy,
 }
 
 impl From<&BillNameRecord> for BillNameView {
     fn from(one: &BillNameRecord) -> Self {
-        let (state, proposes_approximate) = match one.state {
-            BillNameState::Proposed { approximate } => (NameState::Proposed, approximate),
-            BillNameState::Confirmed => (NameState::Confirmed, false),
-        };
         Self {
             words: one.name.to_string(),
             sells_more: one.name.sells_more(),
-            state,
-            proposes_approximate,
+            state: one.state.into(),
             said_by: BillSaidBy::new(one.by, one.at),
         }
     }
@@ -141,19 +155,24 @@ pub struct BillNamesView {
     pub name: String,
     /// `false` while the item is paused.
     pub active: bool,
-    /// Whether its amount is only about what will be paid, so that one payment pays it whole.
+    /// Whether its amount is only about what will be paid, so that one payment pays it whole. No
+    /// other change of the plan changes it.
     pub approximate: bool,
     /// Who said last whether it is approximate; `null` while nobody did.
     #[schema(required)]
     pub approximate_said_by: Option<BillSaidBy>,
+    /// Who proposed that it is approximate, while nobody answered. A proposal does nothing.
+    #[schema(required)]
+    pub approximate_proposed_by: Option<BillSaidBy>,
     pub names: Vec<BillNameView>,
-    /// The names a member took off it. An agent can't give one back.
+    /// The names a member took off it, the latest first and at most 20. An agent can't give one
+    /// back, nor an older one that isn't listed.
     pub refused_names: Vec<String>,
     /// At most 5 words of the last 12 months' payments, the most common first, to help choose a
     /// name.
     pub common_words: Vec<CommonWordView>,
-    /// What `setBillNames` has to be sent with a change of this bill. It moves whenever a name or
-    /// the mark does.
+    /// What `setBillNames` has to be sent with a change of this bill. It moves whenever a name,
+    /// the mark or a proposal does.
     pub revision: String,
 }
 
@@ -188,9 +207,6 @@ pub struct BillNameInput {
     pub sells_more: bool,
     /// `confirmed`, or `proposed` by an agent that isn't sure.
     pub state: NameState,
-    /// Only on a proposed name: whether the bill may be approximate too. `false` by default.
-    #[serde(default)]
-    pub proposes_approximate: bool,
 }
 
 /// What one bill's names and mark are to be.
@@ -202,8 +218,13 @@ pub struct BillNamesInput {
     pub revision: String,
     /// All the names it is to have, at most 5: one it has now and that isn't here is taken off.
     pub names: Vec<BillNameInput>,
-    /// Whether its amount is only about what will be paid. Left out, it stays as it is.
+    /// Whether its amount is only about what will be paid. It answers a proposal too. A person who
+    /// sends it says it themselves, even when it was so already. Left out, all stays as it is.
     pub approximate: Option<bool>,
+    /// Only from an agent that isn't sure: whether the bill may be approximate. `false` by
+    /// default, which takes no proposal back.
+    #[serde(default)]
+    pub proposes_approximate: bool,
 }
 
 /// A bill that marking it approximate closes, though it was paid only in part.
@@ -233,7 +254,8 @@ pub struct BillNamesSaved {
     pub approximate: bool,
     /// The first month from which `approximate` is so, when this request changed it. Taking the
     /// mark off waits for the month after the last bill that is paid only thanks to it. `null`
-    /// when it stayed as it was.
+    /// when it stayed as it was, and when the mark is taken off a one-off that is paid only thanks
+    /// to it: that one stays paid.
     #[schema(required, value_type = Option<String>)]
     pub approximate_from: Option<CalendarMonth>,
 }
@@ -269,14 +291,18 @@ pub(crate) fn name_of(words: &str, sells_more: bool) -> Result<BillName, LedgerE
 struct Asked {
     item: PlannedItemId,
     revision: String,
-    names: Vec<(BillName, BillNameState)>,
+    names: Vec<(BillName, NameState)>,
     approximate: Option<bool>,
+    proposes_approximate: bool,
 }
 
 impl Asked {
     fn parse(input: BillNamesInput) -> Result<Self, LedgerError> {
         if input.names.len() > MAX_NAMES {
             return Err(LedgerError::Invalid(TOO_MANY_NAMES));
+        }
+        if input.approximate.is_some() && input.proposes_approximate {
+            return Err(LedgerError::Invalid(SAYS_AND_PROPOSES));
         }
         let mut names = Vec::new();
         let mut seen = BTreeSet::new();
@@ -285,71 +311,47 @@ impl Asked {
             if !seen.insert(name.to_string()) {
                 return Err(LedgerError::Invalid(SAME_NAME));
             }
-            let state = match one.state {
-                NameState::Proposed => BillNameState::Proposed {
-                    approximate: one.proposes_approximate,
-                },
-                NameState::Confirmed if one.proposes_approximate => {
-                    return Err(LedgerError::Invalid(CONFIRMED_MARKS_NOTHING));
-                }
-                NameState::Confirmed => BillNameState::Confirmed,
-            };
-            names.push((name, state));
+            names.push((name, one.state));
         }
         Ok(Self {
             item: input.item,
             revision: input.revision,
             names,
             approximate: input.approximate,
+            proposes_approximate: input.proposes_approximate,
         })
     }
 }
 
-/// The names and mark of one item, as they are stored.
-struct Named<'a> {
-    bills: &'a ItemBills,
-    mark: Option<&'a BillMarkRecord>,
-    refused: Vec<String>,
+fn names_of(bills: &ItemBills) -> Vec<BillNameView> {
+    bills.records.names.iter().map(Into::into).collect()
 }
 
-impl<'a> Named<'a> {
-    fn new(bills: &'a ItemBills, naming: &'a BillNaming) -> Self {
-        let item = bills.item.id;
-        let refused = naming.refused.iter().filter(|one| one.item == item);
-        Self {
-            bills,
-            mark: naming.marks.iter().find(|one| one.item == item),
-            refused: refused.map(|one| one.words.clone()).collect(),
-        }
-    }
+fn revision_of(bills: &ItemBills) -> Result<String, LedgerError> {
+    let said = bills.said_mark().map(BillSaidBy::of_mark);
+    let proposed = bills.proposed_mark().map(BillSaidBy::of_mark);
+    let mark = (is_approximate(bills), said, proposed);
+    digest_of(&(bills.item.id, names_of(bills), mark))
+}
 
-    fn names(&self) -> Vec<BillNameView> {
-        self.bills.records.names.iter().map(Into::into).collect()
-    }
-
-    fn approximate_said_by(&self) -> Option<BillSaidBy> {
-        self.mark.map(|mark| BillSaidBy::new(mark.by, mark.at))
-    }
-
-    fn revision(&self) -> Result<String, LedgerError> {
-        let approximate = (is_approximate(self.bills), self.approximate_said_by());
-        digest_of(&(self.bills.item.id, self.names(), approximate, &self.refused))
-    }
-
-    fn view(&self, words: Vec<CommonWord>) -> Result<BillNamesView, LedgerError> {
-        let item = &self.bills.item;
-        Ok(BillNamesView {
-            item: item.id,
-            name: item.name.as_str().to_owned(),
-            active: item.active,
-            approximate: is_approximate(self.bills),
-            approximate_said_by: self.approximate_said_by(),
-            names: self.names(),
-            refused_names: self.refused.clone(),
-            common_words: words.into_iter().map(Into::into).collect(),
-            revision: self.revision()?,
-        })
-    }
+fn view(
+    bills: &ItemBills,
+    refused_names: Vec<String>,
+    words: Vec<CommonWord>,
+) -> Result<BillNamesView, LedgerError> {
+    let item = &bills.item;
+    Ok(BillNamesView {
+        item: item.id,
+        name: item.name.as_str().to_owned(),
+        active: item.active,
+        approximate: is_approximate(bills),
+        approximate_said_by: bills.said_mark().map(BillSaidBy::of_mark),
+        approximate_proposed_by: bills.proposed_mark().map(BillSaidBy::of_mark),
+        names: names_of(bills),
+        refused_names,
+        common_words: words.into_iter().map(Into::into).collect(),
+        revision: revision_of(bills)?,
+    })
 }
 
 /// What agents confirmed of `items` since `since`, the latest first.
@@ -377,25 +379,38 @@ fn is_a_members(name: &BillNameRecord) -> bool {
     name.state == BillNameState::Confirmed && name.by.agent.is_none()
 }
 
+/// What is written of whether a bill is approximate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkChange {
+    Propose,
+    Say {
+        approximate: bool,
+        /// Whether it wasn't so before. A word that changes nothing is kept too: it answers a
+        /// proposal, or makes a member's what an agent said or nobody did.
+        is_new: bool,
+    },
+}
+
 /// What a request changes of one bill's names.
 struct Change<'a> {
     gone: Vec<&'a BillNameRecord>,
     put: Vec<BillNameRecord>,
-    approximate: Option<bool>,
+    mark: Option<MarkChange>,
 }
 
 impl<'a> Change<'a> {
-    /// What `asked` changes of `named`, if `by` may say it. A name sent as it is stays whose it
-    /// was.
+    /// What `asked` changes of `bills`, if `by` may say it. A name sent as it is stays whose it
+    /// was. `refused` holds those of its names that a member took off the bill.
     fn between(
-        named: &Named<'a>,
+        bills: &'a ItemBills,
+        refused: &BTreeSet<String>,
         asked: &Asked,
         by: SaidBy,
         at: Timestamp,
     ) -> Result<Self, LedgerError> {
         let conflict = |why| LedgerError::Conflict(ProblemCode::AnsweredByMember, why);
         let is_agent = by.agent.is_some();
-        let had = named.bills.records.names.iter();
+        let had = bills.records.names.iter();
         let had: BTreeMap<String, &BillNameRecord> =
             had.map(|one| (one.name.to_string(), one)).collect();
         let mut kept = BTreeSet::new();
@@ -404,22 +419,22 @@ impl<'a> Change<'a> {
             let words = name.to_string();
             let before = had.get(&words).copied();
             kept.insert(words.clone());
-            if before.is_some_and(|one| one.name == *name && one.state == *state) {
+            if before.is_some_and(|one| one.name == *name && NameState::from(one.state) == *state) {
                 continue;
             }
             if is_agent && before.is_some_and(is_a_members) {
                 return Err(conflict(MEMBERS_NAME));
             }
-            if is_agent && named.refused.contains(&words) {
+            if is_agent && refused.contains(&words) {
                 return Err(conflict(MEMBER_REFUSED));
             }
-            if !is_agent && *state != BillNameState::Confirmed {
+            if !is_agent && *state != NameState::Confirmed {
                 return Err(LedgerError::Invalid(ONLY_AGENTS_PROPOSE));
             }
             put.push(BillNameRecord {
                 item: asked.item,
                 name: name.clone(),
-                state: *state,
+                state: (*state).into(),
                 by,
                 at,
             });
@@ -429,24 +444,46 @@ impl<'a> Change<'a> {
         if is_agent && gone.iter().any(|one| is_a_members(one)) {
             return Err(conflict(MEMBERS_NAME));
         }
-        let differs = |new: &bool| *new != is_approximate(named.bills);
-        let approximate = asked.approximate.filter(differs);
-        if !is_bill(named.bills) && (!put.is_empty() || approximate.is_some()) {
+        let mark = Self::mark(bills, asked, is_agent)?;
+        let is_only_said_again = matches!(mark, None | Some(MarkChange::Say { is_new: false, .. }));
+        if !is_bill(bills) && (!put.is_empty() || !is_only_said_again) {
             return Err(LedgerError::Invalid(NOT_A_BILL));
         }
-        let is_marked_by_member = named.mark.is_some_and(|mark| mark.by.agent.is_none());
-        if is_agent && approximate.is_some() && is_marked_by_member {
-            return Err(conflict(MEMBERS_MARK));
+        Ok(Self { gone, put, mark })
+    }
+
+    /// What `asked` says or proposes of the mark. A member's word is never an agent's to change,
+    /// nor to ask about again once they said that the bill isn't approximate.
+    fn mark(
+        bills: &ItemBills,
+        asked: &Asked,
+        is_agent: bool,
+    ) -> Result<Option<MarkChange>, LedgerError> {
+        let is_so = is_approximate(bills);
+        let is_open = bills.proposed_mark().is_some();
+        let is_marked_by_member = bills.said_mark().is_some_and(|one| one.by.agent.is_none());
+        if !is_agent && asked.proposes_approximate {
+            return Err(LedgerError::Invalid(ONLY_AGENTS_PROPOSE));
         }
-        Ok(Self {
-            gone,
-            put,
+        let says = asked.approximate.map(|approximate| MarkChange::Say {
             approximate,
-        })
+            is_new: approximate != is_so,
+        });
+        let says = says.filter(|says| match says {
+            MarkChange::Say { is_new: false, .. } => is_open || !is_agent && !is_marked_by_member,
+            _ => true,
+        });
+        let proposes = asked.proposes_approximate && !is_so && !is_open;
+        let change = says.or(proposes.then_some(MarkChange::Propose));
+        if is_agent && change.is_some() && is_marked_by_member {
+            let why = MEMBERS_MARK;
+            return Err(LedgerError::Conflict(ProblemCode::AnsweredByMember, why));
+        }
+        Ok(change)
     }
 
     fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.put.is_empty() && self.approximate.is_none()
+        self.gone.is_empty() && self.put.is_empty() && self.mark.is_none()
     }
 }
 
@@ -454,8 +491,7 @@ impl<'a> Change<'a> {
 fn names_text<'a>(names: impl IntoIterator<Item = &'a BillNameRecord>) -> String {
     let names = names.into_iter().map(|one| {
         let state = match one.state {
-            BillNameState::Proposed { approximate: false } => "proposed",
-            BillNameState::Proposed { approximate: true } => "proposed, approximate",
+            BillNameState::Proposed { .. } => "proposed",
             BillNameState::Confirmed => "confirmed",
         };
         let more = if one.name.sells_more() {
@@ -485,23 +521,31 @@ struct Moment<'a> {
 }
 
 impl Moment<'_> {
-    /// Writes what `asked` changes, with its audit entry. `None` when that is nothing.
+    fn by(&self) -> SaidBy {
+        SaidBy {
+            member: self.actor.member,
+            agent: self.actor.agent(),
+        }
+    }
+
+    /// Writes what `asked` changes, with its audit entry. `None` when that is nothing. It reads
+    /// nothing but this bill, as every other write waits meanwhile.
     async fn write(&self, tx: &mut StoreTx, asked: &Asked) -> Result<Option<Changed>, LedgerError> {
-        let (item, now) = (asked.item, self.now);
+        let (item, now, by) = (asked.item, self.now, self.by());
         let bills = tx.item_bills(item, self.month).await?;
         if bills.item.schedule.item_type() == PlanItemType::Goal {
             return Err(LedgerError::Invalid(NOT_A_BILL));
         }
-        let naming = tx.bill_naming(Some(item)).await?;
-        let named = Named::new(&bills, &naming);
-        if named.revision()? != asked.revision {
+        if revision_of(&bills)? != asked.revision {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, CHANGED));
         }
-        let by = SaidBy {
-            member: self.actor.member,
-            agent: self.actor.agent(),
-        };
-        let change = Change::between(&named, asked, by, now)?;
+        let mut refused = BTreeSet::new();
+        for (name, _) in &asked.names {
+            if tx.is_bill_name_refused(item, name).await? {
+                refused.insert(name.to_string());
+            }
+        }
+        let change = Change::between(&bills, &refused, asked, by, now)?;
         if change.is_empty() {
             return Ok(None);
         }
@@ -514,7 +558,7 @@ impl Moment<'_> {
         }
         for one in &change.put {
             tx.put_bill_name(one).await?;
-            if by.agent.is_none() {
+            if refused.contains(&one.name.to_string()) {
                 tx.allow_bill_name(item, &one.name).await?;
             }
         }
@@ -525,30 +569,62 @@ impl Moment<'_> {
             audited = audited.change("bill_names", had, names_text(&after.names));
         }
         let mut approximate_from = None;
-        if let Some(approximate) = change.approximate {
-            let when = (self.today, self.month);
-            let marked = before.mark(tx, item, approximate, when, now, audited);
-            let (changes, from) = marked.await?;
-            tx.put_bill_mark(&BillMarkRecord {
-                item,
-                approximate,
-                by,
-                at: now,
-            })
-            .await?;
-            approximate_from = Some(from);
-            audited = changes
-                .change("approximate", !approximate, approximate)
-                .set("approximate_from", from.to_string());
+        if let Some(mark) = change.mark {
+            let written = self.write_mark(tx, (&bills, &before), mark, audited);
+            (audited, approximate_from) = written.await?;
         }
         let action = "bill_names.update";
         audit(tx, now, self.actor, action, "planned_item", item, audited).await?;
+        let marks = MarkChange::Say {
+            approximate: true,
+            is_new: true,
+        };
         Ok(Some(Changed {
             item,
             before,
             approximate_from,
-            is_marked: change.approximate == Some(true),
+            is_marked: change.mark == Some(marks),
         }))
+    }
+
+    /// Writes `mark` of `bills`, which stood as `before`, and answers from which month on it
+    /// counts.
+    async fn write_mark(
+        &self,
+        tx: &mut StoreTx,
+        (bills, before): (&ItemBills, &BillsStanding),
+        mark: MarkChange,
+        audited: AuditChanges,
+    ) -> Result<(AuditChanges, Option<CalendarMonth>), LedgerError> {
+        let (approximate, state, audited) = match mark {
+            MarkChange::Propose => {
+                let audited = audited.set("approximate_proposed", true);
+                (true, BillMarkState::Proposed, audited)
+            }
+            MarkChange::Say {
+                approximate,
+                is_new,
+            } => {
+                let from = before.counts_from(bills, approximate, self.month);
+                let counts_from = from.filter(|_| is_new);
+                let was = is_approximate(bills);
+                let mut audited = audited.change("approximate", was, approximate);
+                if let Some(from) = counts_from {
+                    audited = audited.set("approximate_from", from.to_string());
+                }
+                (approximate, BillMarkState::Said { counts_from }, audited)
+            }
+        };
+        let record = BillMarkRecord {
+            item: bills.item.id,
+            approximate,
+            state,
+            written_on: self.today,
+            by: self.by(),
+            at: self.now,
+        };
+        let audited = write_mark(tx, &record, self.month, audited).await?;
+        Ok((audited, record.counts_from()))
     }
 }
 
@@ -567,11 +643,17 @@ impl Ledger {
         let month = month_of(today)?;
         let mut all = tx.every_item_bills(month).await?;
         all.retain(|one| is_bill(one) || !one.records.names.is_empty());
-        let naming = tx.bill_naming(None).await?;
-        let mut words = common_words(&mut tx, &all, today).await?;
+        let mut refused: BTreeMap<PlannedItemId, Vec<String>> = BTreeMap::new();
+        for one in tx.latest_refused_bill_names(None).await? {
+            refused.entry(one.item).or_default().push(one.words);
+        }
+        let read = WordsRead::read(&mut tx, today).await?;
+        drop(tx);
+        let (all, mut words) = read.count(all).await?;
         let items = all.iter().map(|bills| {
-            let words = words.remove(&bills.item.id).unwrap_or_default();
-            Named::new(bills, &naming).view(words)
+            let item = bills.item.id;
+            let words = words.remove(&item).unwrap_or_default();
+            view(bills, refused.remove(&item).unwrap_or_default(), words)
         });
         let items = items.collect::<Result<Vec<_>, _>>()?;
         let since = self.clock.now().checked_sub(LISTED_FOR);
@@ -636,7 +718,6 @@ impl Ledger {
         for one in &asked {
             let item = one.item;
             let bills = tx.item_bills(item, moment.month).await?;
-            let naming = tx.bill_naming(Some(item)).await?;
             let mut approximate_from = None;
             if let Some(changed) = changed.remove(&item) {
                 approximate_from = changed.approximate_from;
@@ -656,7 +737,7 @@ impl Ledger {
             }
             result.items.push(BillNamesSaved {
                 item,
-                revision: Named::new(&bills, &naming).revision()?,
+                revision: revision_of(&bills)?,
                 approximate: is_approximate(&bills),
                 approximate_from,
             });

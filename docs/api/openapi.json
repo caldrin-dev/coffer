@@ -1485,7 +1485,7 @@
           "plan"
         ],
         "summary": "Says whom bills pay.",
-        "description": "Sets the names of 1 to 500 bills, and whether each is approximate, all of them or none. `names` holds every name the bill is to have: one left out is taken off. Each operation carries the `revision` it was decided on, so nothing written since is lost.\n\n*Who says it.* What a person sends is confirmed. An agent sends each name as `confirmed`, or as `proposed` when it isn't sure. A proposed name and its `proposes_approximate` do nothing until somebody confirms the name, and sends `approximate: true` if the bill is. A name sent as it is stays whose it was. An agent can't change or take off a name that a member confirmed themselves, give back one a member took off, or change a member's `approximate`: 409 `answered_by_member`.\n\n*What confirming does.* What is linked stays, and coffer matches the open bills with the payments waiting for them again, in the same transaction.\n\n*Undoing it.* Send the bill without the name. The links that coffer made by that very name are judged again: each goes unless another confirmed name fits its payment, and `opens` lists the bills that are open again for it. Links by the exact amount and those that a person or an agent made stay. Changing `sells_more` does the same.\n\n*Approximate.* One payment then pays the bill whole. It counts from the month of the first open bill on, and `closes` lists the bills that were paid in part and are closed by it, each with what that frees. Taking it off opens no paid bill: it counts from `approximate_from`, after the last bill that is paid only thanks to it.\n\nWhen one bill is refused, the problem's `detail` starts with `operations[<index>]: `. A retry whose first answer was lost is a 409 `conflict`, as the revision has moved: read the names again.\n\nNeeds `write`; a token limited to areas needs `plan`, and one with account grants also `all` at `write`, decided before anything is looked up.",
+        "description": "Sets the names of 1 to 500 bills, and whether each is approximate, all of them or none. `names` holds every name the bill is to have: one left out is taken off. Each operation carries the `revision` it was decided on, so nothing written since is lost.\n\n*Who says it.* What a person sends is confirmed. An agent sends each name as `confirmed`, or as `proposed` when it isn't sure. That a bill is approximate it says with `approximate`, or proposes with `proposes_approximate`. A proposal does nothing until somebody answers it, each by itself: a name by confirming it or taking it off, the other with `approximate`. A name sent as it is stays whose it was. An agent can't change or take off a name that a member confirmed themselves, give back one a member took off, or set or propose `approximate` once a member said whether it is, no included: 409 `answered_by_member`.\n\n*What confirming does.* What is linked stays, and coffer matches the open bills with the payments waiting for them again, in the same transaction.\n\n*Undoing it.* Send the bill without the name. The links that coffer made by that very name are judged again: each goes unless another confirmed name fits its payment, and `opens` lists the bills that are open again for it. Links by the exact amount and those that a person or an agent made stay. Changing `sells_more` does the same.\n\n*Approximate.* One payment then pays the bill whole. It counts from the month of the first open bill on, and `closes` lists the bills that were paid in part and are closed by it, each with what that frees. Taking it off opens no paid bill: it counts from `approximate_from`, after the last bill that is paid only thanks to it.\n\nWhen one bill is refused, the problem's `detail` starts with `operations[<index>]: `. A retry whose first answer was lost is a 409 `conflict`, as the revision has moved: read the names again.\n\nNeeds `write`; a token limited to areas needs `plan`, and one with account grants also `all` at `write`, decided before anything is looked up.",
         "operationId": "setBillNames",
         "requestBody": {
           "content": {
@@ -11872,10 +11872,6 @@
           "state"
         ],
         "properties": {
-          "proposes_approximate": {
-            "type": "boolean",
-            "description": "Only on a proposed name: whether the bill may be approximate too. `false` by default."
-          },
           "sells_more": {
             "type": "boolean",
             "description": "Whether the biller also sells the household other things."
@@ -11922,21 +11918,16 @@
           "words",
           "sells_more",
           "state",
-          "proposes_approximate",
           "said_by"
         ],
         "properties": {
-          "proposes_approximate": {
-            "type": "boolean",
-            "description": "Whether it is proposed with the name that the bill is approximate. Always `false` on a\nconfirmed name."
-          },
           "said_by": {
             "$ref": "#/components/schemas/BillSaidBy",
             "description": "Who confirmed it, or proposed it while it is only that."
           },
           "sells_more": {
             "type": "boolean",
-            "description": "Whether the biller also sells the household other things. coffer then links only a payment\nnear the bill's amount."
+            "description": "Whether the biller also sells the household other things. coffer then links only a payment\nnear the bill's amount, unless another name of the bill that doesn't say so fits it too."
           },
           "state": {
             "$ref": "#/components/schemas/NameState"
@@ -11961,7 +11952,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether its amount is only about what will be paid. Left out, it stays as it is."
+            "description": "Whether its amount is only about what will be paid. It answers a proposal too. A person who\nsends it says it themselves, even when it was so already. Left out, all stays as it is."
           },
           "item": {
             "$ref": "#/components/schemas/PlannedItemId"
@@ -11972,6 +11963,10 @@
               "$ref": "#/components/schemas/BillNameInput"
             },
             "description": "All the names it is to have, at most 5: one it has now and that isn't here is taken off."
+          },
+          "proposes_approximate": {
+            "type": "boolean",
+            "description": "Only from an agent that isn't sure: whether the bill may be approximate. `false` by\ndefault, which takes no proposal back."
           },
           "revision": {
             "type": "string",
@@ -12030,7 +12025,7 @@
               "string",
               "null"
             ],
-            "description": "The first month from which `approximate` is so, when this request changed it. Taking the\nmark off waits for the month after the last bill that is paid only thanks to it. `null`\nwhen it stayed as it was."
+            "description": "The first month from which `approximate` is so, when this request changed it. Taking the\nmark off waits for the month after the last bill that is paid only thanks to it. `null`\nwhen it stayed as it was, and when the mark is taken off a one-off that is paid only thanks\nto it: that one stays paid."
           },
           "item": {
             "$ref": "#/components/schemas/PlannedItemId"
@@ -12050,6 +12045,7 @@
           "active",
           "approximate",
           "approximate_said_by",
+          "approximate_proposed_by",
           "names",
           "refused_names",
           "common_words",
@@ -12062,7 +12058,18 @@
           },
           "approximate": {
             "type": "boolean",
-            "description": "Whether its amount is only about what will be paid, so that one payment pays it whole."
+            "description": "Whether its amount is only about what will be paid, so that one payment pays it whole. No\nother change of the plan changes it."
+          },
+          "approximate_proposed_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillSaidBy",
+                "description": "Who proposed that it is approximate, while nobody answered. A proposal does nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "approximate_said_by": {
             "oneOf": [
@@ -12100,11 +12107,11 @@
             "items": {
               "type": "string"
             },
-            "description": "The names a member took off it. An agent can't give one back."
+            "description": "The names a member took off it, the latest first and at most 20. An agent can't give one\nback, nor an older one that isn't listed."
           },
           "revision": {
             "type": "string",
-            "description": "What `setBillNames` has to be sent with a change of this bill. It moves whenever a name or\nthe mark does."
+            "description": "What `setBillNames` has to be sent with a change of this bill. It moves whenever a name,\nthe mark or a proposal does."
           }
         }
       },

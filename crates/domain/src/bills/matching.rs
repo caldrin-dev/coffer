@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use super::SAME_AMOUNT_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
 use super::may_be::NotLinked;
+use super::names::BillName;
 use super::types::{BillId, BillLink, BillsInput, DueDate, LinkBasis};
 
 /// From this percentage of what is left of a date a payment is about that amount. That chooses
@@ -97,8 +98,9 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
         return is_one.then(|| bill.id()).ok_or(NotLinked::SeveralBills);
     };
     let words = &paid.payment.words;
-    let mut names = item.names.iter();
-    let sells_more = names.any(|name| name.sells_more() && name.fits(words));
+    // A name that says all its payments are the bill's holds, whatever another name says beside it.
+    let mut fitting = item.names.iter().filter(|name| name.fits(words)).peekable();
+    let sells_more = fitting.peek().is_some() && fitting.all(BillName::sells_more);
     let mut among: Vec<_> = near().collect();
     if among.is_empty() && !sells_more {
         let due = |bill: &&Standing<'_>| bill.due.on <= paid.payment.posted_on;

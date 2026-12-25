@@ -125,6 +125,29 @@ fn a_payment_refused_for_an_item_or_linked_to_another_gives_it_no_word() {
     assert_eq!(common_words(&home.input, power), []);
 }
 
+/// A name that reads like another is the same name.
+#[test]
+fn a_mark_nobody_sees_is_no_part_of_a_word() {
+    for hidden in ['\u{34f}', '\u{17b4}', '\u{180b}', '\u{fe0f}', '\u{e0100}'] {
+        let written = format!("e{hidden}df");
+        assert_eq!(BillName::new(&written, false).unwrap().to_string(), "edf");
+        assert!(fits("edf", &written) && fits(&written, "edf"));
+    }
+}
+
+/// A shop may write a word that no name can hold.
+#[test]
+fn a_word_longer_than_a_name_is_never_given() {
+    let mut home = Home::on(date(2026, 12, 20));
+    let on = date(2026, 12, 5);
+    let power = home.bill(10_000, &[on]);
+    let [most, more] = [100, 101].map(|letters| "a".repeat(letters));
+    home.pay(&format!("{most} {more}"), 10_000, on);
+    let words = common_words(&home.input, power);
+    let words: Vec<&str> = words.iter().map(|one| one.word.as_str()).collect();
+    assert_eq!(words, [most.as_str()]);
+}
+
 #[test]
 fn only_so_many_words_are_given() {
     let mut home = Home::on(date(2026, 12, 20));

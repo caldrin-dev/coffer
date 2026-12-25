@@ -90,7 +90,9 @@ answers a year. Working these rules out on each read lets a late record change w
 
 **A name is one or more words that a member or an agent confirmed for an item,** such as "edf", with the answer to one
 question: does this biller also sell you other things? An item may have several, since a bank may change its texts.
-Beside the name the bill can be marked **approximate** (§2), by a member or an agent. That is said of the item, not of the name.
+Beside the name the bill can be marked **approximate** (§2), by a member or an agent. That is said of the item, not of the name, and is a
+decision of its own: no change of its amount, tier, day or kind takes it back, a bill made a budget and a bill again included.
+When one name says that the biller also sells other things and another of the bill doesn't, a payment that fits both counts as the bill's own.
 
 **It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
 them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
@@ -106,10 +108,10 @@ or more.
   how many of the household's other payments.
 - `PUT /api/v1/bill-names` takes them all in one request, each with the mark "approximate" if it has one. From a member
   they are confirmed. An agent whose token may change the plan says of each whether it confirms it or, when it isn't sure,
-  only proposes it. A proposed name and its mark do nothing until a member or an agent confirms them.
-- The plan page gets one form, "Who your bills pay": a line for each bill with its proposed name if there is one,
-  those words, a tick for "also sells other things", one beside the name for "approximate: the amount changes, and one
-  payment pays it", and one button.
+  only proposes it. A proposed name or mark does nothing until a member or an agent confirms it.
+- The plan page gets one form, "Who your bills pay": a line for each bill with its names,
+  what an agent proposes with a tick to accept and one to refuse each, those words, a tick for "also sells other things", one beside the name for "approximate: the amount changes, and one
+  payment pays it", and one button for each group of at most 25 bills.
 
 **How the two work in detail.**
 
@@ -121,12 +123,15 @@ or more.
   `answered_by_member`. It may add another name beside a member's. A name that a member takes off is kept as refused, and no agent
   confirms or proposes it again. Otherwise an agent doing its chore would bring back each day what a member undid. A name sent
   as it is stays whose it was.
-- *The mark that is proposed* goes with a proposed name. Whoever confirms the name says too whether the bill is approximate.
+- *The mark is proposed* of the bill, beside its names or without any. Each proposal is answered by itself: one that nobody answers
+  stays a proposal. An answer to it is kept with who gave it, a no included, though it changes no bill. So is a member's word that nobody asked
+  for. From then on no agent sets the mark or proposes it.
 - *Undoing* is sending the bill without the name, or with `approximate: false`. The answer lists what this opens (§7).
 - *Bounds.* 500 bills in a request, 5 names for a bill, and 100 characters for a name, also once folded. A letter that shows nothing ends
   a word. A longer word of a bank's text is never offered.
-- *The form* sends only the lines somebody changed and those with a proposal, which saving confirms. It refuses the whole form when a line it sends was changed
-  meanwhile. Two names in one field stand apart by a comma. Names whose biller sells more have a field of their own. It lists what an agent confirmed in the last
+- *The form* sends only the lines somebody changed or answered a proposal in. Nothing proposed is ticked or filled in beforehand, and saving
+  accepts only what was ticked. It refuses a whole group when a line it sends was changed
+  meanwhile. A group holds at most 25 bills, and fewer with long names, so 500 bills stay within what a page may send. Two names in one field stand apart by a comma. Names whose biller sells more have a field of their own. It lists what an agent confirmed in the last
   30 days on its bill's line. Bills that are paused are left out unless they have a name. It doesn't say what a mark closes: step 8 shows bills.
 
 Whoever links a payment can confirm its name with the same answer.
@@ -161,9 +166,9 @@ CREATE TABLE bill_payments (
 | `bill_answers (item_id, due_on)` | What was said of a bill: `paid_in_full`, `paid_another_way`, `skipped`, `still_owed`; by whom and when, and whether the settlement its month has now gave it (`of_settlement`). The last word on a date replaces the one before. Taking back a settlement takes back only the answers marked as its own: once it ends or is replaced, its answers lose the mark and stay |
 | `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
 | `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by which member and agent and when, for a confirmed one too. A proposed one also holds whether it is proposed that the bill is approximate |
-| `planned_item_versions.is_approximate` | The mark. It is the item's, and counts from a month on, like its amount. Marking writes the values of each month from then on once more, so that no month's amount changes |
-| `bill_marks (item_id)` | Who said last whether the bill is approximate, and when. Made in step 6: without it nobody could tell a member's mark from an agent's |
-| `bill_names_refused (item_id, words)` | The names a member took off, by whom and when (§4). Made in step 6 |
+| `bill_marks (item_id, seq)` | All that was proposed and said of whether the bill is approximate, by whom and when, and from which month it counts. Only added to. The only place of the mark, so that no version of the item's values changes it. No month stands for a word that changes no bill. Made in step 6 |
+| `planned_item_versions.is_approximate` | Nothing any more: step 2 made it for the mark, before step 6 gave that its own table |
+| `bill_names_refused (item_id, words)` | The names a member took off, by whom and when (§4). A write looks up the one it is of, and a list shows the latest 20 of a bill. Made in step 6 |
 | `bill_amounts (item_id, due_on)` | The amount and currency a paid bill was paid at, kept when the plan changes for its month |
 | `cover_dates (cover_id, due_on, minor_units)` | What a cover takes from each date of a bill (§8). Made in step 9, which is the first to write it |
 | `planned_items.paid_outside_from` | From this date on, coffer can't see this item's payments (§6). Made in step 8, with the answer that writes it |
@@ -183,6 +188,8 @@ paid only because it is approximate: what was paid stays paid. October's 100 wer
 the mark can come off from November on. A bill still open in an earlier month stays approximate. One limit: if the bank had
 withdrawn the 85 on the day the mark came off, October's bill was open and lost the mark too. Once the 85 are back, 15 are
 open, held and said.
+**A one-off** has one bill, so its mark is that bill's whatever day it moves to. Taken off while the bill is paid only thanks to it, the mark
+stays on the bill, and what is kept is who said no. One limit: if that payment is withdrawn later, the next one still pays the bill whole.
 
 **A new amount judges only bills that aren't paid yet.** A paid bill never opens because the plan changed. January's 100 were
 paid with 100 on the 3rd, and the plan is then raised to 112 from January: January stays paid at 100, and February is planned at 112. Or

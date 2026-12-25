@@ -153,22 +153,12 @@ pub(super) async fn insert(
     item: PlannedItemId,
     version: &PlanVersion,
 ) -> Result<(), StoreError> {
-    insert_marked(conn, item, version, None).await
-}
-
-/// Writes `version` as [`insert`] does, or with the mark `approximate` if one is given.
-async fn insert_marked(
-    conn: &mut SqliteConnection,
-    item: PlannedItemId,
-    version: &PlanVersion,
-    approximate: Option<bool>,
-) -> Result<(), StoreError> {
     let values = &version.values;
     sqlx::query(
         "INSERT INTO planned_item_versions (item_id, seq, effective_from, written_on, \
          amount_minor, currency, direction, category_id, spending, tier, is_approximate) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
-         CASE WHEN ?7 = 'outflow' AND ?9 IS NOT 'budget' THEN coalesce(?11, \
+         CASE WHEN ?7 = 'outflow' AND ?9 IS NOT 'budget' THEN coalesce(\
          (SELECT is_approximate FROM planned_item_versions \
           WHERE item_id = ?1 AND effective_from <= ?3 ORDER BY seq DESC LIMIT 1), 0) \
          ELSE 0 END)",
@@ -187,7 +177,6 @@ async fn insert_marked(
             .map(coffer_domain::plan::PlanSpending::as_str),
     )
     .bind(values.tier.map(PlanTier::as_str))
-    .bind(approximate)
     .execute(&mut *conn)
     .await
     .map_err(StoreError::from_sqlx)?;
@@ -195,39 +184,6 @@ async fn insert_marked(
 }
 
 impl StoreTx {
-    /// Marks an item approximate from the month `from` on, or no longer so, whatever its amount is
-    /// in each month. The values of no month change, a past one's neither: each is written once
-    /// more with the mark. A month in which the item is no bill takes none.
-    ///
-    /// # Errors
-    ///
-    /// Backend failures, including an item that does not exist and a row that no longer parses.
-    pub async fn mark_approximate(
-        &mut self,
-        id: PlannedItemId,
-        today: Date,
-        from: CalendarMonth,
-        approximate: bool,
-    ) -> Result<(), StoreError> {
-        let rows = load_one(&mut self.tx, id).await?;
-        let versions = PlanVersions::new(rows).map_err(StoreError::backend)?;
-        let later = versions.timeline().into_iter().filter_map(|one| {
-            let starts = one.span.from.filter(|starts| *starts > from)?;
-            Some((starts, one.version.values))
-        });
-        let all = std::iter::once((from, *versions.in_force(from))).chain(later);
-        for (seq, (effective_from, values)) in (versions.next_seq()..).zip(all) {
-            let version = PlanVersion {
-                seq,
-                effective_from,
-                written_on: today,
-                values,
-            };
-            insert_marked(&mut self.tx, id, &version, Some(approximate)).await?;
-        }
-        Ok(())
-    }
-
     /// Append a version of a planned item's values, effective from this month or next as
     /// `from` says (`today` being the household's day). A version planned from next month and
     /// not yet in force is replaced for that month by this one. There is no way to write, change

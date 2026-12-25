@@ -65,12 +65,13 @@ pub(super) async fn list(
                    off. Each operation carries the `revision` it was decided on, so nothing \
                    written since is lost.\n\n\
                    *Who says it.* What a person sends is confirmed. An agent sends each name as \
-                   `confirmed`, or as `proposed` when it isn't sure. A proposed name and its \
-                   `proposes_approximate` do nothing until somebody confirms the name, and sends \
-                   `approximate: true` if the bill is. A name sent as it is stays whose it was. An \
-                   agent can't change or take off a name that a member confirmed themselves, give \
-                   back one a member took off, or change a member's `approximate`: 409 \
-                   `answered_by_member`.\n\n\
+                   `confirmed`, or as `proposed` when it isn't sure. That a bill is approximate it \
+                   says with `approximate`, or proposes with `proposes_approximate`. A proposal \
+                   does nothing until somebody answers it, each by itself: a name by confirming it \
+                   or taking it off, the other with `approximate`. A name sent as it is stays \
+                   whose it was. An agent can't change or take off a name that a member confirmed \
+                   themselves, give back one a member took off, or set or propose `approximate` \
+                   once a member said whether it is, no included: 409 `answered_by_member`.\n\n\
                    *What confirming does.* What is linked stays, and coffer matches the open bills \
                    with the payments waiting for them again, in the same transaction.\n\n\
                    *Undoing it.* Send the bill without the name. The links that coffer made by \

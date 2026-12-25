@@ -308,6 +308,28 @@ fn a_biller_that_also_sells_pays_within_a_tenth_and_in_those_days() {
     }
 }
 
+/// Nobody weakens a name by adding another to the bill: "edf" still pays a part when "edf clients",
+/// who also sells other things, fits the payment too.
+#[test]
+fn a_plain_name_holds_whatever_another_says() {
+    for (names, is_linked) in [
+        (vec![("edf", false)], true),
+        (vec![("edf", false), ("edf clients", true)], true),
+        (vec![("edf clients", true), ("edf", false)], true),
+        (vec![("edf clients", true)], false),
+        // A name that doesn't fit says nothing of the payment.
+        (vec![("edf clients", true), ("engie", false)], false),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let power = home.bill(100, &[NOV]);
+        for (name, sells_more) in &names {
+            home.confirm(power, name, *sells_more);
+        }
+        home.pay("EDF CLIENTS PARTICULIERS", 60, NOV);
+        assert_eq!(home.matches() == 1, is_linked, "{names:?}");
+    }
+}
+
 /// Two bills of one biller at 40 and 42, and a payment of 41.
 #[test]
 fn a_name_of_two_items_pays_only_the_exact_amount_of_one() {

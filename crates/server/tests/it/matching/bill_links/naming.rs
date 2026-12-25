@@ -2,6 +2,10 @@
 //! design §4): what a confirmed name links and what undoing it opens, that a proposal does nothing,
 //! and that a member's word stands above an agent's.
 
+mod load;
+mod mark;
+mod members;
+
 use axum::http::StatusCode;
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use coffer_server::secrets::SecretToken;
@@ -164,29 +168,6 @@ async fn what_an_agent_confirmed_is_listed_for_30_days() {
 }
 
 #[tokio::test]
-async fn a_proposal_does_nothing_until_a_member_saves_the_form() {
-    let rent = rent().await;
-    rent.pay("2026-11-06", 900).await;
-    let mut proposal = named("purchase", "proposed");
-    proposal["proposes_approximate"] = json!(true);
-    rent.agent_names(&[proposal]).await;
-
-    let listed = rent.listed_rent().await;
-    assert_eq!(listed["names"][0]["state"], "proposed");
-    assert_eq!(listed["approximate"], false);
-    assert_eq!(rent.links().await, []);
-    assert_eq!(rent.listed().await["confirmed_by_agents"], json!([]));
-
-    rent.member_names("purchase", true).await;
-
-    let listed = rent.listed_rent().await;
-    assert_eq!(listed["names"][0]["state"], "confirmed");
-    assert_eq!(listed["names"][0]["said_by"]["agent"], Value::Null);
-    assert_eq!(listed["approximate"], true);
-    assert_eq!(rent.links().await, one("2026-11-05", 900, "name"));
-}
-
-#[tokio::test]
 async fn no_agent_changes_what_a_member_said() {
     let rent = rent().await;
     rent.member_names("purchase", true).await;
@@ -293,8 +274,6 @@ async fn a_name_and_a_request_have_bounds_and_nothing_is_half_written() {
     let six: Vec<Value> = ["one", "two", "three", "four", "five", "six"]
         .map(|word| named(word, "confirmed"))
         .to_vec();
-    let mut marks = named("purchase", "confirmed");
-    marks["proposes_approximate"] = json!(true);
     for (what, names) in [
         ("too long", vec![named(&"a".repeat(101), "confirmed")]),
         // One character that stands for four letters.
@@ -310,7 +289,6 @@ async fn a_name_and_a_request_have_bounds_and_nothing_is_half_written() {
         ),
         ("the same twice", sent_twice.to_vec()),
         ("six names", six),
-        ("a confirmed proposal", vec![marks]),
     ] {
         let operation = rent.operation(&names).await;
         assert_eq!(rent.send(operation).await.0, 422, "{what}");
@@ -319,16 +297,23 @@ async fn a_name_and_a_request_have_bounds_and_nothing_is_half_written() {
     let good = rent.operation(&[named("purchase", "confirmed")]).await;
     let mut unknown = good.clone();
     unknown["item"] = json!("019a0000-0000-7000-8000-000000000000");
+    let another = |at: usize| {
+        let mut one = good.clone();
+        one["item"] = json!(format!("019a0000-0000-7000-8000-{at:012}"));
+        one
+    };
     for (what, operations, expected) in [
         ("none", vec![], 422),
-        ("too many", vec![good.clone(); 501], 422),
+        // Each of another item, so nothing but their number refuses them before they are looked up.
+        ("too many", (0..501).map(another).collect(), 422),
+        ("as many as may be", (0..500).map(another).collect(), 404),
         ("one item twice", vec![good.clone(); 2], 422),
         ("one unknown", vec![good, unknown], 404),
     ] {
         let body = json!({"operations": operations});
         let (status, problem) = rent.ask(&rent.world.admin, Some(&body)).await;
         assert_eq!(status, expected, "{what}");
-        if expected == 404 {
+        if what == "one unknown" {
             let detail = problem["detail"].as_str().unwrap();
             assert!(detail.starts_with("operations[1]: "), "{what}");
         }

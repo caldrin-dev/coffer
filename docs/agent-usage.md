@@ -1315,7 +1315,7 @@ these links yet, and the forecast doesn't read them: names count from a later ve
      "names": [{"words": "edf", "sells_more": false, "state": "confirmed"}]}]}
    ```
 
-   Send `proposed` when you aren't sure, with `proposes_approximate` if the amount seems to vary: a member then sees it on the plan page.
+   Send `proposed` when you aren't sure, and `"proposes_approximate": true` beside `names`, without `approximate`, if the amount only seems to vary: a member then answers each on the plan page.
    `sells_more` is for a biller that also sells the household other things.
 3. To undo a name, send the bill without it. The links coffer made by it go, unless another of the bill's names fits, and `opens` lists the bills open again.
    Links by the exact amount and those made by hand stay. `closes` lists what `approximate: true` closes, with what that frees.

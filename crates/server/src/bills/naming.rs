@@ -5,64 +5,94 @@ use std::collections::BTreeMap;
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::bills::{BillLink, words_since};
-use coffer_domain::bills::{BillPayment, BillsInput, CommonWord, CommonWords, EARLY_DAYS};
+use coffer_domain::bills::{BillsInput, CommonWord, CommonWords, EARLY_DAYS};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
-use coffer_store::{BillPaymentRecord, BillPaymentScope, ItemBills, StoreError, StoreTx};
+use coffer_store::{
+    BillMarkRecord, BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow, StoreError, StoreTx,
+};
+use jiff::Span;
 use jiff::civil::Date;
-use jiff::{Span, Timestamp};
 
 use super::input;
 use super::kept::{PlanBefore, Standing, every_date};
 use crate::ledger::LedgerError;
 
+fn is_one_off(bills: &ItemBills) -> bool {
+    bills.item.schedule.item_type() == PlanItemType::OneOff
+}
+
 /// Whether the item is a bill in the month it was read at, recurring or not.
 pub(crate) fn is_bill(bills: &ItemBills) -> bool {
     let item = &bills.item;
-    let is_one_off = item.schedule.item_type() == PlanItemType::OneOff;
     let repeats = item.spending == Some(PlanSpending::Bill);
-    item.direction == PlanDirection::Outflow && (is_one_off || repeats)
+    item.direction == PlanDirection::Outflow && (is_one_off(bills) || repeats)
 }
 
 /// Whether the item is marked approximate, from this month on or from one to come.
 pub(crate) fn is_approximate(bills: &ItemBills) -> bool {
-    let last = bills.approximate.iter().map(|(from, _)| *from).max();
-    last.is_some_and(|last| bills.is_approximate_in(last))
+    bills.said_mark().is_some_and(|mark| mark.approximate)
 }
 
-/// The words of the last 12 months' payments that are linked to each of `all` or may be its own.
-///
-/// # Errors
-///
-/// Storage failures. A payment that can't be read is left out.
-pub(crate) async fn common_words(
-    tx: &mut StoreTx,
-    all: &[ItemBills],
+/// The words of the last 12 months' payments that are linked to each bill or may be its own.
+pub(crate) type WordsByItem = BTreeMap<PlannedItemId, Vec<CommonWord>>;
+
+/// What the common words are counted from.
+pub(crate) struct WordsRead {
     day: Date,
-) -> Result<BTreeMap<PlannedItemId, Vec<CommonWord>>, StoreError> {
-    let from = words_since(day);
-    // A payment may come some days before its bill.
-    let until = day.saturating_add(Span::new().days(EARLY_DAYS));
-    let items = all.iter().map(|bills| {
-        let dates = input::dates_between(bills, from, until, day);
-        input::bill_item(bills, input::at_kept_amounts(bills, dates))
-    });
-    let of: Vec<&ItemBills> = all.iter().collect();
-    let links = all.iter().flat_map(|bills| &bills.records.payments);
-    let links: Vec<BillLink> = links.map(BillPaymentRecord::link).collect();
-    let rows = tx.payments_for_bills(BillPaymentScope::Since(from)).await?;
-    let payments: Vec<BillPayment> = input::payments(rows.rows, &links);
-    let read = BillsInput {
-        payments,
-        links,
-        ..input::without_payments(day, items.collect(), &of)
-    };
-    let words = CommonWords::new(&read);
-    let words = all
-        .iter()
-        .map(|bills| (bills.item.id, words.of(bills.item.id)));
-    Ok(words.collect())
+    rows: Vec<PaymentRow>,
+}
+
+impl WordsRead {
+    /// # Errors
+    ///
+    /// Storage failures. A payment that can't be read is left out.
+    pub(crate) async fn read(tx: &mut StoreTx, day: Date) -> Result<Self, StoreError> {
+        let since = BillPaymentScope::Since(words_since(day));
+        let rows = tx.payments_for_bills(since).await?.rows;
+        Ok(Self { day, rows })
+    }
+
+    /// Counts the words for `all`, and gives them back with it. That takes a while for a large
+    /// household, so it is done where it holds up no other request.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Internal`] when the count panicked.
+    pub(crate) async fn count(
+        self,
+        all: Vec<ItemBills>,
+    ) -> Result<(Vec<ItemBills>, WordsByItem), LedgerError> {
+        let counted = tokio::task::spawn_blocking(move || {
+            let words = self.count_here(&all);
+            (all, words)
+        });
+        // The error's text holds the panic's message, which goes nowhere.
+        let counted = counted.await;
+        counted.map_err(|_| LedgerError::Internal("the words of payments can't be counted"))
+    }
+
+    fn count_here(self, all: &[ItemBills]) -> WordsByItem {
+        let (day, from) = (self.day, words_since(self.day));
+        // A payment may come some days before its bill.
+        let until = day.saturating_add(Span::new().days(EARLY_DAYS));
+        let items = all.iter().map(|bills| {
+            let dates = input::dates_between(bills, from, until, day);
+            input::bill_item(bills, input::at_kept_amounts(bills, dates))
+        });
+        let of: Vec<&ItemBills> = all.iter().collect();
+        let links = all.iter().flat_map(|bills| &bills.records.payments);
+        let links: Vec<BillLink> = links.map(BillPaymentRecord::link).collect();
+        let read = BillsInput {
+            payments: input::payments(self.rows, &links),
+            links,
+            ..input::without_payments(day, items.collect(), &of)
+        };
+        let words = CommonWords::new(&read);
+        let ids = all.iter().map(|bills| bills.item.id);
+        ids.map(|item| (item, words.of(item))).collect()
+    }
 }
 
 /// How the bills of an item stand at one moment.
@@ -91,32 +121,47 @@ impl BillsStanding {
         self.0.closed_since(&before.0)
     }
 
-    /// Marks `item`, whose bills stand so, approximate or takes the mark off, and answers from
-    /// which month on (design §5). Marking counts from its first open bill, so that what was paid
-    /// of it in part is all of it. Taking it off opens no bill that one payment paid whole.
-    /// `day` is the household's day, in `month`. Records in `changes` what the matching keeps.
-    ///
-    /// # Errors
-    ///
-    /// Storage failures.
-    pub(crate) async fn mark(
+    /// From which month on it counts that `bills`, which stand so, are `approximate` or no longer
+    /// are, when that is said in `month` (design §5). Marking counts from the first open bill, so
+    /// that what was paid of it in part is all of it. Taking it off opens no bill that one payment
+    /// paid whole: `None` for a one-off that is paid like that, whose only bill keeps its mark on
+    /// whatever day it is due.
+    pub(crate) fn counts_from(
         &self,
-        tx: &mut StoreTx,
-        item: PlannedItemId,
+        bills: &ItemBills,
         approximate: bool,
-        (day, month): (Date, CalendarMonth),
-        now: Timestamp,
-        changes: AuditChanges,
-    ) -> Result<(AuditChanges, CalendarMonth), LedgerError> {
+        month: CalendarMonth,
+    ) -> Option<CalendarMonth> {
+        if !approximate && is_one_off(bills) {
+            return (!self.0.is_paid_by_mark()).then_some(month);
+        }
         let from = if approximate {
             self.0.first_open()
         } else {
-            Some(self.0.exact_from(item, month.first_day()))
+            Some(self.0.exact_from(bills.item.id, month.first_day()))
         };
         let from = from.and_then(|from| CalendarMonth::of(from).ok());
-        let from = from.unwrap_or(month);
-        let plan = PlanBefore::read(tx, item, day, month).await?;
-        tx.mark_approximate(item, day, from, approximate).await?;
-        Ok((plan.keep(tx, now, changes).await?, from))
+        Some(from.unwrap_or(month))
     }
+}
+
+/// Writes `mark`, said in `month`, and records in `changes` what the matching keeps of the bills
+/// already paid.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn write_mark(
+    tx: &mut StoreTx,
+    mark: &BillMarkRecord,
+    month: CalendarMonth,
+    changes: AuditChanges,
+) -> Result<AuditChanges, LedgerError> {
+    if mark.counts_from().is_none() {
+        tx.add_bill_mark(mark).await?;
+        return Ok(changes);
+    }
+    let plan = PlanBefore::read(tx, mark.item, mark.written_on, month).await?;
+    tx.add_bill_mark(mark).await?;
+    plan.keep(tx, mark.at, changes).await
 }

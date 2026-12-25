@@ -30,6 +30,20 @@ const TAKES_ACCENTS: [RangeInclusive<char>; 7] = [
     '\u{ab30}'..='\u{ab6f}',
 ];
 
+/// Whether `c` is a mark that nobody sees: the grapheme joiner, two vowels Khmer doesn't write, and
+/// the variation selectors, Mongolian ones included, which choose how the letter before is drawn.
+fn shows_nothing(c: char) -> bool {
+    matches!(
+        c,
+        '\u{34f}' | '\u{17b4}'
+            ..='\u{17b5}'
+                | '\u{180b}'..='\u{180d}'
+                | '\u{180f}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{e0100}'..='\u{e01ef}'
+    )
+}
+
 /// The words of `text`. Accents are the marks Unicode puts above, below or through a letter. Any
 /// other mark belongs to its word. Going through upper case reads `ß` as `ss` and a final `ς` as
 /// `σ`, and `ẞ` is only `ß` in lower case.
@@ -40,10 +54,8 @@ fn words_of(text: &str) -> BTreeSet<String> {
             takes_accents = TAKES_ACCENTS.iter().any(|block| block.contains(&c));
             return true;
         }
-        // These choose how the character before is drawn.
-        let is_variation = ('\u{fe00}'..='\u{fe0f}').contains(&c);
         let is_accent = takes_accents && canonical_combining_class(c) != 0;
-        !is_variation && !is_accent
+        !shows_nothing(c) && !is_accent
     };
     let folded: String = text
         .nfkd()

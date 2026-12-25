@@ -122,7 +122,7 @@ pub(super) fn dates_between(
         let values = item.values_in(read_in);
         let is_bill = is_one_off || values.spending == Some(PlanSpending::Bill);
         if is_bill && values.direction == PlanDirection::Outflow {
-            let approximate = bills.is_approximate_in(read_in);
+            let approximate = bills.is_approximate_in(month);
             let due = item.schedules.occurrences_in(month).into_iter();
             // A plan's amount is above 0: the store reads no other.
             dates.extend(due.filter_map(|on| {

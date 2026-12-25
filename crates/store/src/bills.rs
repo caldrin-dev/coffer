@@ -29,7 +29,7 @@ pub use matching::{
     BillMatcher, BillPaymentScope, BriefPayment, ItemBills, PaymentRow, Readable, ReadableBills,
     WhyJudged,
 };
-pub use naming::{BillMarkRecord, BillNaming, RefusedBillName};
+pub use naming::{BillMarkRecord, BillMarkState, LATEST_REFUSED, RefusedBillName};
 pub use noted::BillsTouched;
 pub use pauses::BillPauseRecord;
 
@@ -167,7 +167,7 @@ pub struct BillRecords {
 
 /// The words of `name`, as the key of its row.
 fn words_of(name: &BillName) -> String {
-    name.words().collect::<Vec<_>>().join(" ")
+    name.to_string()
 }
 
 fn bill(row: &SqliteRow) -> Result<BillId, StoreError> {
