@@ -339,9 +339,13 @@ pub(crate) async fn absorb(
     let said = SaidOfBills::read(tx, duplicate.id).await?;
     let matched = Matched::read(tx, duplicate.id).await?;
     let discarded = orders.unset(said.unset(merged_away(duplicate, target.id)?));
-    // One that held several records, or that a person entered, may have orders of its own.
+    // One that held several records, or that a person entered, may have orders of its own. A
+    // record of an unbound provider account may come back, so it counts too.
     let own = match target.sources.as_slice() {
-        [only] if !target.entered_by_hand => Some(only.id),
+        [only] if target.orders.is_some() && !target.entered_by_hand => {
+            let alone = !tx.awaits_held_record(target.id).await?;
+            alone.then_some(only.id)
+        }
         _ => None,
     };
     let noted = [own, shown_record(duplicate)];

@@ -465,12 +465,19 @@ impl StoreTx {
     }
 
     /// Delete a source record, detaching it from its transaction. One that was held leaves
-    /// the transaction it was in behind (see [`StoreTx::left_behind`]).
+    /// the transaction it was in behind (see [`StoreTx::left_behind`]). The orders that came with
+    /// a hold go on with `replacement`, the record that took its place as far as the caller
+    /// knows, or with one that names it.
     ///
     /// # Errors
     ///
     /// `NotFound` if the record does not exist.
-    pub async fn delete_source(&mut self, id: SourceRecordId) -> Result<(), StoreError> {
+    pub async fn delete_source(
+        &mut self,
+        id: SourceRecordId,
+        replacement: Option<SourceRecordId>,
+    ) -> Result<(), StoreError> {
+        self.hand_orders_over(id, replacement).await?;
         self.leave_behind(id).await?;
         let result = sqlx::query("DELETE FROM transaction_sources WHERE id = ?")
             .bind(id.to_string())

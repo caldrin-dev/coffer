@@ -313,6 +313,7 @@ impl Apply<'_> {
         let others = self.tx.left_with(earlier).await?;
         if others.iter().all(|other| self.is_vanished(other)) {
             self.tx.leave_as(earlier, source).await?;
+            self.replaced.insert(earlier, source);
         }
         Ok(())
     }
@@ -386,6 +387,11 @@ impl Apply<'_> {
             self.succeeded.insert(hold.id);
             if left.contains_key(&hold.id) {
                 self.leave_as(hold.id, one.source).await?;
+                if self.replaced.get(&hold.id) == Some(&one.source) {
+                    // Those listed that purchase before, under other ids.
+                    let earlier = earlier.iter().map(|before| (before.id, one.source));
+                    self.replaced.extend(earlier);
+                }
             } else {
                 self.tx.parted_like(hold.id, one.source).await?;
             }

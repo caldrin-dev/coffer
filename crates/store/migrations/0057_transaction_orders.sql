@@ -11,6 +11,8 @@ CREATE TABLE transaction_orders (
     -- Two rows of a purchase may hold one order, or none: one for each record it came with.
     order_text TEXT CHECK (
         length(order_text) <= 300
+        -- The other checks read no further than a NUL.
+        AND instr(order_text, char(0)) = 0
         AND order_text NOT GLOB '*[^-a-zA-Z0-9._~/:]*'
         AND (
             order_text GLOB 'https://?*.?*/*'
@@ -23,7 +25,8 @@ CREATE TABLE transaction_orders (
     set_by_agent TEXT REFERENCES agent_tokens (id),
     set_at INTEGER NOT NULL,
     -- The bank record it came with, noted by a merge: it goes where that record goes. The record is
-    -- in this purchase, or left it when its provider account was unbound.
+    -- in this purchase, or left it when its provider account was unbound. What deletes a hold first
+    -- names the record that replaces it here. Without one the order stays and names none.
     source_id TEXT REFERENCES transaction_sources (id) ON DELETE SET NULL,
     -- What a token names an unchecked address by, since it never reads its path.
     mark BLOB CHECK (length(mark) = 6),
@@ -34,24 +37,3 @@ CREATE TABLE transaction_orders (
 
 CREATE INDEX transaction_orders_transaction_id ON transaction_orders (transaction_id);
 CREATE INDEX transaction_orders_source_id ON transaction_orders (source_id);
-
--- A record that replaces a hold takes over its orders, whichever write removes the hold: the one
--- that names it, else a posted one, else the latest. Without one they stay with the purchase, as
--- the key above says. A migration that rebuilds transaction_sources has to make this again.
-CREATE TRIGGER transaction_orders_follow_a_posted_hold BEFORE DELETE ON transaction_sources
-WHEN OLD.pending = 1
-    AND EXISTS (SELECT 1 FROM transaction_orders WHERE source_id = OLD.id)
-BEGIN
-    UPDATE transaction_orders SET source_id = (
-        SELECT later.id FROM transaction_sources AS later
-        WHERE (later.transaction_id = transaction_orders.transaction_id
-                OR later.left_transaction_id = transaction_orders.transaction_id)
-            AND later.id <> OLD.id
-            AND +later.provider_account_ref = OLD.provider_account_ref
-            AND later.first_seen_at >= OLD.first_seen_at
-        ORDER BY later.replaces_provider_txn_id IS OLD.provider_txn_id DESC, later.pending,
-            later.first_seen_at DESC, later.id DESC
-        LIMIT 1
-    )
-    WHERE source_id = OLD.id;
-END;

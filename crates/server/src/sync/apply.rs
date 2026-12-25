@@ -42,8 +42,8 @@ use self::relisted::Listed;
 pub(super) use self::retiring::{end_holds, retire};
 use super::SyncError;
 use super::dating::{RecordDating, Zones};
-use crate::canonical::orders::{attach_source, unset_orders};
-use crate::canonical::{apply_imported_fields, drop_candidate, drop_stale_candidates};
+use crate::canonical::orders::attach_source;
+use crate::canonical::{apply_imported_fields, drop_stale_candidates};
 
 mod around;
 mod holding;
@@ -53,6 +53,7 @@ mod record;
 mod regrouping;
 mod rejoining;
 mod relisted;
+mod removing;
 mod renamed;
 mod retiring;
 pub(super) mod statements;
@@ -234,6 +235,8 @@ struct Apply<'a> {
     unsure: HashSet<SourceRecordId>,
     /// The held sources whose place a record of this fetch took.
     succeeded: HashSet<SourceRecordId>,
+    /// The record of this fetch that took the place of each hold, held or not.
+    replaced: HashMap<SourceRecordId, SourceRecordId>,
     /// Sources gone from the same fetch that another batch deletes: to
     /// matching they already are, and this one leaves them in place.
     vanishing: &'a HashSet<SourceRecordId>,
@@ -278,6 +281,7 @@ impl<'a> Apply<'a> {
             vanished: HashSet::new(),
             unsure: HashSet::new(),
             succeeded: HashSet::new(),
+            replaced: HashMap::new(),
             vanishing,
             answered: None,
             taken_over: BTreeMap::new(),
@@ -683,6 +687,7 @@ impl Apply<'_> {
             .set("source", source)
             .set("provider_account", self.provider_account);
         let sources = self.tx.sources_of(transaction).await?;
+        self.note_replaced(source, record, &sources);
         if self.owns_imported_fields(&sources).await? {
             changes = self
                 .imported_changes(&current, &record.fields, changes)
@@ -759,69 +764,5 @@ impl Apply<'_> {
             &sync_attribution(self.now),
         )
         .await?)
-    }
-
-    /// Step 3 for one vanished record: deletes it; a transaction left
-    /// without records is deleted when it holds nothing a person did, otherwise
-    /// kept and flagged `SourceRemoved`. So one entered by hand still shows what
-    /// the bank last said: a later record finds it as it finds any such hold.
-    async fn remove(&mut self, source: SourceRecord) -> Result<(), SyncError> {
-        let Some(transaction) = source.transaction else {
-            return Ok(self.tx.delete_source(source.id).await?);
-        };
-        let mut remaining = self.tx.sources_of(transaction).await?;
-        remaining.retain(|one| one.id != source.id);
-        // What took its place is the same purchase, whether or not it names it.
-        for one in &remaining {
-            if one.provider_account == source.provider_account {
-                self.tx.parted_like(source.id, one.id).await?;
-            }
-        }
-        self.tx.delete_source(source.id).await?;
-        if !remaining.is_empty() {
-            self.touched.insert(transaction);
-            let changes = AuditChanges::new().unset("source", source.id);
-            self.audit("transaction.detach_source", transaction, changes)
-                .await?;
-            return self
-                .follow_new_owner(transaction, &source, &remaining)
-                .await;
-        }
-        let current = self.tx.get_transaction(transaction).await?;
-        if !current.is_someones() {
-            let listing = self.tx.listed_as_candidate(transaction).await?;
-            let changes = unset_orders(self.tx, &current, AuditChanges::new()).await?;
-            self.tx.delete_transaction(transaction).await?;
-            self.touched.remove(&transaction);
-            // The other side of each question it was in may be the same purchase as another.
-            self.touched.extend(&current.duplicate_candidates);
-            let changes = changes
-                .unset("account", current.account)
-                .unset("origin", current.origin.as_str())
-                .unset("posted_on", current.posted_on)
-                .unset("amount_minor", current.amount_minor)
-                .unset("description", current.raw_description.as_str())
-                .unset("source", source.id);
-            self.audit("transaction.delete", transaction, changes)
-                .await?;
-            self.report.deleted += 1;
-            for other in listing {
-                drop_candidate(self.tx, self.now, &sync_actor(), other, transaction).await?;
-                self.touched.insert(other);
-            }
-        } else if !current.flags.contains(&TransactionFlag::SourceRemoved) {
-            self.tx
-                .set_flag(transaction, TransactionFlag::SourceRemoved, true)
-                .await?;
-            let changes = AuditChanges::new().unset("source", source.id).change(
-                "source_removed",
-                false,
-                true,
-            );
-            self.audit("transaction.source_removed", transaction, changes)
-                .await?;
-            self.report.source_removed += 1;
-        }
-        Ok(())
     }
 }

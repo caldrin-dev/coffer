@@ -146,6 +146,13 @@ async fn the_table_refuses_what_no_order_is() {
         ("'https://shop.example/?q=1'", true, mark, false, "a query"),
         ("'https://shop.example'", true, mark, false, "no path"),
         ("''", true, "NULL", false, "nothing"),
+        (
+            "'shop.example:AB-12' || char(0) || ' x'",
+            true,
+            "NULL",
+            false,
+            "something after its end",
+        ),
     ] {
         assert_eq!(one.row(text, agent, mark).await, taken, "{case}");
     }

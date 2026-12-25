@@ -50,9 +50,12 @@ pub struct OrdersMoved {
 /// What became of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MoveEnd {
-    /// They are the record's new purchase's. `went` are the rows that lost to others there, or
-    /// that it lost to them.
-    Followed { went: Vec<Entry<OrderRow>> },
+    /// They are the record's new purchase's, but for those a person's list there refused. `came`
+    /// are the rows that purchase got, if any, and `went` those that lost, of either.
+    Followed {
+        came: Option<StoredOrders>,
+        went: Vec<Entry<OrderRow>>,
+    },
     /// They can't stand beside those of the record's new purchase, so they stay where they were,
     /// for good.
     Stayed,
@@ -255,6 +258,35 @@ impl StoreTx {
         Ok(())
     }
 
+    /// Gives the orders that came with the hold `gone`, about to be deleted, to the record that
+    /// replaces it in their purchase, or that left that one too: `chosen`, else one of its
+    /// provider account that names it, whenever it came. Without one they stay with the purchase
+    /// and name no record.
+    pub(crate) async fn hand_orders_over(
+        &mut self,
+        gone: SourceRecordId,
+        chosen: Option<SourceRecordId>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE transaction_orders SET source_id = ( \
+                 SELECT later.id FROM transaction_sources hold \
+                 JOIN transaction_sources later \
+                     ON +later.provider_account_ref = hold.provider_account_ref \
+                 WHERE hold.id = ?1 AND hold.pending = 1 AND later.id <> hold.id \
+                 AND (later.transaction_id = transaction_orders.transaction_id \
+                     OR later.left_transaction_id = transaction_orders.transaction_id) \
+                 AND (later.id = ?2 OR later.replaces_provider_txn_id = hold.provider_txn_id) \
+                 ORDER BY later.id IS ?2 DESC, later.pending, later.id LIMIT 1) \
+             WHERE source_id = ?1",
+        )
+        .bind(gone.to_string())
+        .bind(chosen.map(|chosen| chosen.to_string()))
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
     /// Takes the orders that came with `source`, now in `to`, from the purchase it left to that
     /// one. There they stand beside its own as a merge has it, which never discards what a person
     /// said. What a merge would refuse stays where it is and forgets the record.
@@ -284,8 +316,11 @@ impl StoreTx {
         let (end, place) = match merge(own, Some(orders.clone()), SetBy::Token, false) {
             Ok(Merged { went, .. }) => {
                 self.forget_orders(&went.iter().collect::<Vec<_>>()).await?;
+                let mut came = orders.entries.clone();
+                came.retain(|entry| went.iter().all(|lost| lost.row.id != entry.row.id));
+                let came = (!came.is_empty()).then(|| list_of(came));
                 (
-                    MoveEnd::Followed { went },
+                    MoveEnd::Followed { came, went },
                     "UPDATE transaction_orders SET transaction_id = ?2 WHERE source_id = ?1",
                 )
             }

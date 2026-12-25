@@ -7,7 +7,7 @@ use coffer_server::auth::{Check, NewToken};
 use coffer_store::SaidBy;
 
 use super::*;
-use crate::orders::{WRITES, X, Y, agent, fail_at, give, list, of, person, said};
+use crate::orders::{WRITES, X, Y, agent, fail_at, give, if_said, list, of, person, said};
 
 /// Who gives orders in these tests: the person, and their agent.
 struct Givers {
@@ -115,6 +115,100 @@ async fn a_posted_record_takes_over_the_orders_of_its_hold() {
     let apart = fed.id_of("posted").await;
     assert_eq!(fed.list(apart).await, of("agent", &[X]));
     assert_eq!(fed.list(own).await, None);
+}
+
+/// Whether the bank names the hold or only words it alike, and whether its account is bound when
+/// it posts. The clock went back since the hold came, so no time says which is the later one.
+#[tokio::test]
+async fn what_replaces_a_hold_takes_over_its_orders_whatever_the_clock_says() {
+    for (names, bound) in [(true, true), (false, true), (true, false), (false, false)] {
+        let case = format!("names it: {names}, bound: {bound}");
+        let mut fed = fed().await;
+        let wrong = fed.wrong.clone();
+        let givers = givers(&fed).await;
+        let start = fed.world.server.clock.now();
+        fed.tell(0, vec![record("a", 5, -700, "1234 56", true)], &[])
+            .await;
+        advance(&fed.world);
+        fed.tell(1, vec![record("hold", 20, -701, "CORNER KIOSK", true)], &[])
+            .await;
+        // It shows the hold, so what looks like that one is matched with it.
+        let (own, other) = (fed.id_of("hold").await, fed.id_of("a").await);
+        fed.give(own, &[X], givers.agent).await;
+        let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+        ledger.merge(alice, own, other, false).await.unwrap();
+        if !bound {
+            fed.unbind(1).await;
+        }
+        fed.world.server.clock.set(start);
+        let mut posted = record("posted", 21, -701, "CORNER KIOSK", false);
+        if names {
+            posted = replacing(posted, "hold");
+        }
+        fed.tell(1, vec![posted], &["hold"]).await;
+        if !bound {
+            fed.bind(1, &wrong).await;
+        }
+        assert!(fed.id_of("posted").await == own, "{case}: another purchase");
+
+        fed.unmerge("posted").await;
+
+        let apart = fed.id_of("posted").await;
+        assert_eq!(fed.list(apart).await, of("agent", &[X]), "{case}");
+        assert_eq!(fed.list(own).await, None, "{case}");
+    }
+}
+
+/// `other` was merged by hand into the purchase that holds the hold too, and replaces nothing.
+#[tokio::test]
+async fn a_hold_withdrawn_leaves_its_orders_to_no_other_record() {
+    let fed = fed().await;
+    let givers = givers(&fed).await;
+    fed.tell(0, vec![wordless("a", -700)], &[]).await;
+    fed.tell(1, vec![record("hold", 20, -701, "78", true)], &[])
+        .await;
+    fed.tell(1, vec![record("other", 9, -802, "91", false)], &["none"])
+        .await;
+    let own = fed.id_of("a").await;
+    fed.give(fed.id_of("hold").await, &[X], givers.agent).await;
+    let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+    for gone in ["hold", "other"] {
+        let gone = fed.id_of(gone).await;
+        ledger.merge(alice, own, gone, false).await.unwrap();
+    }
+
+    fed.tell(1, Vec::new(), &["hold"]).await;
+    fed.unmerge("other").await;
+
+    assert_eq!(fed.list(fed.id_of("other").await).await, None);
+    assert_eq!(fed.list(own).await, of("agent", &[X]));
+}
+
+/// Nothing says which of `a` and `b` the person's list is about, and `b` may come back.
+#[tokio::test]
+async fn a_list_of_two_records_names_none_while_one_of_them_is_held() {
+    let mut fed = fed().await;
+    let wrong = fed.wrong.clone();
+    let givers = givers(&fed).await;
+    let third = bound_link(&fed.world, &wrong).await;
+    fed.links.push(third);
+    fed.tell(0, vec![wordless("a", -700)], &[]).await;
+    fed.tell(1, vec![record("b", 20, -701, "78", false)], &[])
+        .await;
+    fed.tell(2, vec![record("c", 9, -802, "91", false)], &[])
+        .await;
+    let own = fed.id_of("a").await;
+    let (b, c) = (fed.id_of("b").await, fed.id_of("c").await);
+    let (ledger, alice) = (fed.world.ledger.clone(), fed.world.alice.clone());
+    ledger.merge(&alice, own, b, false).await.unwrap();
+    fed.give(own, &[X], givers.person).await;
+    fed.unbind(1).await;
+    ledger.merge(&alice, own, c, false).await.unwrap();
+
+    fed.unmerge("a").await;
+
+    assert_eq!(fed.list(fed.id_of("a").await).await, None);
+    assert_eq!(fed.list(own).await, of("person", &[X]));
 }
 
 #[tokio::test]
@@ -326,6 +420,44 @@ async fn orders_refused_where_their_record_goes_stay_where_they_were() {
     fed.unbind(1).await;
     fed.bind(1, &checking).await;
     assert_eq!(fed.list(own).await, of("person", &[X]));
+}
+
+/// `b` brings an agent's orders to the same purchase in the right account, where a person gave
+/// Y alone.
+#[tokio::test]
+async fn the_audit_log_tells_the_orders_that_came_from_those_refused() {
+    for (brought, came) in [(&[X, Y][..], true), (&[X][..], false)] {
+        let case = format!("{} brought", brought.len());
+        let mut fed = fed().await;
+        let right = fed.right.clone();
+        let givers = givers(&fed).await;
+        let third = bound_link(&fed.world, &right).await;
+        fed.links.push(third);
+        fed.tell(0, vec![wordless("a", -700)], &[]).await;
+        fed.tell(1, vec![dinner("b")], &[]).await;
+        fed.tell(2, vec![dinner("c")], &[]).await;
+        let (own, other) = (fed.id_of("a").await, fed.id_of("b").await);
+        let there = fed.id_of("c").await;
+        fed.give(other, brought, givers.agent).await;
+        fed.give(there, &[Y], givers.person).await;
+        let (ledger, alice) = (&fed.world.ledger, &fed.world.alice);
+        ledger.merge(alice, own, other, false).await.unwrap();
+
+        fed.unbind(1).await;
+        fed.bind(1, &right).await;
+
+        assert!(fed.id_of("b").await == there, "{case}: another purchase");
+        assert_eq!(fed.list(there).await, of("person", &[Y]), "{case}");
+        let server = &fed.world.server;
+        let action = "transaction.orders_came";
+        let dropped = said(server, there, action, "orders_dropped").await;
+        assert_eq!(dropped, (X.into(), "null".into()), "{case}");
+        for (field, value) in [("orders", Y), ("orders_by", "agent")] {
+            let named = if_said(server, there, action, field).await;
+            let expected = came.then(|| ("null".to_owned(), value.to_owned()));
+            assert_eq!(named, expected, "{case}: {field}");
+        }
+    }
 }
 
 #[tokio::test]

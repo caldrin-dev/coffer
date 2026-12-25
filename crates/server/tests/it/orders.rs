@@ -90,6 +90,17 @@ pub(crate) async fn said(
     action: &str,
     field: &str,
 ) -> (String, String) {
+    let change = if_said(server, id, action, field).await;
+    change.unwrap_or_else(|| panic!("{action} says nothing of {field}"))
+}
+
+/// [`said`], or `None` when it says nothing of `field`.
+pub(crate) async fn if_said(
+    server: &TestServer,
+    id: TransactionId,
+    action: &str,
+    field: &str,
+) -> Option<(String, String)> {
     let filter = AuditFilter {
         entity_type: Some("transaction".into()),
         ..AuditFilter::default()
@@ -104,11 +115,10 @@ pub(crate) async fn said(
         .filter(|event| event.entity_id == id.to_string() && event.action == action);
     let event = its.next().unwrap_or_else(|| panic!("no {action}"));
     let mut changes = event.changes.iter();
-    let change = changes.find(|(name, _)| *name == field);
-    let (_, change) = change.unwrap_or_else(|| panic!("{action} says nothing of {field}"));
+    let (_, change) = changes.find(|(name, _)| *name == field)?;
     let text = |value| serde_json::to_value(value).unwrap().to_string();
     let plain = |value: String| value.trim_matches('"').to_owned();
-    (plain(text(&change.before)), plain(text(&change.after)))
+    Some((plain(text(&change.before)), plain(text(&change.after))))
 }
 
 /// The kinds of write an order's row can fail at.
