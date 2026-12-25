@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use coffer_domain::ids::TransactionId;
+use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_store::TransactionRecord;
 
 use super::bank::{Chance, Purchases, Says, recorded, says, showing};
@@ -44,11 +44,71 @@ impl Story<'_> {
         its.corrected(&old, &new) && showing(all, &old) > its.told_of(&old)
     }
 
-    /// Merges two that seem one. Only two that were both worked on can't be. If a file lists the
-    /// one as it is and the other as it was before, that line may be another purchase's: what
-    /// coffer says of the file names it, and once it is taken out nothing keeps the two apart
-    /// (§5.1). False, and nothing is done, if the bank never said that line of another: the file
+    /// The lines to take out of the two before they can be merged, each with the purchase that
+    /// holds it. If a file lists the one as it is and the other as it was before, that line may be
+    /// another purchase's: what coffer says of the file names it, and once it is taken out nothing
+    /// keeps the two apart (§5.1). If a file lists both as they were before, it is enough that the
+    /// lines of one are another's. `None` if the bank never said such a line of another: the file
     /// lists the two, so they are two.
+    async fn lines_of_others(
+        &self,
+        card: usize,
+        one: &TransactionRecord,
+        other: &TransactionRecord,
+    ) -> Option<BTreeSet<(TransactionId, SourceRecordId)>> {
+        let its = &self.cards[card];
+        let sides = [(one, other), (other, one)];
+        let mut of_others = BTreeSet::new();
+        let mut both_as_before = Vec::new();
+        for listed in &its.files {
+            let has = |look: &Says| listed.iter().any(|(_, line)| line == look);
+            let told = self.preview(card, listed).await.listed_as_before;
+            // The lines of before, and whether the bank said each of another.
+            let before = |it: &TransactionRecord| -> Vec<(SourceRecordId, bool)> {
+                let lines = it.sources.iter();
+                let lines = lines.map(|record| (record.id, recorded(&record.fields)));
+                let lines = lines.filter(|(_, look)| *look != says(it) && has(look));
+                lines
+                    .map(|(id, look)| (id, its.said_of_another(&look, &says(it))))
+                    .collect()
+            };
+            let as_it_is = |it: &TransactionRecord| has(&says(it));
+            for (it, beside) in sides {
+                if !as_it_is(beside) || !told.contains(&it.id) {
+                    continue;
+                }
+                for (record, of_another) in before(it) {
+                    if !of_another {
+                        return None;
+                    }
+                    of_others.insert((it.id, record));
+                }
+            }
+            if sides
+                .iter()
+                .all(|(it, _)| !as_it_is(it) && told.contains(&it.id))
+            {
+                both_as_before.push(sides.map(|(it, _)| (it.id, before(it))));
+            }
+        }
+        for sides in both_as_before {
+            let out = |(it, lines): &(TransactionId, Vec<(SourceRecordId, bool)>)| {
+                let mut lines = lines.iter();
+                lines.all(|(record, _)| of_others.contains(&(*it, *record)))
+            };
+            if sides.iter().any(out) {
+                continue;
+            }
+            let mut sides = sides.into_iter();
+            let (it, lines) = sides.find(|(_, lines)| lines.iter().all(|(_, others)| *others))?;
+            of_others.extend(lines.into_iter().map(|(record, _)| (it, record)));
+        }
+        Some(of_others)
+    }
+
+    /// Merges two that seem one. Only two that were both worked on can't be, or two that a file
+    /// lists, until the lines that are another's are taken out. False, and nothing is done, if
+    /// none is.
     async fn merge(
         &mut self,
         card: usize,
@@ -66,25 +126,9 @@ impl Story<'_> {
             Err(Refused::Apart) => {}
         }
         let world = self.world;
-        let mut of_others = BTreeSet::new();
-        for (it, beside) in [(one, other), (other, one)] {
-            for listed in self.cards[card].files.clone() {
-                let has = |look: &Says| listed.iter().any(|(_, line)| line == look);
-                let told = self.preview(card, &listed).await.listed_as_before;
-                if !has(&says(beside)) || !told.contains(&it.id) {
-                    continue;
-                }
-                for record in &it.sources {
-                    let look = recorded(&record.fields);
-                    if look != says(it) && has(&look) {
-                        if !self.cards[card].said_of_another(&look, &says(it)) {
-                            return false;
-                        }
-                        of_others.insert((it.id, record.id));
-                    }
-                }
-            }
-        }
+        let Some(of_others) = self.lines_of_others(card, one, other).await else {
+            return false;
+        };
         let mut taken = Vec::new();
         for (it, record) in of_others {
             taken.push(self.take_out(card, it, record).await.id);
@@ -109,11 +153,20 @@ impl Story<'_> {
                     && !self.listed_apart(now, &line)
             });
             let Some(now) = now else {
-                // Then an equal one is that purchase, and coffer still asks about it.
+                // Then an equal one is that purchase, and coffer still asks about it. Or the person
+                // merged or dismissed a wrong one of several equal ones before: what is left has
+                // nothing to be asked about with only if a file or the person tells it from each
+                // purchase that it may have become (`wrong_answers.rs`).
                 let asked = asked_about(&all);
                 let mut equal = all.values().filter(|one| says(one) == says(&line));
                 let told = equal.any(|one| asked.contains_key(&one.id));
-                assert!(told, "nothing asks about a line of before");
+                let mut later = all
+                    .values()
+                    .filter(|now| its.corrected(&says(&line), &says(now)));
+                let known = later
+                    .all(|now| self.listed_apart(now, &line) || self.noted.are_apart(now, &line));
+                assert!(told || known, "nothing asks about a line of before");
+                self.happened.left_over += usize::from(!told);
                 continue;
             };
             let merged = self.try_merge(card, now, &line).await;

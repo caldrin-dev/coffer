@@ -15,6 +15,8 @@
 //!
 //! Of several equal purchases, the person may merge a correction with the wrong one, and dismiss
 //! or never see again what is left. Coffer can't know, so a purchase it asked about may count twice.
+//! So may one that an undo kept, if it doesn't resemble what the bank made of it (§5) or in the
+//! one gap that §6 accepts. Both are counted.
 //!
 //! `STATEMENT_SEEDS=<first>..<last>` runs others than the usual ones.
 
@@ -417,34 +419,37 @@ impl Story<'_> {
     }
 
     /// Whether the bank corrected what the one says to what the other says, and neither the person
-    /// nor a file said that they are two.
+    /// nor a file said that they are two. If so, whether they resemble each other: one that the
+    /// bank corrected twice between two files may look like nothing that was there, and a file has
+    /// no reason to list what cleared on another day (§5).
     fn may_count_twice(
         &self,
         card: usize,
         one: &TransactionRecord,
         other: &TransactionRecord,
-    ) -> bool {
+    ) -> Option<bool> {
         let its = &self.cards[card];
         let (look, other_look) = (says(one), says(other));
-        // One that the bank corrected twice between two files may look like nothing that was
-        // there, and a file has no reason to list what cleared on another day (§5).
+        let may = look != other_look
+            && (its.corrected(&look, &other_look) || its.corrected(&other_look, &look))
+            && !self.noted.are_apart(one, other)
+            && !self.noted.lists_both(true, one, other);
+        if !may {
+            return None;
+        }
         let files = self.noted.files(card, false);
         let listing = |look: &Says| -> Vec<&Listed> {
             let its = files.iter().map(|file| &file.listed);
             its.filter(|listed| listed.iter().any(|(_, says)| says == look))
                 .collect()
         };
-        let resemble = asked_again(&look, &listing(&look), &other_look, &listing(&other_look));
-        look != other_look
-            && resemble
-            && (its.corrected(&look, &other_look) || its.corrected(&other_look, &look))
-            && !self.noted.are_apart(one, other)
-            && !self.noted.lists_both(true, one, other)
+        let (its, others) = (listing(&look), listing(&other_look));
+        Some(asked_again(&look, &its, &other_look, &others))
     }
 
     async fn check(&mut self, card: usize) {
         let all = self.all(card).await;
-        let mut never_asked = 0;
+        let (mut never_asked, mut unlike) = (0, 0);
         let its = &self.cards[card];
         let mut records: BTreeMap<Says, usize> = BTreeMap::new();
         for one in all.values() {
@@ -472,9 +477,14 @@ impl Story<'_> {
                 } else if self.noted.shows_kept(card, one) {
                     // No file says it, so it is one more than these tell of, but it counts twice
                     // only beside another that may be the same purchase.
-                    let mut twice = all
-                        .values()
-                        .filter(|other| self.may_count_twice(card, one, other));
+                    let may = all.values().filter_map(|other| {
+                        let resemble = self.may_count_twice(card, one, other)?;
+                        Some((resemble, other))
+                    });
+                    let (twice, not_alike): (Vec<_>, Vec<_>) =
+                        may.partition(|(resemble, _)| *resemble);
+                    unlike += not_alike.len();
+                    let mut twice = twice.into_iter().map(|(_, other)| other);
                     let first = twice.next();
                     let ruled = |other| self.noted.were_left_alone(one, other);
                     if first.is_none_or(ruled) && twice.all(ruled) {
@@ -487,6 +497,7 @@ impl Story<'_> {
             never_asked += unasked;
         }
         self.happened.never_asked += never_asked;
+        self.happened.unlike += unlike;
         for (id, note) in &self.notes {
             let one = self.world.server.store.get_transaction(*id).await;
             let has = one.is_ok_and(|one| one.notes.as_ref().map(Notes::as_str) == Some(note));
@@ -626,6 +637,10 @@ fn seeds() -> Vec<u64> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::print_stdout,
+    reason = "how often the check excused two that count twice is read, not asserted"
+)]
 async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
     let mut all = Happened::default();
     let mut failed = Vec::new();
@@ -637,6 +652,7 @@ async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
         };
         all.add(one);
     }
+    println!("{all:?}");
     assert!(failed.is_empty(), "seeds {failed:?}");
     assert!(all.all_did(), "a kind of step never happened: {all:?}");
 }

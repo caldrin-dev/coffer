@@ -14,6 +14,7 @@ use super::{COFFEE, STORE, World, counts, world};
 const FOURTEEN: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.00,Ada";
 const TIPPED: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.40,Ada";
 const THIRTEEN: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,13.20,Ada";
+const THIRTY: &str = "2026-11-29,2026-11-30,LAMPS,Lamps,Bought,30.00,Ada";
 
 impl World {
     /// How many entries of the audit log say `action` of `transaction`.
@@ -101,6 +102,57 @@ async fn two_that_are_the_persons_again_are_asked_about_with_the_next_file_only(
         }
         assert_eq!(world.spent(account).await, 450 + 1_200 + 1_400);
     }
+}
+
+/// 30.00 was entered by hand and merged with a line of 12.00, so nothing asked about it when a
+/// file brought a line of 30.00. Once the 12.00 is undone, 30.00 is there twice.
+#[tokio::test]
+async fn one_given_back_beside_a_line_of_its_amount_is_asked_about() {
+    let world = world().await;
+    let account = world.card(&[COFFEE]).await;
+    let entered = world.enter(account, date(2026, 11, 30), -3_000).await;
+    let twelve = world.land(&[STORE], account).await;
+    let line = world.costing(account, 1_200).await[0].id;
+    world.merge(entered, line).await;
+    let thirty = world.land(&[THIRTY], account).await;
+    assert_eq!(thirty.receipt.to_check, 0);
+    let line = world.costing(account, 3_000).await[0].id;
+    assert!(!world.asks(entered, line).await);
+
+    world.undo(twelve.receipt.id).await;
+
+    assert_eq!(world.one(entered).await.amount_minor, -3_000);
+    assert!(world.asks(entered, line).await);
+}
+
+/// The same, but a person had said that the 30.00 they entered and the line are two.
+#[tokio::test]
+async fn one_given_back_stays_apart_from_what_a_person_told_it_from() {
+    let world = world().await;
+    let account = world.card(&[COFFEE]).await;
+    let entered = world.enter(account, date(2026, 11, 30), -3_000).await;
+    world.land(&[THIRTY], account).await;
+    let all = world.costing(account, 3_000).await;
+    let thirty = all.iter().find(|one| one.id != entered).unwrap().id;
+    assert!(world.asks(entered, thirty).await);
+    let ledger = &world.server.ledger;
+    let two = [entered];
+    let told = ledger.dismiss_duplicate(&world.alice, thirty, &two).await;
+    told.unwrap();
+    let twelve = world.land(&[STORE], account).await;
+    let line = world.costing(account, 1_200).await[0].id;
+    world.merge(entered, line).await;
+
+    world.undo(twelve.receipt.id).await;
+
+    assert_eq!(world.one(entered).await.amount_minor, -3_000);
+    assert!(!world.asks(entered, thirty).await);
+    let mut tx = world.server.store.begin_read().await.unwrap();
+    let sides = tx.kept_apart(account, &[]).await.unwrap();
+    let mut its = sides.iter().filter(|side| side.stands);
+    let answer = its.find(|side| side.transaction == entered);
+    assert_eq!(answer.map(|side| side.from), Some(thirty));
+    assert!(its.all(|side| side.transaction != entered), "said twice");
 }
 
 /// The same when the person takes the lines out one by one.

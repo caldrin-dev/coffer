@@ -28,13 +28,19 @@ pub(super) struct Happened {
     /// Checks that found a kept purchase which may count twice and that nothing asked about: only
     /// as [`Noted::were_left_alone`](super::noted::Noted::were_left_alone) allows.
     pub(super) never_asked: usize,
+    /// Pairs of a kept purchase and one that the bank corrected it to, which nothing asks about
+    /// since they don't resemble each other (§5), at each check that found them. Not rare.
+    pub(super) unlike: usize,
+    /// Lines taken out for a merge that are one purchase too many, after a wrong answer, and that
+    /// a file or the person tells from all others.
+    pub(super) left_over: usize,
     /// Pairs that an undo asked about again. Not rare.
     pub(super) asked_again: usize,
 }
 
 impl Happened {
     /// All of them, the rare ones last.
-    fn each(&mut self) -> [&mut usize; 20] {
+    fn each(&mut self) -> [&mut usize; 22] {
         [
             &mut self.asked_again,
             &mut self.to_check,
@@ -56,6 +62,8 @@ impl Happened {
             &mut self.moved,
             &mut self.as_before,
             &mut self.never_asked,
+            &mut self.left_over,
+            &mut self.unlike,
         ]
     }
 

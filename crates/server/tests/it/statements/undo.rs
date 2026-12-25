@@ -159,6 +159,27 @@ async fn a_noted_twin_stays_and_the_next_file_lists_it() {
 }
 
 /// The fifth row of §3.
+/// 12.00 has a note, so it stays when its file is undone. The bank then changes both its amount
+/// and its wording, so nothing asks whether the next file's line is it (§5): the person is told.
+#[tokio::test]
+async fn a_kept_purchase_that_the_next_file_lacks_is_told() {
+    let world = world().await;
+    let (first, account) = world.first(&[STORE]).await;
+    let kept = world.purchases(account).await[0].id;
+    world.note(kept, "with Bea").await;
+    world.undo(first.receipt.id).await;
+
+    let changed = "2026-11-29,2026-11-30,CORNER SHOP,,Bought,14.40,Ada";
+    let into = Target::Account(account);
+    let preview = world.preview(&file(&[changed]), Some(&into)).await.unwrap();
+    assert_eq!((preview.to_add, preview.to_check), (1, 0));
+    assert_eq!(preview.not_listed.purchases, [kept]);
+    let next = world.land(&[changed], account).await;
+    assert_eq!(next.receipt.not_listed, preview.not_listed);
+    assert_eq!(world.one(kept).await.flags.len(), 0);
+    assert_eq!(world.spent(account).await, 1_200 + 1_440);
+}
+
 #[tokio::test]
 async fn a_kept_purchase_can_be_deleted_by_hand_once_no_file_lists_it() {
     let world = world().await;
