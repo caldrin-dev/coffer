@@ -7,9 +7,10 @@ mod checked;
 use coffer_domain::bills::{BillAnswer, BillSaid};
 use coffer_domain::plan::{CalendarMonth, SettlementKind};
 use coffer_server::ledger::LedgerError;
+use coffer_server::ledger::bill_names::{BillNameInput, BillNamesInput, NameState};
 use coffer_store::BillAnswerRecord;
 
-use self::checked::{Household, Item, LinksOf, Payment, Said, Step};
+use self::checked::{Approximate, Household, Item, LinksOf, NAMES, Payment, Said, Step};
 use super::marked::Mark;
 use super::*;
 
@@ -53,7 +54,8 @@ fn recurring(chance: &mut Chance) -> Value {
 /// A household and the payments of it that are left.
 struct Life {
     rent: Rent,
-    /// What an agent says.
+    agent: Actor,
+    /// What the agent says.
     by_agent: SaidBy,
     savings: AccountId,
     goal: Value,
@@ -61,6 +63,7 @@ struct Life {
     items: [PlannedItemId; 2],
     payments: Vec<Payment>,
     replanned: LinksOf,
+    renamed: LinksOf,
 }
 
 impl Life {
@@ -84,6 +87,7 @@ impl Life {
         Self {
             items: [id(&rent.item), repair],
             categories: [rent.category, clothes],
+            agent,
             by_agent: SaidBy {
                 agent: Some(token),
                 ..rent.by()
@@ -93,6 +97,7 @@ impl Life {
             rent,
             payments: Vec::new(),
             replanned: LinksOf::new(),
+            renamed: LinksOf::new(),
         }
     }
 
@@ -152,10 +157,15 @@ impl Life {
         let (world, checking) = (&self.rent.world, self.rent.checking);
         let typed = world.spend_linked(checking, &on, amount_minor, category, &Value::Null);
         let paid = id(&typed.await);
-        if !has_name {
-            self.rent.reads(paid, "Grocer").await;
-        }
+        // Any of the names an item can have fits the one.
+        let text = if has_name {
+            NAMES.join(" ")
+        } else {
+            "Grocer".to_owned()
+        };
+        self.rent.reads(paid, &text).await;
         self.rent.hand_to_bank(paid).await;
+        self.rent.keeps_record(paid).await;
         self.payments.push(Payment {
             id: paid,
             amount_minor,
@@ -239,6 +249,7 @@ impl Life {
             },
             amount_minor,
             made_by: LinkMadeBy::Person(self.rent.by()),
+            closes: false,
             created_at: self.rent.world.server.clock.now(),
         })
         .await
@@ -252,8 +263,8 @@ impl Life {
         }
     }
 
-    /// Merges a payment with a link into one of its amount without. Neither is marked or a goal's,
-    /// which merging has rules of its own for.
+    /// Merges a payment with a link into one of its amount without, or a member's into one of less.
+    /// Neither is marked or a goal's, which merging has rules of its own for.
     async fn merge(&mut self, chance: &mut Chance) -> Step {
         let [mut linked, free] = self.by_link().await;
         let is_plain = |one: &Payment| one.mark.is_none() && !one.is_a_goals;
@@ -262,8 +273,15 @@ impl Life {
             return Step::Nothing;
         }
         let gone = chance.of(&linked);
+        let stored = self.rent.stored().await.payments;
+        let is_a_members = stored
+            .iter()
+            .any(|one| one.transaction == gone.id && matches!(one.made_by, LinkMadeBy::Person(_)));
         let mut alike = free.iter().filter(|one| is_plain(one));
-        let Some(kept) = alike.find(|one| one.amount_minor == gone.amount_minor) else {
+        let Some(kept) = alike.find(|one| {
+            one.amount_minor == gone.amount_minor
+                || is_a_members && one.amount_minor < gone.amount_minor
+        }) else {
             return Step::Nothing;
         };
         let world = &self.rent.world;
@@ -276,9 +294,19 @@ impl Life {
                 one.is_refiled = gone.is_refiled;
             }
         }
-        for at in 0..2 {
-            if self.replanned.remove(&(at, gone.id)) {
-                self.replanned.insert((at, kept.id));
+        for links in [&mut self.replanned, &mut self.renamed] {
+            for at in 0..2 {
+                if links.remove(&(at, gone.id)) {
+                    links.insert((at, kept.id));
+                }
+            }
+        }
+        // Whether the merge asks about another payment of these banks is a rule of its own.
+        for one in &mut self.payments {
+            let mut tx = world.server.store.begin_read().await.unwrap();
+            let flags = tx.get_transaction(one.id).await.unwrap().flags;
+            if one.mark.is_none() && flags.contains(&TransactionFlag::PossibleDuplicate) {
+                one.mark = Some(Mark::Duplicate);
             }
         }
         Step::Merged {
@@ -362,6 +390,69 @@ impl Life {
         is_done.then_some(step)
     }
 
+    /// A member or an agent says that an item is approximate, or that it isn't, and leaves its names.
+    async fn say_approximate(&self, chance: &mut Chance) -> Option<Step> {
+        let at = chance.below(2);
+        let is_so = chance.below(2) == 0;
+        let by_agent = chance.below(2) == 0;
+        let world = &self.rent.world;
+        let actor = if by_agent { &self.agent } else { &world.alice };
+        let ledger = world.server.app_state().ledger;
+        let listed = ledger.bill_names(actor).await.unwrap().items;
+        let mut listed = listed.into_iter();
+        let bill = listed.find(|one| one.item == self.items[at]).unwrap();
+        let names = bill.names.into_iter().map(|one| BillNameInput {
+            words: one.words,
+            sells_more: one.sells_more,
+            state: one.state,
+        });
+        let asked = BillNamesInput {
+            item: bill.item,
+            revision: bill.revision,
+            names: names.collect(),
+            approximate: Some(is_so),
+            proposes_approximate: false,
+        };
+        let said = Approximate { is_so, by_agent };
+        let is_done = was_done(ledger.set_bill_names(actor, vec![asked]).await);
+        is_done.then_some(Step::Approximate { at, said })
+    }
+
+    /// A member or an agent gives the item that has a name another instead, which fits the same
+    /// payments, and whose biller may also sell other things.
+    async fn rename(&self, chance: &mut Chance, before: &[Item; 2]) -> Option<Step> {
+        let Some(at) = before.iter().position(|item| !item.names.is_empty()) else {
+            return Some(Step::Nothing);
+        };
+        let mut others = NAMES.to_vec();
+        others.retain(|name| !before[at].names.contains(*name));
+        let words = chance.of(&others);
+        let sells_more = chance.below(2) == 0;
+        let world = &self.rent.world;
+        let actor = chance.of(&[&self.agent, &world.alice, &world.alice]);
+        let ledger = world.server.app_state().ledger;
+        let listed = ledger.bill_names(actor).await.unwrap().items;
+        let mut listed = listed.into_iter();
+        let bill = listed.find(|one| one.item == self.items[at]).unwrap();
+        let asked = BillNamesInput {
+            item: bill.item,
+            revision: bill.revision,
+            names: vec![BillNameInput {
+                words: words.to_owned(),
+                sells_more,
+                state: NameState::Confirmed,
+            }],
+            approximate: None,
+            proposes_approximate: false,
+        };
+        let is_done = was_done(ledger.set_bill_names(actor, vec![asked]).await);
+        is_done.then_some(Step::Renamed {
+            at,
+            words,
+            sells_more,
+        })
+    }
+
     async fn change(&self, chance: &mut Chance, before: &[Item; 2]) -> Option<Step> {
         let at = chance.below(2);
         let patch = self.patch(chance, before[at].is_one_off);
@@ -384,7 +475,7 @@ impl Life {
         let second = jiff::SignedDuration::from_secs(1);
         self.rent.world.server.clock.advance(second);
         let before = self.read().await;
-        let (name, step) = match chance.below(18) {
+        let (name, step) = match chance.below(20) {
             0..=2 => ("pay", Some(self.pay(chance).await)),
             3 => ("link", Some(self.link(chance, &before).await)),
             4 => ("merge", Some(self.merge(chance).await)),
@@ -392,6 +483,8 @@ impl Life {
             7 | 8 => ("file", Some(self.file(chance).await)),
             9 => ("settle", self.settle(chance).await),
             10 | 11 => ("mark", Some(self.mark(chance).await)),
+            12 | 13 => ("approximate", self.say_approximate(chance).await),
+            14 => ("rename", self.rename(chance, &before).await),
             _ => ("change", self.change(chance, &before).await),
         };
         let after = self.read().await;
@@ -408,18 +501,24 @@ impl Life {
                 self.replanned.extend(links.map(|payment| (at, payment)));
             }
         }
+        if let Step::Renamed { at, .. } = step {
+            let links = before[at].by_name();
+            self.renamed.extend(links.map(|payment| (at, payment)));
+        }
         let household = Household {
             before: &before,
             after: &after,
             payments: &self.payments,
             replanned: &self.replanned,
+            renamed: &self.renamed,
         };
         let wrong = household.wrong(step);
         // All is judged by now, unless a paused item or a mark puts it off.
         let marked = self.payments.iter().filter(|one| one.mark.is_some());
         let marked: Vec<TransactionId> = marked.map(|one| one.id).collect();
-        self.replanned
-            .retain(|(at, payment)| !after[*at].is_active || marked.contains(payment));
+        for links in [&mut self.replanned, &mut self.renamed] {
+            links.retain(|(at, payment)| !after[*at].is_active || marked.contains(payment));
+        }
         if after.iter().all(|item| item.is_active) {
             for one in &mut self.payments {
                 one.is_refiled &= one.mark.is_some();

@@ -48,19 +48,29 @@ where
 #[derive(Debug)]
 pub(crate) struct Outliving {
     places: Arc<Semaphore>,
+    /// How many places there are.
+    most: u32,
     closed: watch::Sender<bool>,
 }
 
 impl Default for Outliving {
     fn default() -> Self {
-        Self {
-            places: Arc::new(Semaphore::new(OUTLIVING_AT_ONCE as usize)),
-            closed: watch::Sender::new(false),
-        }
+        Self::at_most(OUTLIVING_AT_ONCE as usize)
     }
 }
 
 impl Outliving {
+    /// `most` places, and never more than [`OUTLIVING_AT_ONCE`].
+    pub(crate) fn at_most(most: usize) -> Self {
+        let most =
+            u32::try_from(most).map_or(OUTLIVING_AT_ONCE, |most| most.min(OUTLIVING_AT_ONCE));
+        Self {
+            places: Arc::new(Semaphore::new(most as usize)),
+            most,
+            closed: watch::Sender::new(false),
+        }
+    }
+
     /// Waits for a place to work in, first come first served, until its request's one deadline
     /// or for [`PLACE_WAIT`]; `None` when none came free or the places are
     /// closed. Nothing has started yet, so a caller dropped here leaves nothing behind.
@@ -100,7 +110,7 @@ impl Outliving {
     /// Resolves once no work goes on. Call it when no request can start any.
     pub(crate) async fn finished(&self) {
         // Every place is free only when nobody works; they are given back at once.
-        drop(self.places.acquire_many(OUTLIVING_AT_ONCE).await);
+        drop(self.places.acquire_many(self.most).await);
     }
 }
 

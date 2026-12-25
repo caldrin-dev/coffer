@@ -26,7 +26,8 @@ const OPERATIONS: &[(&str, &str)] = &[
     (
         "report",
         "dryRunRule getBuckets getCashProjection getForecast whatIfForecast getFreeMoney
-         getFuture getNeedsALook getNetWorth getPlanVsActual getSpending getSpendingComparison",
+         getFuture getNeedsALook getNetWorth getPlanVsActual getSpending getSpendingComparison
+         listBillNames",
     ),
     (
         "write",
@@ -36,7 +37,7 @@ const OPERATIONS: &[(&str, &str)] = &[
          createTransaction batchUpdateTransactions mergeTransactions unmergeTransaction
          dismissDuplicate updateTransaction deleteTransaction createTransferLink
          removeTransferLink createPlanItem updatePlanItem deletePlanItem settlePlanItem
-         unsettlePlanItem deleteCover updateFutureSettings setManualRate removeManualRate
+         unsettlePlanItem setBillNames deleteCover updateFutureSettings setManualRate removeManualRate
          syncConnection bindProviderAccount unbindProviderAccount
          createAccountForProviderAccount dismissProviderAccount restoreProviderAccount",
     ),
@@ -128,6 +129,7 @@ const PAGES: &[(&str, &str)] = &[
          POST /admin/household/manual-rates/remove
          POST /admin/household/timezone
          POST /plan
+         POST /plan/bill-names
          POST /plan/{id}
          POST /plan/{id}/active
          POST /plan/{id}/delete

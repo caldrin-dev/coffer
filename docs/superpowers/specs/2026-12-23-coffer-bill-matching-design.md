@@ -90,7 +90,9 @@ answers a year. Working these rules out on each read lets a late record change w
 
 **A name is one or more words that a member or an agent confirmed for an item,** such as "edf", with the answer to one
 question: does this biller also sell you other things? An item may have several, since a bank may change its texts.
-Beside the name the bill can be marked **approximate** (§2), by a member or an agent. That is said of the item, not of the name.
+Beside the name the bill can be marked **approximate** (§2), by a member or an agent. That is said of the item, not of the name, and is a
+decision of its own: no change of its amount, tier, day or kind takes it back, a bill made a budget and a bill again included.
+When a name that a member confirmed fits a payment, only members' names say whether the biller also sells other things: an agent's name beside it neither loosens nor tightens that. Among names of the same standing one that doesn't say so wins, and a payment that fits both counts as the bill's own.
 
 **It fits a payment** when each of its words is a whole word of the payee or the description *as the bank sent
 them* (`imported_payee`, `raw_description`). A payee that somebody edited is never read, since editing one needs no
@@ -106,10 +108,31 @@ or more.
   how many of the household's other payments.
 - `PUT /api/v1/bill-names` takes them all in one request, each with the mark "approximate" if it has one. From a member
   they are confirmed. An agent whose token may change the plan says of each whether it confirms it or, when it isn't sure,
-  only proposes it. A proposed name and its mark do nothing until a member or an agent confirms them.
-- The plan page gets one form, "Who your bills pay": a line for each bill with its proposed name if there is one,
-  those words, a tick for "also sells other things", one beside the name for "approximate: the amount changes, and one
-  payment pays it", and one button.
+  only proposes it. A proposed name or mark does nothing until a member or an agent confirms it.
+- The plan page gets one form, "Who your bills pay": a line for each bill with its names,
+  what an agent proposes with a tick to accept and one to refuse each, those words, a tick for "also sells other things", one beside the name for "approximate: the amount changes, and one
+  payment pays it", and one button for each group of at most 25 bills.
+
+**How the two work in detail.**
+
+- *Every name of a bill is sent.* An operation of the `PUT` holds all the names its bill is to have, so one left out is taken off.
+  It carries the `revision` it was decided on, which a refused name or mark moves too, and one that is stale is a 409 `conflict`: of two writers at once, the second reads
+  again. A bill that isn't sent stays as it is. Like the other batch of the API, it takes no idempotency key: a retry whose first
+  answer was lost finds the revision moved.
+- *Whose word it is.* An agent can't change or take off a name that a member confirmed, nor a member's mark: 409
+  `answered_by_member`. It may add another name beside a member's. A name that a member takes off is kept as refused, and no agent
+  confirms or proposes it again. Otherwise an agent doing its chore would bring back each day what a member undid. A name sent
+  as it is stays whose it was.
+- *The mark is proposed* of the bill, beside its names or without any. Each proposal is answered by itself: one that nobody answers
+  stays a proposal. An answer to it is kept with who gave it, a no included, though it changes no bill. So is a member's word that nobody asked
+  for. From then on no agent sets the mark or proposes it.
+- *Undoing* is sending the bill without the name, or with `approximate: false`. The answer lists what this opens (§7).
+- *Bounds.* As many counts of words at once for the whole server as it has processors less one, from one to four, each keeping its place to its end though its request goes away. The API waits 25 seconds for a turn and is then a 503 `busy`. 500 bills in a request, 5 names for a bill, and 100 characters for a name, also once folded. A letter that shows nothing ends
+  a word. A longer word of a bank's text is never offered.
+- *The form* sends only the lines somebody changed or answered a proposal in. Nothing proposed is ticked or filled in beforehand, and saving
+  accepts only what was ticked. It opens without the words when their count gets no turn within a second. It refuses a whole group when a line it sends was changed
+  meanwhile. A group holds at most 25 bills, and fewer with long names, so 500 bills stay within what a page may send. Two names in one field stand apart by a comma. Names whose biller sells more have a field of their own. It lists what an agent confirmed in the last
+  30 days on its bill's line. Bills that are paused are left out unless they have a name. It doesn't say what a mark closes: step 8 shows bills.
 
 Whoever links a payment can confirm its name with the same answer.
 
@@ -132,6 +155,7 @@ CREATE TABLE bill_payments (
     made_by_member TEXT REFERENCES members (id),
     made_by_agent  TEXT REFERENCES agent_tokens (id),
     created_at     INTEGER NOT NULL,
+    closes         INTEGER NOT NULL DEFAULT 0, -- added in step 6
     PRIMARY KEY (transaction_id, item_id, due_on),
     CHECK ((basis IN ('member', 'agent')) = (made_by_member IS NOT NULL)),
     CHECK ((basis = 'agent') = (made_by_agent IS NOT NULL))
@@ -143,7 +167,11 @@ CREATE TABLE bill_payments (
 | `bill_answers (item_id, due_on)` | What was said of a bill: `paid_in_full`, `paid_another_way`, `skipped`, `still_owed`; by whom and when, and whether the settlement its month has now gave it (`of_settlement`). The last word on a date replaces the one before. Taking back a settlement takes back only the answers marked as its own: once it ends or is replaced, its answers lose the mark and stay |
 | `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
 | `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by which member and agent and when, for a confirmed one too. A proposed one also holds whether it is proposed that the bill is approximate |
-| `planned_item_versions.is_approximate` | The mark. It is the item's, and counts from a month on, like its amount |
+| `bill_payments.closes` | Whether the link pays its bill whole, whatever its amount. A link gets it, whoever made it, once its payment is posted and not withdrawn while its bill is marked approximate. Made in step 6 |
+| `bill_marks (item_id, state)` | Whether the bill is approximate: what was said last, and what an agent proposes while nobody answered, by whom and when. The only place of the mark, so that no version of the item's values changes it. Made in step 6 |
+| `bill_names_changed (item_id)` | How many times the names or the mark of a bill were changed, which its `revision` is made from. Made in step 6 |
+| `planned_item_versions.is_approximate` | Nothing any more: step 2 made it for the mark, before step 6 gave that its own table |
+| `bill_names_refused (item_id, words)` | The names a member took off, by whom and when (§4). A write looks up the one it is of, and a list shows the latest 20 of a bill. Made in step 6 |
 | `bill_amounts (item_id, due_on)` | The amount and currency a paid bill was paid at, kept when the plan changes for its month |
 | `cover_dates (cover_id, due_on, minor_units)` | What a cover takes from each date of a bill (§8). Made in step 9, which is the first to write it |
 | `planned_items.paid_outside_from` | From this date on, coffer can't see this item's payments (§6). Made in step 8, with the answer that writes it |
@@ -157,12 +185,25 @@ CREATE TABLE bill_payments (
 `owed_from` is the first of the month before the item is created, or of that month when the household had no
 transaction the forecast reads before it: posted, on an account that is the household's. Always the first of a month, and never moved.
 
-**From which month the mark counts.** Marking counts from the month of the item's first open bill, so what was paid of it in
-part is then all of it. Taking the mark off counts from the month asked for, but never from one up to the last bill that is
-paid only because it is approximate: what was paid stays paid. October's 100 were paid with 85, and November's are open:
-the mark can come off from November on. A bill still open in an earlier month stays approximate. One limit: if the bank had
-withdrawn the 85 on the day the mark came off, October's bill was open and lost the mark too. Once the 85 are back, 15 are
-open, held and said.
+**The mark is one decision of the item, and the closing belongs to the link.** The mark counts for no month: it says how a payment
+is linked from now on. A bill is closed when a link that counts has `closes`, or when its links add up to its amount. Marking an item gives
+`closes` to every link whose payment is posted and not withdrawn, so what was paid of a bill in part is then all of it. A withdrawn payment gets
+it when the bank gives it back while the mark stands. Taking the mark off changes no link: October's 100
+were paid with 85 and stay paid, also when the bill's day moves, or goes and comes back. A bill nobody paid, and any link made later, is exact.
+
+**When a link goes, its closing goes with it.** 300 of 1,000 paid a bill under an agent's mark, a member said no, and the agent took its name off
+and gave it again. The 300 then pay a part, and 700 are open. **A link that is judged again stands if its own payment, bill and names
+still allow it.** No other link, no other bill and no order of reading has a say in that, so a name replaced by another that fits the same
+payments opens none of the bills they paid, however many there are. It then still closes its bill, which takes no other payment. Only what doesn't stand is matched anew,
+after what does. A link by name stands while a confirmed name of its bill fits the payment, the payment has the amount it was linked for, and that
+could be the bill's: at most twice it, or, where the biller also sells other things, about the bill or about what the links that aren't judged with it leave of it: 70 and 30 of 100 both go, whichever is read first. Those count for what
+their payments pay now: 70 that the bank lowered to 10 leave 90, and 70 that are a transfer leave all of it. Of a payment made of
+several bank records, as after a merge, the name may fit the text of any of them, not only the one it shows. One name decides for all
+its texts, by the order of §4, so an agent's name on one text never outweighs a member's on another, and the link rests on that very name. The
+days between the two aren't asked again, as the bill may have moved, nor whether another bill's name fits too. A link by the exact amount rests
+on no name. It stands while the payment is of the bill's amount and filed as the bill is. Somebody's refusal ends either. A payment that the bank withdraws and gives back pays as its link says if that stood
+all the while, as while the item is paused or when somebody made it by hand. Otherwise its new link is judged by the mark of that day.
+A mark that comes and goes while the bank has the payment back closes nothing with it: 300 linked by hand then pay 300 of the 1,000.
 
 **A new amount judges only bills that aren't paid yet.** A paid bill never opens because the plan changed. January's 100 were
 paid with 100 on the 3rd, and the plan is then raised to 112 from January: January stays paid at 100, and February is planned at 112. Or
@@ -177,7 +218,7 @@ table refuses one that would. A bank that lowers the amount later changes no lin
 that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
 links take all of it, the date is gone, or the bill is in another currency.
 
-**Who writes.** `bills::Matcher` in the server, the only caller of the domain's `match_payments`. Database triggers
+**Who writes.** `bills::Matcher` in the server, the only caller of the domain's `judge_payments`. Database triggers
 note in `bills_to_match` every transaction, split, transfer, account, link, item, name and answer that a write changes, and
 `StoreTx::commit` has the matching work that off first, in the same transaction. It judges only the payments that the
 write can matter to: those it touched, those from 60 days before the first bill of an item it touched, and, once a name closes
@@ -297,10 +338,10 @@ the plan says something else of it.
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6), and stays as for a duplicate |
 | The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
 | The schedule changes | Earlier months keep their dates. In the others all that was paid and said of a bill moves together, by order, the first of the month to the first: links, covers, every answer, and the amount it was paid at. Rent marked "paid another way" on the 1st and moved to the 28th stays paid. A one-off's only bill moves to its new date, however far that is, and is read there by the plan's one rule for one-offs (§8.9 R9a of the main design): in a month before this one, at what the plan says now. A date newly brought in is unanswered. **A bill that has no date left** is owed no more. What was paid and said stays on its old date, counts for nothing, and counts again if the date comes back. Until then its payment is spending, or pays another bill by the rules of §2, as any payment that has no bill, and then coffer's link goes. If another bill moves to that date, coffer's link goes too and its payment is matched again. **No change closes more bills than were answered, or drops a word.** Where two answers meet on a date and only one is a member's own, that one stays, by whom and when they gave it, whatever the two say: no agent takes a member's word over. Any other change that would is refused for everyone with a 409 that names the bill's date and the payment, and says what to do: an answer whose date another bill would take, unless that bill brings the same answer; and a payment that a member or an agent linked whose bill would have no date, be a budget or income, or lose its date to another bill. Unlink that payment first, choose another day, or make the change from a later month. Example: rent every two weeks, and a member linked a payment to the 15th. Monthly on the 15th from this month would make it the first bill's payment, so it is refused; from next month it isn't |
-| An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700 |
-| The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes. A bill whose payment is withdrawn on that day isn't paid (§5) |
+| An item is marked approximate | Every link to a payment that is posted and not withdrawn closes its bill (§5), so open bills with a payment are paid. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700. A payment that counts for nothing for now, as it may be a duplicate or is a transfer, closes and frees nothing in that answer. Its link still pays the bill whole once it counts again |
+| The mark is taken off | No link changes, so no paid bill opens. Bills not paid, and links made later, are exact (§5) |
 | A name is confirmed | What is linked stays. Open bills are matched again |
-| A name, or its "also sells", is changed or removed | coffer's links that rest on this name are judged again: each keeps the name coffer read when it made it, whatever the bank writes of the payment since. The answer lists the bills this opens |
+| A name, or its "also sells", is changed or removed | coffer's links that rest on this name are judged again: each keeps the name coffer read when it made it, whatever the bank writes of the payment since. Those that another confirmed name of the bill fits stand (§5). The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. If a coffer older than the pauses changed the item and wrote none, only months known to be paused are forgiven: taken up with no pause written, none is, and the entry says `pause_start_unknown`; paused again with one still open, that one covers no month, and the entry names the months owed (`owed_again_from`, `owed_again_through`). An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |
 | The item is deleted | Allowed. Its links, answers and names go with it, and its payments are spending again. The page and the API first say how many, and that ending it keeps them. An agent is refused when a member linked, answered, refused or named anything of it, or when that can't be read, and the audit entry says what went |
 | A refund | Raises `refund_beside_paid_bill`, as now. The bill stays closed until somebody says it is still owed. That takes the payment off it (§6): the bill is held in full, and payment and refund cancel out in spending |
@@ -558,7 +599,7 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | Step | What changes for a person |
 |---|---|
 | 0. **Look at real data,** read-only, on a copy, as decided in §15. Counts only: for each bill the share of past payments with a word of its own and the share filed by the day they posted, how far amounts swing, and each budget's rollover by the old and the new rule. If fewer than half of the bills get a name, return to §4 | Nothing |
-| 1. **The rules, pure:** `coffer-domain::bills` with names, `match_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
+| 1. **The rules, pure:** `coffer-domain::bills` with names, `judge_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
 | 2. **The schedule by month** | A new day no longer rewrites past dates |
 | 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answers. `bill_amounts` is made here, and so are the tables that steps 4 to 6 write | Nothing, but going back needs the backup |
 | 4. **Matching on every write,** item by item, through `bills_to_match`. A transaction with a person's link or refusal counts as someone's, so that no sync or unbinding deletes it (§7). A change of the plan's amount keeps that of each paid bill (§5) | Nothing: nobody reads a link |

@@ -10,7 +10,9 @@
 mod first;
 mod input;
 mod kept;
+pub(crate) mod naming;
 mod said;
+mod standing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
@@ -19,7 +21,8 @@ use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillLink, BillName, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
+    BillId, BillLink, BillName, DueDate, EARLY_DAYS, JudgedLink, LinkBasis, SAME_AMOUNT_DAYS,
+    judge_payments,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -36,6 +39,7 @@ use tokio::task::JoinHandle;
 
 use self::input::ReadItem;
 use self::kept::{Standing, is_coffers};
+use self::standing::Beside;
 use crate::tasks::{Backoff, pause, supervise};
 
 pub(crate) use self::kept::PlanBefore;
@@ -230,6 +234,31 @@ impl Household {
         unlinked_that_fit(tx, scope, (&amounts, &names), unreadable).await
     }
 
+    /// Every link there is, by what is to be done with it.
+    async fn parted(&self, tx: &mut StoreTx) -> Result<Parted, StoreError> {
+        let noted = tx.links_to_judge_again().await?;
+        let mut parted = Parted::default();
+        for one in &self.read {
+            match one {
+                ReadItem::Failing { links, paying, .. } => {
+                    parted.kept.extend(links);
+                    parted.taken.extend(paying);
+                }
+                ReadItem::Whole(bills) => {
+                    let judged = self.judged_again(tx, bills, &noted).await?;
+                    let again = keys(&judged);
+                    let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+                    let stay = links.filter(|one| !again.contains(&(one.transaction, one.bill)));
+                    let (gone, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
+                    parted.judged.extend(judged);
+                    parted.gone.extend(gone);
+                    parted.kept.extend(stay);
+                }
+            }
+        }
+        Ok(parted)
+    }
+
     /// Brings coffer's own links to what the domain's rules say, and touches no other.
     ///
     /// A payment that none of the writes touched was judged before, so only what they changed can
@@ -244,28 +273,12 @@ impl Household {
         touched: &BillsTouched,
         unreadable: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
-        let noted = tx.links_to_judge_again().await?;
-        let mut kept = Vec::new();
-        let mut gone = Vec::new();
-        let mut judged = Vec::new();
-        let mut taken = BTreeSet::new();
-        for one in &self.read {
-            match one {
-                ReadItem::Failing { links, paying, .. } => {
-                    kept.extend(links);
-                    taken.extend(paying);
-                }
-                ReadItem::Whole(bills) => {
-                    let again = self.judged_again(tx, bills, &noted).await?;
-                    let links = bills.records.payments.iter().map(BillPaymentRecord::link);
-                    let stay = links.filter(|link| !again.contains(link));
-                    let (none, stay): (Vec<_>, Vec<_>) = stay.partition(|link| self.is_gone(link));
-                    judged.extend(again);
-                    gone.extend(none);
-                    kept.extend(stay);
-                }
-            }
-        }
+        let Parted {
+            mut kept,
+            mut gone,
+            judged,
+            taken,
+        } = self.parted(tx).await?;
         let since = self.since(tx, touched).await?;
         let mut may = self
             .may_pay(tx, BillPaymentScope::Touched, unreadable)
@@ -288,10 +301,31 @@ impl Household {
         for payment in &mut payments {
             payment.may_be_duplicate &= !paying.contains(&payment.transaction);
         }
+        let free = payments.iter_mut();
+        let free = free.filter(|payment| !paying.contains(&payment.transaction));
+        tx.read_record_texts(free).await?;
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };
-        let (stay, mut judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        let (stay, judged): (Vec<_>, Vec<_>) = judged.into_iter().partition(is_unread);
+        kept.extend(stay);
+        let unread = kept.iter().filter(|link| is_unread(link));
+        let mut unread: BTreeSet<_> = unread.map(|link| link.transaction).collect();
+        unread.extend(&taken);
+        // What still stands is as if nothing had touched it, before anything is matched.
+        let beside = Beside {
+            rows: &payments,
+            kept: &kept,
+            unread: &unread,
+        };
+        let (stand, mut judged) = self.those_that_stand(judged, &beside);
+        for JudgedLink { link, name } in &stand {
+            tx.judge_link_again(link, None).await?;
+            tx.rest_link_on_name(link, name.as_ref()).await?;
+        }
+        let stand = stand.into_iter().map(|one| one.link);
+        let (none, stay): (Vec<_>, Vec<_>) = stand.partition(|link| self.is_gone(link));
+        gone.extend(none);
         kept.extend(stay);
         let held = kept.iter().filter(|link| is_unread(link));
         let held: BTreeSet<BillId> = held.map(|link| link.bill).collect();
@@ -309,16 +343,16 @@ impl Household {
         let mut input = input::without_payments(self.day, items.collect(), &of);
         input.payments = input::payments(payments, &kept);
         input.links = kept;
-        let mut made: Vec<BillLink> = Vec::new();
+        let mut made: Vec<JudgedLink> = Vec::new();
         let mut since = since.unwrap_or(Date::MAX);
         loop {
-            let new = match_payments(&input);
+            let new = judge_payments(&input);
             // Under names, a bill that is paid can leave one bill to a payment that had none: to
             // one from its first days on.
-            let by_name = new.iter().filter(|link| link.basis == LinkBasis::Name);
-            let oldest = by_name.map(|link| link.bill.on).min();
-            made.extend(&new);
-            input.links.extend(new);
+            let by_name = new.iter().filter(|one| one.name.is_some());
+            let oldest = by_name.map(|one| one.link.bill.on).min();
+            input.links.extend(new.iter().map(|one| one.link));
+            made.extend(new);
             let Some(from) = oldest.map(|on| on.saturating_sub(Span::new().days(EARLY_DAYS)))
             else {
                 break;
@@ -333,40 +367,41 @@ impl Household {
             if more.is_empty() {
                 break;
             }
-            let read = read_payments(tx, &more, &taken, unreadable).await?;
+            let mut read = read_payments(tx, &more, &taken, unreadable).await?;
+            tx.read_record_texts(read.iter_mut()).await?;
             input.payments.extend(input::payments(read, &[]));
             may.extend(more);
         }
         // The payment of a bill that is gone pays another one now.
-        gone.retain(|link| made.iter().any(|new| new.transaction == link.transaction));
+        let paying: BTreeSet<_> = made.iter().map(|one| one.link.transaction).collect();
+        gone.retain(|link| paying.contains(&link.transaction));
         judged.extend(gone);
-        self.write(tx, now, judged, made).await
+        Self::write(tx, now, judged, made).await
     }
 
     /// Writes the links `made`, and takes back those `judged` again that aren't among them.
     async fn write(
-        &self,
         tx: &mut StoreTx,
         now: Timestamp,
         judged: Vec<BillLink>,
-        made: Vec<BillLink>,
+        made: Vec<JudgedLink>,
     ) -> Result<(), StoreError> {
         let mut made: BTreeMap<_, _> = made
             .into_iter()
-            .map(|link| ((link.transaction, link.bill), link))
+            .map(|one| ((one.link.transaction, one.link.bill), one))
             .collect();
         for old in judged {
             let key = (old.transaction, old.bill);
-            if made.get(&key) == Some(&old) {
-                made.remove(&key);
+            if let Some(same) = made.get(&key).filter(|one| one.link == old) {
                 tx.judge_link_again(&old, None).await?;
-                self.rest_on_name(tx, &old).await?;
+                tx.rest_link_on_name(&old, same.name.as_ref()).await?;
+                made.remove(&key);
                 continue;
             }
             tx.delete_bill_payment(old.transaction, old.bill).await?;
             audit(tx, now, "bill.unlink", &old).await?;
         }
-        for link in made.values() {
+        for JudgedLink { link, name } in made.values() {
             let made_by = match link.basis {
                 LinkBasis::Name => LinkMadeBy::Name,
                 LinkBasis::Exact => LinkMadeBy::Exact,
@@ -375,6 +410,7 @@ impl Household {
                 }
             };
             let record = BillPaymentRecord {
+                closes: link.closes,
                 transaction: link.transaction,
                 bill: link.bill,
                 amount_minor: link.amount_minor,
@@ -382,22 +418,10 @@ impl Household {
                 created_at: now,
             };
             tx.put_bill_payment(&record).await?;
-            self.rest_on_name(tx, link).await?;
+            tx.rest_link_on_name(link, name.as_ref()).await?;
             audit(tx, now, "bill.link", link).await?;
         }
         Ok(())
-    }
-
-    /// Notes which name `link` rests on, if it is by one.
-    async fn rest_on_name(&self, tx: &mut StoreTx, link: &BillLink) -> Result<(), StoreError> {
-        let mut items = whole(&self.read);
-        match items.find(|one| one.item.id == link.bill.item) {
-            Some(bills) if link.basis == LinkBasis::Name => {
-                let names = input::confirmed(&bills.records.names);
-                tx.rest_link_on_name(link, &names).await
-            }
-            _ => Ok(()),
-        }
     }
 
     /// Those of coffer's links to an item's bills that are judged again, of the ones `noted` with a
@@ -441,6 +465,25 @@ impl Household {
     fn is_gone(&self, link: &BillLink) -> bool {
         is_coffers(link) && !self.bills.contains(&link.bill)
     }
+}
+
+/// What tells each of `links` from every other.
+/// The links there are before anything is matched.
+#[derive(Default)]
+struct Parted {
+    /// Those nothing is asked of, which go on paying their bills.
+    kept: Vec<BillLink>,
+    /// coffer's own to a bill that is gone, whose payments may pay another.
+    gone: Vec<BillLink>,
+    /// Those to judge again.
+    judged: Vec<BillLink>,
+    /// The payments whose link can't be read.
+    taken: BTreeSet<TransactionId>,
+}
+
+fn keys(links: &[BillLink]) -> BTreeSet<(TransactionId, BillId)> {
+    let links = links.iter();
+    links.map(|one| (one.transaction, one.bill)).collect()
 }
 
 fn whole(read: &[ReadItem]) -> impl Iterator<Item = &ItemBills> {

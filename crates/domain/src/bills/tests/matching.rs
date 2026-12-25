@@ -308,6 +308,58 @@ fn a_biller_that_also_sells_pays_within_a_tenth_and_in_those_days() {
     }
 }
 
+/// Nobody weakens a name by adding another to the bill: "edf" still pays a part when "edf clients",
+/// who also sells other things, fits the payment too.
+#[test]
+fn a_plain_name_holds_whatever_another_says() {
+    for (names, is_linked) in [
+        (vec![("edf", false)], true),
+        (vec![("edf", false), ("edf clients", true)], true),
+        (vec![("edf clients", true), ("edf", false)], true),
+        (vec![("edf clients", true)], false),
+        // A name that doesn't fit says nothing of the payment.
+        (vec![("edf clients", true), ("engie", false)], false),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let power = home.bill(100, &[NOV]);
+        for (name, sells_more) in &names {
+            home.confirm(power, name, *sells_more);
+        }
+        home.pay("EDF CLIENTS PARTICULIERS", 60, NOV);
+        assert_eq!(home.matches() == 1, is_linked, "{names:?}");
+    }
+}
+
+/// When a member's name fits the payment, only members' names say whether the biller also sells
+/// other things, whatever the order. Otherwise the agents' do.
+#[test]
+fn an_agents_name_says_nothing_beside_a_members() {
+    let (member, agent) = (true, false);
+    for (names, is_linked) in [
+        ([("edf", true, member), ("clients", false, agent)], false),
+        ([("clients", false, agent), ("edf", true, member)], false),
+        ([("edf", false, member), ("clients", true, agent)], true),
+        ([("edf", true, member), ("clients", false, member)], true),
+        // The member's doesn't fit.
+        ([("engie", true, member), ("clients", false, agent)], true),
+        ([("engie", false, member), ("clients", true, agent)], false),
+    ] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let power = home.bill(100, &[NOV]);
+        for (words, sells_more, is_a_members) in names {
+            let name = crate::bills::BillName::new(words, sells_more).unwrap();
+            let name = if is_a_members {
+                name.of_a_member()
+            } else {
+                name
+            };
+            home.item(power).names.push(name);
+        }
+        home.pay("EDF CLIENTS PARTICULIERS", 60, NOV);
+        assert_eq!(home.matches() == 1, is_linked, "{names:?}");
+    }
+}
+
 /// Two bills of one biller at 40 and 42, and a payment of 41.
 #[test]
 fn a_name_of_two_items_pays_only_the_exact_amount_of_one() {

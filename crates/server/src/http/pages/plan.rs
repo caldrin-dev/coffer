@@ -8,6 +8,7 @@ mod change;
 mod delete;
 mod edit;
 mod form;
+mod names;
 mod waiting;
 mod words;
 
@@ -45,6 +46,7 @@ pub fn routes() -> Routes {
             PAGE,
             get(Class::Report, plan_page).post(Class::Write, edit::create),
         )
+        .route("/plan/bill-names", post(Class::Write, names::save))
         .route(
             "/plan/{id}",
             get(Class::Read, edit::edit_page).post(Class::Write, change::update),
@@ -211,7 +213,10 @@ async fn plan_page(
     let frame = frame(&state, &session, &viewer).await;
     let csrf = csrf_if_writer(&state, &actor, &viewer).await;
     let names = Names::new(&loaded, this_month(&state).await?);
-    let content = content(frame.look, &items, &names, &goals, &loaded.choices(), csrf);
+    let content = html! {
+        (content(frame.look, &items, &names, &goals, &loaded.choices(), csrf))
+        @if let Some(csrf) = csrf { (names::card(&state, &actor, csrf).await) }
+    };
     Ok(page(&frame, "Plan", &content).into_response())
 }
 
