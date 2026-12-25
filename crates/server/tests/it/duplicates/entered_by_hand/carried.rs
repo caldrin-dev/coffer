@@ -42,8 +42,8 @@ impl Lunch {
             tipped,
         };
         lunch.list(&[HOLD, FINAL]).await;
-        let (hold, last) = (lunch.of("hold").await, lunch.of("final").await);
-        let each = BTreeSet::from([pair(hold, held), pair(last, tipped)]);
+        let (first, last) = (lunch.of("hold").await, lunch.of("final").await);
+        let each = BTreeSet::from([pair(first, held), pair(last, tipped)]);
         let asks = lunch.asks().await;
         assert!(asks.is_superset(&each), "each with the one of its amount");
         lunch
