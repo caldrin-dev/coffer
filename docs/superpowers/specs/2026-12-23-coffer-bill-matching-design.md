@@ -196,8 +196,10 @@ and gave it again. The 300 then pay a part, and 700 are open. **A link that is j
 still allow it.** No other link, no other bill and no order of reading has a say in that, so a name replaced by another that fits the same
 payments opens none of the bills they paid, however many there are. It then still closes its bill, which takes no other payment. Only what doesn't stand is matched anew,
 after what does. A link by name stands while a confirmed name of its bill fits the payment, the payment has the amount it was linked for, and that
-could be the bill's: at most twice it, or, where the biller also sells other things, about the bill or about what the links that aren't judged with it leave of it: 70 and 30 of 100 both go, whichever is read first. Of a payment made of
-several bank records, as after a merge, the name may fit the text of any of them, not only the one it shows. The
+could be the bill's: at most twice it, or, where the biller also sells other things, about the bill or about what the links that aren't judged with it leave of it: 70 and 30 of 100 both go, whichever is read first. Those count for what
+their payments pay now: 70 that the bank lowered to 10 leave 90, and 70 that are a transfer leave all of it. Of a payment made of
+several bank records, as after a merge, the name may fit the text of any of them, not only the one it shows. One name decides for all
+its texts, by the order of §4, so an agent's name on one text never outweighs a member's on another, and the link rests on that very name. The
 days between the two aren't asked again, as the bill may have moved, nor whether another bill's name fits too. A link by the exact amount rests
 on no name. It stands while the payment is of the bill's amount and filed as the bill is. Somebody's refusal ends either. A payment that the bank withdraws and gives back pays as its link says if that stood
 all the while, as while the item is paused or when somebody made it by hand. Otherwise its new link is judged by the mark of that day.
@@ -216,7 +218,7 @@ table refuses one that would. A bank that lowers the amount later changes no lin
 that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
 links take all of it, the date is gone, or the bill is in another currency.
 
-**Who writes.** `bills::Matcher` in the server, the only caller of the domain's `match_payments`. Database triggers
+**Who writes.** `bills::Matcher` in the server, the only caller of the domain's `judge_payments`. Database triggers
 note in `bills_to_match` every transaction, split, transfer, account, link, item, name and answer that a write changes, and
 `StoreTx::commit` has the matching work that off first, in the same transaction. It judges only the payments that the
 write can matter to: those it touched, those from 60 days before the first bill of an item it touched, and, once a name closes
@@ -596,7 +598,7 @@ Each step is one pull request. Main may release after every step but 8, which wa
 | Step | What changes for a person |
 |---|---|
 | 0. **Look at real data,** read-only, on a copy, as decided in §15. Counts only: for each bill the share of past payments with a word of its own and the share filed by the day they posted, how far amounts swing, and each budget's rollover by the old and the new rule. If fewer than half of the bills get a name, return to §4 | Nothing |
-| 1. **The rules, pure:** `coffer-domain::bills` with names, `match_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
+| 1. **The rules, pure:** `coffer-domain::bills` with names, `judge_payments`, `Bills` and rule 7; I3, I5 and I7; the households of §9 with a ceiling on silent bills | Nothing |
 | 2. **The schedule by month** | A new day no longer rewrites past dates |
 | 3. **Tables and migration.** Settlements are copied, and a settlement now writes the old row and the answers. `bill_amounts` is made here, and so are the tables that steps 4 to 6 write | Nothing, but going back needs the backup |
 | 4. **Matching on every write,** item by item, through `bills_to_match`. A transaction with a person's link or refusal counts as someone's, so that no sync or unbinding deletes it (§7). A change of the plan's amount keeps that of each paid bill (§5) | Nothing: nobody reads a link |

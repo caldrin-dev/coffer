@@ -4,7 +4,7 @@
 //!
 //! No link says yet what paid their bills, and the plan may have changed since. So the past is gone
 //! through again: on each day the plan changed, the payments up to it are matched with the plan
-//! that was written before, by the same `match_payments` as any other, and what a bill was paid at
+//! that was written before, by the same `judge_payments` as any other, and what a bill was paid at
 //! is kept. The write then goes through the matching of every write, which has the last word.
 
 use std::borrow::Cow;
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
     BillAnswer, BillId, BillItem, BillLink, BillPayment, BillSaid, BillState, Bills, BillsInput,
-    DueDate, EARLY_DAYS, WhyNotCounted, match_payments,
+    DueDate, EARLY_DAYS, JudgedLink, WhyNotCounted, judge_payments,
 };
 use coffer_domain::forecast::BudgetOpening;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
@@ -188,7 +188,7 @@ impl Matcher {
         };
         let eras = eras(tx, &household, item).await?;
         let found = match_eras(tx, &household, of, &eras).await?;
-        household.write(tx, now, Vec::new(), found.links).await?;
+        Household::write(tx, now, Vec::new(), found.links).await?;
         for record in found.amounts {
             tx.put_bill_amount(&record).await?;
             let changes = AuditChanges::new()
@@ -354,7 +354,7 @@ fn first_payment(owed_from: Date) -> Date {
 
 /// What the past says of the bills, by the days they have now.
 struct Found {
-    links: Vec<BillLink>,
+    links: Vec<JudgedLink>,
     /// What each bill was paid at, where the plan says another amount now.
     amounts: Vec<BillAmountRecord>,
 }
@@ -405,7 +405,8 @@ async fn match_eras(
         }
     }
     may.extend(links.iter().map(|link| link.transaction));
-    let rows = read_payments(tx, &may, &taken, &mut unreadable).await?;
+    let mut rows = read_payments(tx, &may, &taken, &mut unreadable).await?;
+    tx.read_record_texts(rows.iter_mut()).await?;
     // Nobody knows whether a payment that can't be read still pays its bill, so that takes no other.
     let held = links
         .iter()
@@ -472,7 +473,7 @@ struct Matching<'a> {
     /// The bills with an amount kept before.
     known: BTreeSet<BillId>,
     paid_at: BTreeMap<BillId, Money>,
-    made: BTreeMap<(TransactionId, BillId), BillLink>,
+    made: BTreeMap<(TransactionId, BillId), JudgedLink>,
     /// The bills that the links made closed, which no later plan opens.
     closed: BTreeSet<BillId>,
     /// What the plan of the era before said of each bill.
@@ -587,7 +588,8 @@ impl Matching<'_> {
                 }
                 None => false,
             });
-        let links = self.links.iter().chain(self.made.values());
+        let made = self.made.values().map(|one| &one.link);
+        let links = self.links.iter().chain(made);
         input.links = links
             .clone()
             .filter_map(|link| {
@@ -653,12 +655,13 @@ impl Matching<'_> {
             said: BillSaid::PaidAnotherWay,
         });
         input.answers.extend(settled);
-        let new = match_payments(&input);
-        input.links.extend(&new);
-        for link in new {
+        let new = judge_payments(&input);
+        input.links.extend(new.iter().map(|one| one.link));
+        for JudgedLink { link, name } in new {
             // One to a bill that has no date any more would count for nothing.
             if let Some(&bill) = now_of.get(&link.bill) {
-                let made = BillLink { bill, ..link };
+                let link = BillLink { bill, ..link };
+                let made = JudgedLink { link, name };
                 self.made.insert((link.transaction, bill), made);
             }
         }

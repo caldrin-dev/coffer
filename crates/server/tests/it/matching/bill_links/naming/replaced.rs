@@ -18,6 +18,11 @@ fn linked(paid: &[(&str, i64)]) -> Vec<(String, i64, &'static str)> {
         .collect()
 }
 
+/// A confirmed name whose biller also sells other things.
+fn also_sells(words: &str) -> Value {
+    json!({"words": words, "sells_more": true, "state": "confirmed"})
+}
+
 impl Rent {
     /// 100.00 of electricity on the 1st of each month, approximate and named "Electric", with a
     /// payment on each of the days of `paid`: what it is, and what the bank writes.
@@ -52,6 +57,38 @@ impl Rent {
         assert_eq!(status, 200);
         let opens = saved["opens"].as_array().unwrap().iter();
         opens.map(|one| one["due_on"].clone()).collect()
+    }
+
+    /// November's bill, paid whole by 30.00 under a mark that is taken off since. The bank wrote
+    /// `other` of them, and `shown` in a second record that is kept instead.
+    async fn paid_by_two_records(shown: &str, other: &str) -> Self {
+        let rent = Self::electricity(&[(NOV_1, 3_000, other)]).await;
+        assert_eq!(rent.agent_marks(false).await.0, 200);
+        let gone = rent.stored().await.payments[0].transaction;
+        let kept = rent.pay("2026-11-02", 3_000).await;
+        rent.reads(kept, shown).await;
+        for one in [gone, kept] {
+            rent.keeps_record(one).await;
+        }
+        let ledger = rent.world.server.app_state().ledger;
+        let merged = ledger.merge(&rent.world.alice, kept, gone, true).await;
+        merged.unwrap();
+        assert_eq!(rent.by_date().await, linked(&[(NOV_1, 3_000)]));
+        assert!(rent.all_close().await);
+        rent
+    }
+
+    /// A member gives the bill these names instead of those it has. One that stays as it was
+    /// stays whose it was.
+    async fn member_replaces(&self, names: &[Value]) {
+        let operation = self.operation(names).await;
+        let operation = serde_json::from_value(operation).unwrap();
+        let sessions = &self.world.server.sessions;
+        let secret = sessions.create(self.world.alice.member).await.unwrap();
+        let actor = sessions.resolve(secret.expose_secret()).await.unwrap();
+        let ledger = &self.world.server.ledger;
+        let saved = ledger.set_bill_names(&actor, vec![operation]).await;
+        saved.unwrap();
     }
 
     /// Whether each link pays its bill whole.
@@ -167,6 +204,93 @@ async fn a_bill_paid_by_two_merged_records_stays_paid_under_another_name_that_fi
 
     assert_eq!(rent.replace("power", false).await, [json!(NOV_1)]);
     assert_eq!(rent.by_date().await, []);
+}
+
+/// 30.00 paid the bill of 100.00 whole, and a second record of them was merged since. Two names fit,
+/// each one record: a member's, whose biller also sells other things, and an agent's that says no
+/// such thing. The member's decides, whichever record is shown, and 30.00 aren't about 100.00.
+#[tokio::test]
+async fn an_agents_name_on_another_record_doesnt_outweigh_a_members_that_also_sells() {
+    for (what, shown, other) in [
+        ("the member's is shown", COMPANY, POWER),
+        ("the agent's is shown", POWER, COMPANY),
+    ] {
+        let rent = Rent::paid_by_two_records(shown, other).await;
+        let members = [named("electric", "confirmed"), also_sells("company")];
+        rent.member_replaces(&members).await;
+        assert_eq!(rent.by_date().await.len(), 1, "{what}: it rests on another");
+
+        let agents = [also_sells("company"), named("power", "confirmed")];
+        let saved = rent.agent_names(&agents).await;
+
+        let opened = json!([{"item": rent.item, "due_on": NOV_1}]);
+        assert_eq!(saved["opens"], opened, "{what}");
+        assert_eq!(rent.by_date().await, [], "{what}");
+    }
+}
+
+/// Both names are a member's, and only the one that doesn't also sell other things keeps 30.00 as
+/// the payment of 100.00. The link rests on that one, whichever record is shown, so it goes with it.
+#[tokio::test]
+async fn a_link_kept_by_the_name_on_another_record_goes_with_that_name() {
+    for (what, shown, other) in [
+        ("the one that also sells is shown", COMPANY, POWER),
+        ("the other is shown", POWER, COMPANY),
+    ] {
+        let rent = Rent::paid_by_two_records(shown, other).await;
+        let both = [also_sells("company"), named("power", "confirmed")];
+        rent.member_replaces(&both).await;
+        assert_eq!(rent.by_date().await, linked(&[(NOV_1, 3_000)]), "{what}");
+        let link = rent.stored().await.payments[0].link();
+        let mut tx = rent.world.server.store.begin_read().await.unwrap();
+        let name = tx.name_behind_link(&link).await.unwrap();
+        assert_eq!(name.as_deref(), Some("power"), "{what}");
+        drop(tx);
+
+        rent.member_replaces(&[also_sells("company")]).await;
+
+        assert_eq!(rent.by_date().await, [], "{what}");
+    }
+}
+
+/// A member linked 70.00 to the bill, and 30.00 that the name fits paid the rest. The bank then says
+/// that the 70.00 were another amount, or somebody that they are a transfer, before the name is
+/// replaced by one whose biller also sells other things. The 30.00 stay only while they are about
+/// what the other payment leaves of the bill now, and are back once it counts again.
+#[tokio::test]
+async fn a_payment_is_weighed_against_what_the_others_pay_now() {
+    for (what, now, stays) in [
+        ("as it was", Some(7_000), true),
+        ("a little less", Some(6_800), true),
+        ("much less", Some(1_000), false),
+        ("a transfer", None, false),
+    ] {
+        let rent = Rent::electricity(&[(NOV_1, 3_000, COMPANY)]).await;
+        assert_eq!(rent.agent_marks(false).await.0, 200);
+        let part = rent.pay("2026-11-03", 7_000).await;
+        rent.reads(part, "Grocer").await;
+        rent.link_by_hand(part, date(2026, 11, 1), 7_000).await;
+        let savings = rent.world.funded("Savings", 1_000).await;
+        let mark = match now {
+            Some(minor) => {
+                rent.becomes(part, -minor).await;
+                None
+            }
+            None => Some(rent.mark_transfer(part, savings, 7_000).await),
+        };
+
+        let saved = rent.agent_names(&[also_sells(COMPANY)]).await;
+
+        let opened = json!([{"item": rent.item, "due_on": NOV_1}]);
+        let opened = if stays { json!([]) } else { opened };
+        assert_eq!(saved["opens"], opened, "{what}");
+        let expected = if stays { 2 } else { 1 };
+        assert_eq!(rent.links().await.len(), expected, "{what}");
+        if let Some(mark) = mark {
+            rent.clear(part, mark).await;
+            assert_eq!(rent.links().await.len(), 2, "{what}, and it counts again");
+        }
+    }
 }
 
 /// Another bill's name fits the payments too. New ones would be linked to neither, but nobody said

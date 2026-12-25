@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart, PaymentWords};
+use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
@@ -129,6 +129,9 @@ pub struct PaymentRow {
     pub amount: Money,
     pub payee: Option<String>,
     pub description: String,
+    /// The payee and the description of each of its bank records, once
+    /// [`StoreTx::read_record_texts`] read them.
+    pub record_texts: Vec<(Option<String>, String)>,
     /// Whether the texts are somebody's own, since no bank reported it.
     pub is_typed: bool,
     pub parts: Vec<PaymentPart>,
@@ -213,6 +216,7 @@ fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
         },
         payee: text_opt(row, "imported_payee")?,
         description: text(row, "raw_description")?,
+        record_texts: Vec::new(),
         is_typed: int(row, "is_typed")? == 1,
         parts: vec![PaymentPart {
             category,
@@ -595,49 +599,50 @@ impl StoreTx {
         Ok(())
     }
 
-    /// The payee and the description of each text the bank wrote of `transaction`: what it shows,
-    /// then those of its records, with the ones a merge brought.
+    /// Adds to each of `payments` the texts of its bank records, with the ones a merge brought.
+    /// Asked once for all of them: a name can have thousands.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn bank_texts_of(
+    pub async fn read_record_texts(
         &mut self,
-        transaction: TransactionId,
-    ) -> Result<Vec<(Option<String>, String)>, StoreError> {
+        payments: impl Iterator<Item = &mut PaymentRow>,
+    ) -> Result<(), StoreError> {
+        let mut payments: BTreeMap<String, &mut PaymentRow> = payments
+            .map(|row| (row.transaction.to_string(), row))
+            .collect();
+        if payments.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<String> = payments.keys().map(|id| format!("\"{id}\"")).collect();
         let rows = sqlx::query(
-            "SELECT 0 AS place, id, imported_payee AS payee, raw_description AS description \
-             FROM transactions WHERE id = ?1 \
-             UNION ALL SELECT 1, id, payee, description \
-             FROM transaction_sources WHERE transaction_id = ?1 ORDER BY place, id",
+            "SELECT transaction_id, payee, description FROM transaction_sources \
+             WHERE transaction_id IN (SELECT value FROM json_each(?)) ORDER BY id",
         )
-        .bind(transaction.to_string())
+        .bind(format!("[{}]", ids.join(",")))
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let texts = rows.iter();
-        texts
-            .map(|row| Ok((text_opt(row, "payee")?, text(row, "description")?)))
-            .collect()
+        for row in &rows {
+            if let Some(payment) = payments.get_mut(&text(row, "transaction_id")?) {
+                let text = (text_opt(row, "payee")?, text(row, "description")?);
+                payment.record_texts.push(text);
+            }
+        }
+        Ok(())
     }
 
-    /// Notes that coffer's `link` by name rests on the first of `names`, those its item has
-    /// confirmed, that fits what the bank wrote of the payment, in the order of
-    /// [`Self::bank_texts_of`].
+    /// Notes that coffer's `link` rests on `name`, the one that decided it, or on none.
     ///
     /// # Errors
     ///
-    /// Backend failures.
+    /// Backend failures, including a name for a link that isn't by one.
     pub async fn rest_link_on_name(
         &mut self,
         link: &BillLink,
-        names: &[BillName],
+        name: Option<&BillName>,
     ) -> Result<(), StoreError> {
-        let texts = self.bank_texts_of(link.transaction).await?;
-        let name = texts.iter().find_map(|(payee, description)| {
-            let words = PaymentWords::new(payee.as_deref(), Some(description));
-            BillName::deciding(names, &words)
-        });
         self.set_name_behind_link(link, name.map(super::words_of).as_deref())
             .await
     }

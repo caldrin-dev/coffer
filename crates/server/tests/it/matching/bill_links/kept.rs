@@ -9,7 +9,7 @@ use super::*;
 
 impl Rent {
     /// The bank says that `transaction` is of another amount.
-    async fn becomes(&self, transaction: TransactionId, amount_minor: i64) {
+    pub(super) async fn becomes(&self, transaction: TransactionId, amount_minor: i64) {
         self.corrects(transaction, Some(amount_minor), None).await;
     }
 

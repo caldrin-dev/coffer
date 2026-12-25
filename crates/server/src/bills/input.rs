@@ -191,7 +191,9 @@ pub(super) fn payments(rows: Vec<PaymentRow>, links: &[BillLink]) -> Vec<BillPay
     rows.into_iter()
         .filter(|row| !row.is_a_goals || linked.contains(&row.transaction))
         .filter_map(|row| {
-            let mut words = words(row.payee.as_deref(), &row.description);
+            let others = row.record_texts.iter();
+            let others = others.map(|(payee, text)| words(payee.as_deref(), text));
+            let mut words = words(row.payee.as_deref(), &row.description).beside(others);
             if row.is_typed {
                 words = words.typed();
             }

@@ -85,6 +85,8 @@ pub(super) fn can_be_a_name(word: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PaymentWords {
     words: BTreeSet<String>,
+    /// Those of each other text the bank wrote of the payment.
+    others: Vec<BTreeSet<String>>,
     is_typed: bool,
 }
 
@@ -94,7 +96,20 @@ impl PaymentWords {
         let texts = imported_payee.into_iter().chain(raw_description);
         Self {
             words: texts.flat_map(words_of).collect(),
+            others: Vec::new(),
             is_typed: false,
+        }
+    }
+
+    /// The same words, beside those of the other texts the bank wrote of the payment, as after a
+    /// merge. Those say which name decides ([`BillName::deciding`]), and are no words of the
+    /// payment in anything else.
+    #[must_use]
+    pub fn beside(self, others: impl IntoIterator<Item = Self>) -> Self {
+        let others = others.into_iter().map(|other| other.words);
+        Self {
+            others: others.collect(),
+            ..self
         }
     }
 
@@ -187,12 +202,16 @@ impl BillName {
     }
 
     /// Of `names`, those confirmed for one item, the one that says of `payment` whether its biller
-    /// also sells other things, and so the one that a link by name rests on. Beside a member's name
+    /// also sells other things, and so the one that a link by name rests on. Each may fit any text
+    /// the bank wrote of the payment, and which text that is says nothing. Beside a member's name
     /// an agent's says nothing. Of those that count, one that says all its payments are the bill's
     /// holds, whatever another says.
     #[must_use]
     pub fn deciding<'a>(names: &'a [Self], payment: &PaymentWords) -> Option<&'a Self> {
-        let fitting = names.iter().filter(|name| name.fits(payment));
+        let fitting = names.iter().filter(|name| {
+            let mut others = payment.others.iter();
+            name.fits(payment) || others.any(|words| name.words.is_subset(words))
+        });
         fitting.min_by_key(|name| (!name.is_a_members, name.sells_more))
     }
 
@@ -206,7 +225,7 @@ impl BillName {
         self.sells_more
     }
 
-    /// Whether each of its words is a whole word of the payment's.
+    /// Whether each of its words is a whole word of the payment's, in the text it shows.
     #[must_use]
     pub fn fits(&self, payment: &PaymentWords) -> bool {
         self.words.is_subset(&payment.words)
