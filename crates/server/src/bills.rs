@@ -7,7 +7,7 @@
 //! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
 //! people said of a payment that is merged or deleted, or of an item that is deleted. `standing`
 //! says which links stand once something they rest on changed, and `again` which go because their
-//! payment counts again and their bill was paid meanwhile.
+//! payment counts again and their bill was paid meanwhile. `whose` alone says whose word stands.
 
 mod again;
 mod first;
@@ -17,6 +17,7 @@ pub(crate) mod naming;
 mod said;
 mod standing;
 pub(crate) mod stored;
+pub(crate) mod whose;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;

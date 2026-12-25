@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use coffer_domain::bills::BillName;
+use coffer_domain::bills::{BillName, BillSaid};
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
@@ -17,6 +17,7 @@ use coffer_domain::plan::{
 };
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{Description, SplitInput, TransactionOrigin};
+use coffer_server::ledger::bill_answers::{BillAnswerInput, BillAnswersInput};
 use coffer_server::ledger::bills::BillFilter;
 use coffer_server::ledger::plan_items::PlannedItemPatch;
 use coffer_server::ledger::transactions::TransactionPatch;
@@ -193,6 +194,61 @@ async fn the_bills_after_five_years() {
             "{paid} of 100 bills paid, {listed} listed: {:.1?}, free money: {:.1?}",
             median(lists),
             median(forecasts)
+        );
+    }
+}
+
+/// Answers for a bill, and taking them back, beside 100 bills over five years and 20,000 purchases:
+/// with each bill paid, and with 10 of them never paid. All of it but opening the transaction holds
+/// the write lock, so each time is about how long every other write waits. Last, one item's 60 dates
+/// answered at once.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn answers_after_five_years_of_100_bills() {
+    for paid in [100, 90] {
+        let world = world().await;
+        let checking = account(&world).await;
+        let category = super::category(&world, "Bills").await;
+        let plan = plan(&world, category, 100, false, date(2021, 11, 10)).await;
+        history_of(60, &world, checking.id, paid, 20_000 / 60 + 1).await;
+        let item = *plan.last().unwrap();
+        let answer = |days: &[Date], said| BillAnswersInput {
+            answers: days
+                .iter()
+                .map(|due_on| BillAnswerInput {
+                    due_on: *due_on,
+                    said,
+                })
+                .collect(),
+            ..BillAnswersInput::default()
+        };
+        let (mut answers, mut undone) = (Vec::new(), Vec::new());
+        for _ in 0..5 {
+            let owed = answer(&[date(2026, 9, 5)], BillSaid::StillOwed);
+            let started = Instant::now();
+            let said = world.ledger.answer_bills(&world.alice, item, &owed);
+            said.await.unwrap();
+            answers.push(started.elapsed());
+            let started = Instant::now();
+            let back = world
+                .ledger
+                .undo_bill_answer(&world.alice, item, date(2026, 9, 5));
+            back.await.unwrap();
+            undone.push(started.elapsed());
+        }
+        let every: Vec<Date> = (0..58)
+            .map(|ago| date(2026, 9, 5).checked_sub(ago.months()).unwrap())
+            .collect();
+        let every = answer(&every, BillSaid::StillOwed);
+        let started = Instant::now();
+        let said = world.ledger.answer_bills(&world.alice, item, &every);
+        said.await.unwrap();
+        println!(
+            "{paid} of 100 bills paid: one answer {:.1?}, taken back {:.1?}, 58 dates {:.1?}",
+            median(answers),
+            median(undone),
+            started.elapsed()
         );
     }
 }

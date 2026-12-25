@@ -16,6 +16,8 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use super::input;
+use super::naming::BillsStanding;
+use super::whose::{MembersWords, Speaker};
 use crate::ledger::{LedgerError, PartedBill};
 
 /// Which bills of an item its payments or somebody's word closed. That a payment may be a duplicate,
@@ -143,6 +145,15 @@ impl Standing {
         self.waiting.contains(&link.transaction)
     }
 
+    /// How the bill of `on` stands, if there is one. One that is still to come is open.
+    pub(super) fn state(&self, on: Date) -> Option<BillState> {
+        let state = self.bills.get(&on)?.state;
+        Some(match state {
+            BillState::ToCome => BillState::Open,
+            BillState::Open | BillState::Paid | BillState::Skipped => state,
+        })
+    }
+
     /// What the bill of `on` was paid at if `said` was the answer to it. `None` when it isn't paid.
     fn paid_with(&self, on: Date, said: BillSaid) -> Option<Money> {
         let bill = self.bills.get(&on)?;
@@ -208,17 +219,42 @@ impl PlanBefore {
     /// # Errors
     ///
     /// [`LedgerError::PartsBill`] when a payment that somebody linked would lose its bill or be
-    /// another's, or an answer would be another bill's; storage failures.
+    /// another's, or an answer would be another bill's; [`LedgerError::BillConflict`] when
+    /// `speaker` is an agent and what a member said wouldn't stand as it did; storage failures.
     pub(crate) async fn keep(
         self,
         tx: &mut StoreTx,
         now: Timestamp,
+        speaker: Speaker,
         changes: AuditChanges,
     ) -> Result<AuditChanges, LedgerError> {
-        let item = self.bills.item.id;
-        let after = tx.item_bills(item, self.month).await?;
+        let after = tx.item_bills(self.bills.item.id, self.month).await?;
         let dates = every_date(&after, self.day);
         let places = Places::between((&self.bills, &self.dates), (&after, &dates), self.day);
+        // No link has changed yet, so the item as it was has its bills as they were.
+        let counted = BillsStanding::read(tx, &self.bills, self.day).await?;
+        let words = MembersWords::before(speaker, &self.bills, (&self.standing, &counted));
+        let kept = self.keep_beside(tx, now, (&after, &dates, &places), changes);
+        let changes = kept.await.map_err(|error| words.explain(error))?;
+        if !words.is_empty() {
+            let after = tx.item_bills(self.bills.item.id, self.month).await?;
+            let standing = Standing::read(tx, &after, &dates, self.day).await?;
+            let counted = BillsStanding::read(tx, &after, self.day).await?;
+            let went = |on| places.of(on).unwrap_or(on);
+            words.still_stand(&after, (&standing, &counted), went)?;
+        }
+        Ok(changes)
+    }
+
+    /// Does so with the item as it is `after`, its `dates` then and where each bill went.
+    async fn keep_beside(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+        (after, dates, places): (&ItemBills, &[DueDate], &Places),
+        changes: AuditChanges,
+    ) -> Result<AuditChanges, LedgerError> {
+        let item = after.item.id;
         let links = self.bills.records.payments.iter();
         let links: Vec<BillLink> = links.map(BillPaymentRecord::link).collect();
         let is_parted = |link: &&BillLink| {
@@ -234,7 +270,7 @@ impl PlanBefore {
         let (left, stay): (Vec<_>, Vec<_>) = links
             .into_iter()
             .partition(|link| places.day_is_anothers(link.bill.on));
-        let answers = self.answers(&places)?;
+        let answers = self.answers(places)?;
         let changes = answers.write(tx, changes).await?;
         // Their bill has no day any more, and another bill has the one it had. What they paid is
         // matched anew.
@@ -242,12 +278,12 @@ impl PlanBefore {
             tx.delete_bill_payment(link.transaction, link.bill).await?;
             super::audit(tx, now, "bill.unlink", link).await?;
         }
-        let went = move_links(tx, &stay, &places).await?;
+        let went = move_links(tx, &stay, places).await?;
 
         let before: BTreeMap<Date, &DueDate> =
             self.dates.iter().map(|due| (due.on(), due)).collect();
         let planned: BTreeMap<Date, &DueDate> = dates.iter().map(|due| (due.on(), due)).collect();
-        self.keep_amounts(tx, &places, &answers.replaced, &planned)
+        self.keep_amounts(tx, places, &answers.replaced, &planned)
             .await?;
 
         for link in stay.into_iter().filter(is_coffers) {
@@ -395,6 +431,16 @@ impl Answers<'_> {
                 moved.answer.bill.on = *to;
                 tx.put_bill_answer(&moved).await?;
                 went.push(format!("{said} {to}"));
+            }
+        }
+        // What "still owed" said of payments goes with it, to be taken back with it.
+        if let Some((first, _)) = self.leaving.first() {
+            let item = first.answer.bill.item;
+            for (payment, on) in tx.owed_refusals(item).await? {
+                let mut leaving = self.leaving.iter();
+                if let Some((_, to)) = leaving.find(|(one, _)| one.answer.bill.on == on) {
+                    tx.set_owed_refusal(payment, item, *to).await?;
+                }
             }
         }
         Ok(changes.change("bill_answers", from.join(","), went.join(",")))

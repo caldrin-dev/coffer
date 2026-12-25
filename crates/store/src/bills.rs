@@ -22,6 +22,7 @@ mod left_out;
 mod matching;
 mod naming;
 mod noted;
+mod owed;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 
@@ -482,7 +483,7 @@ impl StoreTx {
              VALUES (?, ?, ?, ?, ?) \
              ON CONFLICT (transaction_id, item_id) DO UPDATE SET \
              said_by_member = excluded.said_by_member, said_by_agent = excluded.said_by_agent, \
-             said_at = excluded.said_at",
+             said_at = excluded.said_at, owed_on = NULL",
         )
         .bind(record.transaction.to_string())
         .bind(record.item.to_string())

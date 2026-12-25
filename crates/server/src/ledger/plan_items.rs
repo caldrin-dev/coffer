@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::identity::{Actor, Via};
+use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{
@@ -35,6 +35,7 @@ use self::patch::{CheckedPatch, Planned};
 use super::settlements::{SettlementView, end_outdated, settlements_value};
 use super::transactions::{Patch, notes};
 use super::{Ledger, LedgerError, audit, complete_created};
+use crate::bills::whose::{About, Speaker};
 use crate::bills::{ItemSaid, PlanBefore};
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
@@ -55,8 +56,6 @@ const TYPE_CHANGED: &str = "a planned item's type never changes";
 const SPENDING_REFUSED: &str = "only a recurring outflow has a spending kind";
 const TOO_MANY: &str = "a household holds at most 500 planned items";
 const GOAL_LINKED: &str = "the goal has linked splits; mark it complete instead";
-const MEMBER_SAID: &str = "a member said something of this item's bills, and an agent can't take \
-     that back: end the item instead, which keeps it";
 const GOAL_LINKED_CURRENCY: &str = "the goal has linked splits in another currency: with links it \
      can only change to the one currency they are all in";
 const SCHEDULE_TEXT_FAILED: &str = "schedule serialization failed";
@@ -591,14 +590,15 @@ impl Ledger {
                     .await?;
             }
         }
+        let speaker = Speaker::of(actor);
         if let Some(before) = before {
-            audited = before.keep(&mut tx, now, audited).await?;
+            audited = before.keep(&mut tx, now, speaker, audited).await?;
         }
         let record = tx.get_planned_item(id, this_month).await?;
         // A settlement was made on what its month then owed and when, so a change to either ends
         // it. It errs toward counting, and the member can settle again.
         let (settlements, ended) =
-            end_outdated(&mut tx, settlements, this_month, &current, &record).await?;
+            end_outdated(&mut tx, speaker, settlements, this_month, &current, &record).await?;
         if !ended.is_empty() {
             audited = audited.unset("settlements", settlements_value(&ended)?);
         }
@@ -659,10 +659,10 @@ impl Ledger {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, GOAL_LINKED));
         }
         let said = ItemSaid::read(&mut tx, id).await?;
-        if matches!(actor.via, Via::Agent { .. }) && said.is_a_members() {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
-        }
         let settlements = tx.settlements_of_item(id).await?;
+        let mut settled = settlements.iter().filter(|one| one.agent.is_none());
+        let settled = settled.next().map(|one| About::Month(one.month));
+        Speaker::of(actor).take_away(said.a_members().or(settled))?;
         let covers = super::covers::release_item(&mut tx, id, this_month).await?;
         tx.delete_planned_item(id).await?;
         let mut changes = said

@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{SqliteConnection, SqliteExecutor};
 
-use crate::bills::settled;
+use crate::bills::{SaidBy, settled};
 use crate::convert::{parsed, parsed_opt, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx, planned_items};
@@ -27,6 +27,16 @@ pub struct SettlementRecord {
     /// The agent token the member acted through; `None` when signed in.
     pub agent: Option<AgentTokenId>,
     pub settled_at: Timestamp,
+}
+
+impl SettlementRecord {
+    #[must_use]
+    pub fn by(&self) -> SaidBy {
+        SaidBy {
+            member: self.member,
+            agent: self.agent,
+        }
+    }
 }
 
 fn from_row(row: &SqliteRow) -> Result<SettlementRecord, StoreError> {

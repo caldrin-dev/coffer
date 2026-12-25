@@ -6,6 +6,7 @@
 
 pub mod accounts;
 mod balances;
+pub mod bill_answers;
 pub mod bill_names;
 pub mod bills;
 pub mod buckets;
@@ -241,6 +242,16 @@ pub enum PartedBill {
     Answer { on: Date },
 }
 
+fn payments_text(payments: &[TransactionId], others: usize) -> String {
+    let payments: Vec<String> = payments.iter().map(ToString::to_string).collect();
+    let payments = payments.join(", ");
+    match others {
+        0 => payments,
+        1 => format!("{payments} and 1 other"),
+        _ => format!("{payments} and {others} others"),
+    }
+}
+
 /// Why a ledger operation failed. Every message is safe to show the
 /// requester: none echoes input.
 #[derive(Debug, thiserror::Error)]
@@ -278,6 +289,32 @@ pub enum LedgerError {
     /// the plan reads every account, so it names the payment.
     #[error("{0}")]
     PartsBill(PartedBill),
+    /// What is said of a bill doesn't fit what was paid or said of it before. Whoever answers for a
+    /// bill reads every account, so the text names the payment and the bills.
+    #[error("{1}")]
+    BillConflict(ProblemCode, String),
+    /// A bill said to be paid another way may have been paid by these payments, the closest in
+    /// amount. Whoever answers for a bill reads every account.
+    #[error(
+        "the bill of {on} may have been paid by {}: say which one paid it in `paid_by`, or that \
+         none did in `not_paid_by`",
+        payments_text(.payments, *.others)
+    )]
+    MayHavePaid {
+        on: Date,
+        payments: Vec<TransactionId>,
+        /// How many more there are than `payments`.
+        others: usize,
+    },
+    /// A bill said to be still owed was closed by a payment that pays bills of the item on other
+    /// dates too: `dates` names the first of them and counts the others.
+    #[error(
+        "a payment of the bill of {on} also pays this item's bills of {dates}, which would be owed \
+         again too: if it isn't this item's payment at all, say so in `not_paid_by`; if it only \
+         didn't pay the bill of {on}, take back what was said of that bill, then say `still_owed` \
+         again"
+    )]
+    PaysOtherBills { on: Date, dates: String },
     /// The caller decided on a version of this transaction that is no longer what it would
     /// read. Named only to a caller who may write to it.
     #[error(
@@ -413,10 +450,13 @@ impl From<LedgerError> for Problem {
                 "Unusual rate",
             )
             .with_detail(message),
-            LedgerError::Conflict(code, _) => {
+            LedgerError::Conflict(code, _) | LedgerError::BillConflict(code, _) => {
                 Self::new(StatusCode::CONFLICT, code, "Conflict").with_detail(message)
             }
-            LedgerError::ChangedSince(_) | LedgerError::PartsBill(_) => {
+            LedgerError::ChangedSince(_)
+            | LedgerError::PartsBill(_)
+            | LedgerError::MayHavePaid { .. }
+            | LedgerError::PaysOtherBills { .. } => {
                 Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
                     .with_detail(message)
             }

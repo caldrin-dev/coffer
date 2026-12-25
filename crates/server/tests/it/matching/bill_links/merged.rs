@@ -91,6 +91,13 @@ async fn bill(world: &World) -> PlannedItemId {
     item
 }
 
+/// Two records of one payment and the bill of 9 October that the second pays:
+/// `(filed, paying, item)`.
+pub(super) async fn two_and_a_bill(world: &World) -> (TransactionId, TransactionId, PlannedItemId) {
+    let (filed, paying) = two(world, -1_250).await;
+    (filed, paying, bill(world).await)
+}
+
 /// Two banks' records. The one of the 1st, of `other_minor`, is filed as clothes, and the one of
 /// the 10th pays the bill: `(filed, paying)`.
 async fn two(world: &World, other_minor: i64) -> (TransactionId, TransactionId) {
