@@ -9,6 +9,7 @@ use jiff::SignedDuration;
 
 use super::super::kept::category;
 use super::super::{World, file, world};
+use super::Story;
 
 /// A link: its payment, the bill's item, what it pays and on what basis.
 type Link = (TransactionId, PlannedItemId, i64, &'static str);
@@ -45,7 +46,9 @@ pub(super) async fn links(world: &World) -> BTreeSet<Link> {
 /// design §7), so one corrected meanwhile keeps the link of before, which then counts for nothing.
 ///
 /// Nor does such a link count beside another payment of the bill, if its purchase is one of those
-/// `parted`: merged with another it showed less for a time, and the rest of the bill was open.
+/// `parted`: merged with another it showed less for a time, and the rest of the bill was open. It
+/// counts as soon as no question about the purchase is open, and each history ends by answering
+/// all that are ([`Story::answer_all`]).
 async fn assert_paid_once(world: &World, owed: &Owed, parted: &BTreeSet<TransactionId>) {
     let mut paid: BTreeMap<PlannedItemId, Vec<i64>> = BTreeMap::new();
     for (payment, item, pays, _) in links(world).await {
@@ -105,6 +108,28 @@ async fn a_link_follows_a_correction_once_no_question_is_left() {
     told.unwrap();
     assert_eq!(links(&world).await, pays(1_260));
     check(&world, &owed, &BTreeSet::new()).await;
+}
+
+impl Story<'_> {
+    /// The person says of every question still open that the two are two purchases.
+    pub(super) async fn answer_all(&self) {
+        let ledger = &self.world.server.ledger;
+        // An answer about one entered by hand may ask about the next nearest.
+        for _ in 0..50 {
+            let mut asked = Vec::new();
+            for card in [0, 1] {
+                let all = self.with_entered(card).await.into_values();
+                asked.extend(all.filter(|one| !one.duplicate_candidates.is_empty()));
+            }
+            let Some(one) = asked.first() else {
+                return;
+            };
+            let others = &one.duplicate_candidates;
+            let told = ledger.dismiss_duplicate(&self.world.alice, one.id, others);
+            told.await.unwrap();
+        }
+        panic!("the questions never end");
+    }
 }
 
 /// What seeds 82 and 101 came to: the same, but a file answers the question by listing the two. So

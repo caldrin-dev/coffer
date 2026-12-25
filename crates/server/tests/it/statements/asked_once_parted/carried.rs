@@ -23,7 +23,7 @@ impl World {
         (account, [twelve, fourteen, sixteen])
     }
 
-    async fn dismiss_with(&self, one: TransactionId, other: TransactionId) {
+    pub(super) async fn dismiss_with(&self, one: TransactionId, other: TransactionId) {
         let (one, other) = (one.max(other), one.min(other));
         let ledger = &self.server.ledger;
         let told = ledger

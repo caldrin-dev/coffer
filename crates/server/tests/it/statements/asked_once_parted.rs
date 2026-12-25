@@ -2,6 +2,7 @@
 //! resembles, unless a file or a person tells them apart (the statement import design, §5.4).
 
 mod carried;
+mod noted;
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use jiff::civil::date;

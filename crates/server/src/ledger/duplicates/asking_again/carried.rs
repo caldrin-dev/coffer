@@ -6,9 +6,9 @@
 //! records it was given about and no others, so one that a merge brought along says nothing of
 //! what else the purchase holds. What a bank listed at overlapping times says nothing either
 //! (M8): only one answer that lists both does.
-
 //!
-//! A question that a merge ended without an answer is one of them, by what it was about then.
+//! A question that a merge ended without an answer is one of them, by what it was about then. It
+//! isn't asked again while a merge of the two would be refused: no answer could settle it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -20,6 +20,7 @@ use coffer_store::{
 };
 
 use super::{Distance, Look, Looking, distance};
+use crate::canonical::side_by_side::{Question, reported_as_two};
 use crate::sync::statements::{Pair, may_have_been_asked, pair};
 
 /// Something that was said of a purchase: by a record of it, or by the person who entered it.
@@ -310,6 +311,12 @@ impl Looking {
             if let Some(before) = question.before
                 && (is_open || goes)
             {
+                // Who answers that the two are one has to be able to merge them.
+                let about = if is_open { left } else { taken };
+                let (its, others) = (&about.sources, &other.sources);
+                if reported_as_two(tx, its, others, &[], Question::Asked).await? {
+                    continue;
+                }
                 carried.again.push(before.id);
             }
             if goes && !carried.moves.contains(&id) {

@@ -655,6 +655,10 @@ async fn live(seed: u64) -> Happened {
         }
     }
 
+    // Once every question is answered no link waits, so none is excused any more.
+    story.answer_all().await;
+    plan::check(&world, &story.owed, &BTreeSet::new()).await;
+
     // A card that the bank feeds takes none of them.
     let fed = account(&world, "USD").await;
     let bound = world.server.sync.bind(&world.alice, story.bank, fed).await;

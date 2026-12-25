@@ -93,12 +93,12 @@ pub use connections::{
     UnknownConnectionStatus,
 };
 pub use covers::CoverRecord;
+pub use ended_questions::{EndedQuestion, EndedSide};
 pub use error::StoreError;
 pub use forecast::{
     BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalSpent, GoalsUsed,
     LooseEndsRow, MonthsToRead, NewerSpendingRow, SpentTransactionRow,
 };
-pub use ended_questions::{EndedQuestion, EndedSide};
 pub use found::{Form, FoundDatabase};
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
@@ -324,7 +324,7 @@ impl Store {
     /// ignored, to plant a value the schema would refuse. Tests use it to
     /// prove that such a value cannot break a read. Checks are turned back
     /// on before the connection returns to the pool; if that fails, the
-    /// connection is closed instead.
+    /// connection is closed instead. How many rows it changed.
     ///
     /// # Errors
     ///
@@ -334,7 +334,7 @@ impl Store {
         &self,
         sql: &'static str,
         bind: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<u64, StoreError> {
         let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
         sqlx::query("PRAGMA ignore_check_constraints = ON")
             .execute(&mut *conn)
@@ -347,9 +347,9 @@ impl Store {
         if restored.is_err() {
             conn.close_on_drop();
         }
-        result.map_err(StoreError::from_sqlx)?;
+        let changed = result.map_err(StoreError::from_sqlx)?.rows_affected();
         restored.map_err(StoreError::from_sqlx)?;
-        Ok(())
+        Ok(changed)
     }
 }
 

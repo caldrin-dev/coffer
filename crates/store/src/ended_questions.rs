@@ -10,8 +10,7 @@ use crate::{StoreError, StoreTx, TransactionRecord};
 
 /// `WHERE true` as in [`StoreTx::ask_by_hand`]. What a person entered of one that holds a bank's
 /// record since is a row of its own.
-const NOTE_OTHER_SIDES: &str =
-    "INSERT INTO questions_merges_ended (question_id, side, transaction_id, source_id) \
+const NOTE_OTHER_SIDES: &str = "INSERT INTO questions_merges_ended (question_id, side, transaction_id, source_id) \
     SELECT ended.value ->> 0, 2, t.id, s.id FROM json_each(?1) ended \
     CROSS JOIN transactions t ON t.id = ended.value ->> 1 \
     LEFT JOIN transaction_sources s ON s.transaction_id = t.id \
@@ -56,9 +55,20 @@ pub struct EndedQuestion {
     pub sides: [EndedSide; 2],
 }
 
+impl EndedQuestion {
+    /// Whether all that it was about is in these two now, each side in one of them: an answer
+    /// about the two answers it.
+    fn is_between(&self, one: TransactionId, other: TransactionId) -> bool {
+        let [a, b] = self.sides.each_ref().map(|side| &side.places);
+        let only = |places: &HashSet<_>, id| places.len() == 1 && places.contains(&id);
+        (only(a, one) && only(b, other)) || (only(a, other) && only(b, one))
+    }
+}
+
 impl StoreTx {
     /// Remembers the questions that a merge just ended: each about `one`, a transaction as it was
-    /// before the merge, and one of the `others` beside it, which it left as they were.
+    /// before the merge, and one of the `others` beside it, which it left as they were. Of `gone`,
+    /// the one merged away, only the records can be taken out again.
     ///
     /// # Errors
     ///
@@ -66,17 +76,21 @@ impl StoreTx {
     pub async fn note_ended_questions(
         &mut self,
         ended: &[(&TransactionRecord, Vec<TransactionId>)],
+        gone: TransactionId,
     ) -> Result<(), StoreError> {
         let mut questions = Vec::new();
         let mut own = Vec::new();
         for (one, others) in ended {
+            let mut held: Vec<_> = one.sources.iter().map(|its| Some(its.id)).collect();
+            if one.id != gone && (one.entered_by_hand || held.is_empty()) {
+                held.push(None);
+            }
+            if held.is_empty() {
+                continue;
+            }
             for other in others {
                 let id = EndedQuestionId::new().to_string();
-                let mut held: Vec<_> = one.sources.iter().map(|its| Some(its.id)).collect();
-                if one.entered_by_hand || held.is_empty() {
-                    held.push(None);
-                }
-                let rows = held.into_iter().map(|record| {
+                let rows = held.iter().map(|record| {
                     let record = record.map(|record| record.to_string());
                     (id.clone(), one.id.to_string(), record)
                 });
@@ -138,7 +152,22 @@ impl StoreTx {
             .collect())
     }
 
-    /// Forgets `questions`, which are asked again.
+    /// Forgets the questions about each of `pairs`: someone just said that the two are two.
+    pub(crate) async fn answer_ended_questions(
+        &mut self,
+        pairs: &[(TransactionId, TransactionId)],
+    ) -> Result<(), StoreError> {
+        let ones: Vec<TransactionId> = pairs.iter().map(|(one, _)| *one).collect();
+        let mut answered = self.ended_questions(&ones).await?;
+        answered.retain(|question| {
+            let mut pairs = pairs.iter();
+            pairs.any(|(one, other)| question.is_between(*one, *other))
+        });
+        let answered: Vec<EndedQuestionId> = answered.iter().map(|one| one.id).collect();
+        self.forget_ended_questions(&answered).await
+    }
+
+    /// Forgets `questions`, which are asked again or answered.
     ///
     /// # Errors
     ///

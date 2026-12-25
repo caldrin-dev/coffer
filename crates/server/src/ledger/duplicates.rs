@@ -385,7 +385,7 @@ pub(crate) async fn absorb(
         let others = others.filter(|other| ![target.id, duplicate.id].contains(other));
         (one, others.collect())
     });
-    tx.note_ended_questions(&ended).await?;
+    tx.note_ended_questions(&ended, duplicate.id).await?;
     Ok(())
 }
 

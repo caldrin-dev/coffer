@@ -131,6 +131,7 @@ impl StoreTx {
         for (one, other) in &pairs {
             self.stay_parted(*one, *other).await?;
         }
+        self.answer_ended_questions(&pairs).await?;
         let told = self.kept_apart(account, &[]).await?.into_iter();
         let told = told.filter(|side| side.stands);
         // Each is there from both sides.
