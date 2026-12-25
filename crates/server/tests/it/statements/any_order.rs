@@ -37,7 +37,7 @@ use jiff::civil::{Date, date};
 use self::bank::{Card, Chance, Listed, Purchases, Says, recorded, row, says, showing};
 use self::happened::Happened;
 use self::noted::{Noted, numbered};
-use self::questions::{assert_asked, questions};
+use self::questions::{asked_again, assert_asked, questions};
 use super::guards::{BANK_FEEDS, account, bank_account, conflict};
 use super::kept::{category, part};
 use super::{LAYOUT, STORE, World, counts, file, new_card, world};
@@ -426,7 +426,17 @@ impl Story<'_> {
     ) -> bool {
         let its = &self.cards[card];
         let (look, other_look) = (says(one), says(other));
+        // One that the bank corrected twice between two files may look like nothing that was
+        // there, and a file has no reason to list what cleared on another day (§5).
+        let files = self.noted.files(card, false);
+        let listing = |look: &Says| -> Vec<&Listed> {
+            let its = files.iter().map(|file| &file.listed);
+            its.filter(|listed| listed.iter().any(|(_, says)| says == look))
+                .collect()
+        };
+        let resemble = asked_again(&look, &listing(&look), &other_look, &listing(&other_look));
         look != other_look
+            && resemble
             && (its.corrected(&look, &other_look) || its.corrected(&other_look, &look))
             && !self.noted.are_apart(one, other)
             && !self.noted.lists_both(true, one, other)

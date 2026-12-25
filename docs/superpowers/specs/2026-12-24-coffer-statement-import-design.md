@@ -291,6 +291,14 @@ For each purchase with a record that this import lists and no other does, the fi
     happens.
 - **An answer that two purchases are apart doesn't keep one of them.** It goes with the purchase, and the same file later
   asks again.
+- **One gap is accepted.** B {12.00, 14.40} is undone with a note on each purchase, so nothing is asked, and only then A
+  {12.00} and C {14.40} are shared. Both lines are there already, so nothing is asked then either. Both were lines of one
+  file: if the files say the truth, nothing counts twice.
+- **Orders do as at an unbinding** (order links design §2). A person's, or their word that there is none, keep the purchase.
+  An agent's go with a purchase that nobody else worked on, and its `transaction.delete` entry says which. A purchase given
+  back keeps its orders. The `plan` has the orders of each purchase, which its revision leaves out.
+- **A deletion by hand that moves a line of another file says so** in its audit entry: `lines_moved`, how many, and
+  `lines_moved_in`, the imports.
 - **A closed account's imports can be undone,** as its purchases can be deleted.
 - A line asked about with 8 purchases that all go isn't asked about a ninth: nothing works out again what a line resembles, but for two that the undone file listed both.
 
