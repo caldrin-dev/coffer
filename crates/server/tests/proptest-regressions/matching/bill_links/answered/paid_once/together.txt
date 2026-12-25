@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 64190166ad8cfba12e40b9a62b4da90d1314489f74bbe0b565e608cbe0b35ffa # shrinks to turns = [Asks(Request { by_agent: false, answers: [Some("still_owed"), None, None], payments: [Nothing, Refused, Nothing, Nothing, Nothing] })]

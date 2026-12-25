@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use coffer_domain::bills::{
-    Bill, BillId, BillLink, BillSaid, BillState, LinkBasis, NotLinked, WhyNotCounted,
+    Bill, BillId, BillLink, BillSaid, BillState, Bills, LinkBasis, NotLinked, WhyNotCounted,
 };
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
@@ -340,6 +340,43 @@ pub struct BillPage {
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
     pub next: Option<String>,
+}
+
+/// One planned item and the bills that a request was about, each as the list of bills shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ItemBillsView {
+    /// The item, with the `revision` it has now.
+    pub plan_item: BilledItemView,
+    /// The item's bills of the dates that the request named, and every other bill, of any planned
+    /// item, whose state or payments it changed. By planned item, and then by date.
+    pub bills: Vec<BillView>,
+}
+
+/// `item` as `stored` has it, with its bills of the `named` dates and every bill whose state or
+/// payments aren't those of `before`, if anything was written since.
+pub(super) fn item_as_shown(
+    stored: &StoredBills,
+    item: PlannedItemId,
+    named: &BTreeSet<Date>,
+    before: Option<&Bills>,
+) -> Result<ItemBillsView, LedgerError> {
+    let shown = Shown::new(stored);
+    let is_changed = |bill: &Bill| {
+        before.is_some_and(|before| {
+            before.get(bill.id).is_none_or(|was| {
+                let is_as_it_was = was.state == bill.state && was.payments == bill.payments;
+                !is_as_it_was
+            })
+        })
+    };
+    let bills = stored.bills.iter().filter(|bill| {
+        let is_named = bill.id.item == item && named.contains(&bill.id.on);
+        is_named || is_changed(bill)
+    });
+    Ok(ItemBillsView {
+        plan_item: shown.item(item)?,
+        bills: bills.map(|bill| shown.bill(bill)).collect(),
+    })
 }
 
 /// Which bills to list.

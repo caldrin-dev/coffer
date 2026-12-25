@@ -64,7 +64,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
-  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
+  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/whose.rs` whose word stands, the one place every write that a member's word can be in the way of asks, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
   or deleted, `bills/stored.rs` the bills as the stored links and answers say, for whoever reads them (no calculation does before step 9 of the design), without coffer's own links to dates that are gone, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
@@ -74,8 +74,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
-  answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, and in
-  `bills/pauses.rs` the months an item was paused through), the household settings (with the
+  answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, in
+  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
@@ -160,7 +160,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

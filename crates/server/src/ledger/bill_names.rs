@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{BillName, BillNameError, CommonWord};
+use coffer_domain::bills::{BillName, BillNameError, BillSaid, CommonWord};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId};
 use coffer_domain::money::Money;
@@ -26,6 +26,7 @@ use utoipa::ToSchema;
 
 use super::{Ledger, LedgerError, audit, digest_of};
 use crate::bills::naming::{BillsStanding, WordsRead, is_approximate, is_bill, write_mark};
+use crate::bills::whose::{About, Speaker};
 use crate::http::problem::ProblemCode;
 use crate::tasks::Place;
 
@@ -742,7 +743,17 @@ impl Ledger {
                 let opened = opened.map(|due_on| OpenedBill { item, due_on });
                 result.opens.extend(opened);
                 if changed.is_marked {
-                    let closed = after.closed_since(&changed.before).into_iter();
+                    let closed = after.closed_since(&changed.before);
+                    // A mark says nothing of a bill that a member said is still owed.
+                    let owed = bills.records.answers.iter();
+                    let owed = owed.filter(|one| one.answer.said == BillSaid::StillOwed);
+                    for one in owed {
+                        let on = one.answer.bill.on;
+                        if closed.iter().any(|(due_on, _)| *due_on == on) {
+                            Speaker::of(actor).stand_above(one.by, About::Bill(on))?;
+                        }
+                    }
+                    let closed = closed.into_iter();
                     let closed = closed.map(|(due_on, frees)| ClosedByMark {
                         item,
                         due_on,
