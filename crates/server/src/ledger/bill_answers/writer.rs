@@ -17,7 +17,7 @@ use jiff::civil::Date;
 
 use super::BillAnswerInput;
 use super::links::Links;
-use super::outcome::{Outcome, is_closed_by_payments};
+use super::outcome::{Outcome, SaidPaid, is_closed_by_payments};
 use super::written::Written;
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::{About, Speaker};
@@ -35,8 +35,8 @@ pub(super) struct Writer<'a> {
     pub(super) were_paid: BTreeSet<Date>,
     /// Those of which it was said by then that a part was all of it.
     were_whole: BTreeSet<Date>,
-    /// What each payment pays that this request linked, or linked for another amount.
-    pub(super) made: BTreeMap<BillId, BTreeMap<TransactionId, i64>>,
+    /// What this request says that each payment paid.
+    pub(super) made: BTreeMap<BillId, BTreeMap<TransactionId, SaidPaid>>,
     pub(super) answers: BTreeMap<Date, BillAnswerRecord>,
     pub(super) refusals: BTreeMap<TransactionId, BillRefusalRecord>,
     /// Those of the refusals that "still owed" made, each with the date it was said of.

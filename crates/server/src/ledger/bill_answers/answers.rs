@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use coffer_domain::bills::{Bill, BillSaid, EARLY_DAYS};
+use coffer_domain::bills::{Bill, BillSaid, EARLY_DAYS, Weight};
 use coffer_domain::ids::TransactionId;
 use coffer_domain::plan::CalendarMonth;
 use coffer_store::{BillPaymentRecord, BillRefusalRecord, SaidBy};
@@ -15,23 +15,36 @@ use super::outcome::is_closed_by_payments;
 use super::refused::a_few;
 use super::writer::Writer;
 use super::{BillAnswerInput, NO_BILL};
+use crate::bills::stored::StoredBills;
 use crate::bills::whose::About;
 use crate::ledger::LedgerError;
 
 impl Writer<'_> {
-    /// Makes theirs the links that count for the bill of `on`, which a member says were all of it.
-    /// So no agent takes one off, moves it or makes it less, for whichever item, and coffer doesn't
-    /// judge it again. Taking the answer back takes them back, and coffer matches the payments anew.
-    async fn vouch_for_links(&mut self, on: Date) -> Result<(), LedgerError> {
+    /// Makes theirs the links that count for each bill of which a member says in `asked` that they
+    /// were all of it, and says whether there was one to take over. `stored` is as the payments were
+    /// matched last, so those that coffer linked for this very request are among them. So no agent
+    /// takes one off, moves it or makes it less, for whichever item, and coffer doesn't judge it
+    /// again. Taking the answer back takes them back, and coffer matches the payments anew.
+    pub(super) async fn vouch_for_links(
+        &mut self,
+        asked: &[BillAnswerInput],
+        stored: &StoredBills,
+    ) -> Result<bool, LedgerError> {
         if !self.speaker.is_member() {
-            return Ok(());
+            return Ok(false);
         }
-        for link in self.links.paying(self.bill(on)) {
-            if person(&link).is_none_or(|by| self.speaker.takes_over(by)) {
-                self.take_over(link).await?;
-            }
+        let whole = asked.iter().filter(|one| one.said == BillSaid::PaidInFull);
+        let bills = whole.filter_map(|one| stored.bills.get(self.bill(one.due_on)));
+        let links = bills.flat_map(|bill| &bill.payments);
+        let others = links.filter(|link| link.basis.weight() < Weight::Member);
+        let others: BTreeSet<_> = others.map(|link| (link.transaction, link.bill)).collect();
+        let records = stored.links();
+        let records = records.filter(|one| others.contains(&(one.transaction, one.bill)));
+        let records: Vec<BillPaymentRecord> = records.copied().collect();
+        for link in &records {
+            self.take_over(*link).await?;
         }
-        Ok(())
+        Ok(!records.is_empty())
     }
 
     /// Makes theirs what agents refused of the payments that could pay the bill of `on`, which a
@@ -166,7 +179,6 @@ impl Writer<'_> {
                 }
                 self.vouch_for_refusals(on).await?;
             }
-            BillSaid::PaidInFull => self.vouch_for_links(on).await?,
             BillSaid::PaidAnotherWay => {
                 let may_be = &bill.may_be_paid_by;
                 if !may_be.shown.is_empty() && !is_closed_by_payments(bill, None) {
@@ -177,7 +189,8 @@ impl Writer<'_> {
                     });
                 }
             }
-            BillSaid::Skipped => {}
+            // The links that were all of it are taken over once the payments are matched.
+            BillSaid::PaidInFull | BillSaid::Skipped => {}
         }
         if self.answers.contains_key(&on) {
             return Ok(());

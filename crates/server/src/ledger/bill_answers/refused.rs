@@ -64,12 +64,19 @@ pub(super) fn not_as_said(on: Date, said: &str) -> LedgerError {
     ))
 }
 
-/// `payment` wouldn't pay the bill of `on` as much as is said.
-pub(super) fn not_paid_by(payment: TransactionId, on: Date) -> LedgerError {
-    conflict(format!(
-        "payment {payment} wouldn't pay that much of the bill of {on}: read the item's bills \
-         again, and send at most what is left of the payment in `minor_units`"
-    ))
+/// `payment` pays only `pays` of the bill of `on`, or nothing, and not what is said.
+pub(super) fn not_paid_by(payment: TransactionId, on: Date, pays: Option<i64>) -> LedgerError {
+    conflict(match pays {
+        Some(pays) => format!(
+            "payment {payment} pays {pays} minor units of the bill of {on}, and not what you say: \
+             read the item's bills again, and send at most what is left of the payment in \
+             `minor_units`"
+        ),
+        None => format!(
+            "payment {payment} pays nothing of the bill of {on}, as other bills have all of it: \
+             read them again, and first take back what was said of those that it didn't pay"
+        ),
+    })
 }
 
 /// `others` have so much of `payment` that only `rest` is left.

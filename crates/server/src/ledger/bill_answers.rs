@@ -18,7 +18,7 @@ mod written;
 
 use std::collections::BTreeSet;
 
-use coffer_domain::bills::{BillSaid, Bills};
+use coffer_domain::bills::BillSaid;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -33,7 +33,7 @@ use super::{Ledger, LedgerError, audit};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
-use outcome::Outcome;
+use outcome::ClosedByMembers;
 use writer::Writer;
 
 /// The most that one request says.
@@ -206,8 +206,10 @@ impl Ledger {
             return Err(conflict(CHANGED));
         }
 
+        let speaker = Speaker::of(actor);
+        let closed = ClosedByMembers::new(speaker, &stored);
         let found = (&stored, records);
-        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, found).await?;
+        let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
         writer.write_payments(asked, &stored, today).await?;
         let new = writer.clear_answers(&asked.answers).await?;
         let mut before = None;
@@ -224,16 +226,33 @@ impl Ledger {
             let bill = bill.ok_or(LedgerError::Invalid(NO_BILL))?;
             writer.answer(one, bill).await?;
         }
-        let (written, outcome) = writer.done(&asked.answers);
-        if written.is_empty() {
-            outcome.check(&stored.bills)?;
-            return Ok(shown);
+        // Whose a link is can change what its payment pays of other bills, so whatever is taken over
+        // is matched again. Each round leaves fewer links to take over.
+        let mut is_new = !writer.written.is_empty();
+        loop {
+            if is_new {
+                writer.tx.match_bills().await?;
+                let (last, now) = stored.again(writer.tx, month).await?;
+                before.get_or_insert(last);
+                stored = now;
+            }
+            is_new = writer.vouch_for_links(&asked.answers, &stored).await?;
+            if !is_new {
+                break;
+            }
         }
+        let (written, outcome) = writer.done(&asked.answers);
+        closed.check(&stored.bills)?;
+        outcome.check(&stored.bills)?;
+        let Some(before) = before else {
+            return Ok(shown);
+        };
         let action = "bills.answer";
         let changes = written.changes();
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
-        let read = (stored, before);
-        matched(tx, item, &named, read, month, Some(&outcome)).await
+        let shown = item_as_shown(&stored, item, &named, Some(&before))?;
+        tx.commit().await?;
+        Ok(shown)
     }
 
     /// Takes back what was said of `item`'s bill of `on`, and has its payments matched again. With
@@ -259,8 +278,10 @@ impl Ledger {
         let month = month_of(today)?;
         let (stored, records) = read(&mut tx, item, today, month).await?;
         let named = BTreeSet::from([on]);
+        let speaker = Speaker::of(actor);
+        let closed = ClosedByMembers::new(speaker, &stored);
         let found = (&stored, records);
-        let mut writer = Writer::new(&mut tx, item, Speaker::of(actor), now, found).await?;
+        let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
         writer.take_back(on).await?;
         let written = writer.written;
         if written.is_empty() {
@@ -269,29 +290,11 @@ impl Ledger {
         let action = "bills.take_back";
         let changes = written.changes();
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
-        matched(tx, item, &named, (stored, None), month, None).await
+        tx.match_bills().await?;
+        let (before, stored) = stored.again(&mut tx, month).await?;
+        closed.check(&stored.bills)?;
+        let shown = item_as_shown(&stored, item, &named, Some(&before))?;
+        tx.commit().await?;
+        Ok(shown)
     }
-}
-
-/// Matches the payments again, and gives the item as it is once that is committed, with its bills
-/// of the `named` dates and every bill that became something else. `stored` is the bills as they
-/// were read last, and `before` as the request found them, unless that is the same. Nothing is
-/// committed if the bills aren't as `outcome` says.
-async fn matched(
-    mut tx: StoreTx,
-    item: PlannedItemId,
-    named: &BTreeSet<Date>,
-    (stored, before): (StoredBills, Option<Bills>),
-    month: CalendarMonth,
-    outcome: Option<&Outcome<'_>>,
-) -> Result<ItemBillsView, LedgerError> {
-    tx.match_bills().await?;
-    let (last, stored) = stored.again(&mut tx, month).await?;
-    if let Some(outcome) = outcome {
-        outcome.check(&stored.bills)?;
-    }
-    let before = before.unwrap_or(last);
-    let shown = item_as_shown(&stored, item, named, Some(&before))?;
-    tx.commit().await?;
-    Ok(shown)
 }

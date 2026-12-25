@@ -282,7 +282,9 @@ listed with a way to undo it, and a member's word stands above theirs:
 - An agent can't change or take back a member's own answer, link or refusal: 409 `answered_by_member`, which names what is in the way. So is
   settling a month against any answer of a member's in it, "still owed" and "that was all of it" included, and taking back the month a member settled.
 - **What a member's answer rests on is theirs too.** "That was all of it" makes theirs the links that count on the bill, coffer's and an
-  agent's: no agent refuses one, moves it or makes it less, for whichever item, and nothing has coffer judge it again. "Still owed" makes
+  agent's: no agent refuses one, moves it or makes it less, for whichever item, and nothing has coffer judge it again. So is a
+  payment that coffer links as the same request is matched. One that coffer links to the bill later, once hers count no more, stays coffer's, and goes if hers count again. Whoever made
+  it, no agent's answer, nor taking one back, opens a bill that a member closed so: a 409 `answered_by_member`. "Still owed" makes
   theirs what agents refused of the payments that could pay the bill, those from 7 days before it on. Taking the answer back
   takes these back with it, and coffer matches again.
 - **A member who settles a month says their newest word about it.** It becomes theirs, the settlement and its answers, even if an agent had said
@@ -321,7 +323,8 @@ can't read the forecast.
   What an answer does to payments is decided from the bill as the request found it, and once all is written and matched, each bill answered is held against its answer: "that was all of it" is paid by a payment
   that counts, "skipped" and "paid another way" are closed by that word, "still owed" is open, with nothing paid if payments had closed it, and each payment linked pays what was said. If one isn't so, as when coffer would have
   another payment pay a bill said to be owed, it is a 409 that says why, and nothing is written.
-  Whoever confirms a link that counts, coffer's own too, makes it theirs, and nothing else changes: no other link and no answer of the bill, also on one marked approximate since. Each 409 names at most 5 bills, dates or payments and counts the others.
+  Whoever confirms a link that counts, coffer's own too, makes it theirs, and nothing else changes: no other link and no answer of the bill, also on one marked approximate since.
+  An amount sent with it has to be what the payment pays now: 800 that the bank made 600 since is a 409 that says 600. Each 409 names at most 5 bills, dates or payments and counts the others.
   No answer but "still owed" is given to a bill that payments closed. What is said already writes nothing, unless a member says themselves what an agent said: it is then theirs, with the refusals that "still owed" made, so no agent takes those back.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
 - "Still owed" of a bill whose payment pays other dates of the item too is a 409 that names those dates, as they would open in silence: refuse the

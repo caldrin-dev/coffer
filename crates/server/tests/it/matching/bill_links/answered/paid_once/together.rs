@@ -223,6 +223,103 @@ async fn confirming_coffers_link_leaves_the_others_of_the_bill() {
     }
 }
 
+/// What an agent sends is refused because a member's word is in the way, and nothing is written.
+async fn is_the_members(rent: &Rent, body: Value, case: &str) {
+    let agent = &rent.world.admin;
+    let before = (rent.list_read_by(agent).await, rent.stored().await);
+    let (status, problem) = rent.sends(agent, body).await;
+    assert_eq!(status, 409, "{case}");
+    assert_eq!(problem["code"], "answered_by_member", "{case}");
+    let after = (rent.list_read_by(agent).await, rent.stored().await);
+    assert!(after == before, "{case}: something was written");
+}
+
+/// An agent refused the 800 of the bill. Alice says at once that they may pay again and that they
+/// were all of it: the link that coffer then makes is hers.
+#[tokio::test]
+async fn a_payment_matched_as_a_member_says_all_of_it_is_the_members() {
+    let rent = rent().await;
+    rent.confirm_name().await;
+    let paid = rent.pay("2026-11-06", 800).await;
+    let refuses = json!({"not_paid_by": [paid]});
+    let refused = rent.sends(&rent.world.admin, refuses.clone()).await;
+    assert_eq!(refused.0, 200);
+    let phone = rent.phone().await;
+
+    let body = with(
+        answer(NOVEMBER, "paid_in_full"),
+        json!({"may_pay_again": [paid]}),
+    );
+    let (status, said) = rent.sends(&phone, body).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(said["bills"][0], rent.bill_on(NOVEMBER).await);
+    assert_eq!(rent.links().await, one(NOVEMBER, 800, "member"));
+    is_the_members(&rent, refuses, "refused").await;
+    assert_eq!(rent.bill_on(NOVEMBER).await["state"], "paid");
+}
+
+/// Alice said that 800 were all of it, and they turn out to be a transfer. coffer links 900 by
+/// itself, which closes the bill by her word. No agent opens it by taking the 900 off, for this item
+/// or another. The link stays coffer's: it goes by itself if the 800 count again.
+#[tokio::test]
+async fn no_agent_opens_a_members_bill_that_coffer_found_a_payment_for() {
+    let mut rent = rent().await;
+    rent.confirm_name().await;
+    let first = rent.pay("2026-11-06", 800).await;
+    let phone = rent.phone().await;
+    let all = rent.sends(&phone, answer(NOVEMBER, "paid_in_full")).await;
+    assert_eq!(all.0, 200);
+    let savings = rent.world.funded("Savings", 1_000).await;
+    rent.mark_transfer(first, savings, 800).await;
+    assert_eq!(rent.bill_on(NOVEMBER).await["state"], "open");
+    let second = rent.pay("2026-11-08", 900).await;
+    assert_eq!(rent.payments_on(NOVEMBER).await, [(second, 900)]);
+    assert_eq!(rent.bill_on(NOVEMBER).await["state"], "paid");
+    assert_eq!(rent.bill_on(NOVEMBER).await["payments"][0]["basis"], "name");
+
+    let refuses = json!({"not_paid_by": [second]});
+    is_the_members(&rent, refuses.clone(), "refused").await;
+    is_the_members(&rent, paid_by(DECEMBER, second), "another date").await;
+    let storage = outflow("Storage", 900, rent.category, &monthly(NOVEMBER));
+    let storage = rent.world.item(&storage).await;
+    let own = std::mem::replace(&mut rent.item, storage);
+    is_the_members(&rent, paid_by(NOVEMBER, second), "another item").await;
+    rent.item = own;
+
+    // An agent that made the link its own first can't either, and Alice can.
+    let confirmed = rent.sends(&rent.world.admin, paid_by(NOVEMBER, second));
+    assert_eq!(confirmed.await.0, 200);
+    is_the_members(&rent, refuses.clone(), "its own").await;
+    assert_eq!(rent.sends(&phone, refuses).await.0, 200);
+    assert_eq!(rent.bill_on(NOVEMBER).await["state"], "open");
+}
+
+/// An agent linked 800, which closed the bill while it was approximate, and the bank made it 600
+/// since. Nobody confirms 800 any more, and whoever is told so and sends 600 leaves the bill paid.
+#[tokio::test]
+async fn a_payment_is_confirmed_for_what_it_pays_now() {
+    let rent = rent().await;
+    rent.is_approximate(true).await;
+    let paid = rent.pay("2026-11-06", 800).await;
+    let linked = rent.sends(&rent.world.admin, paid_by(NOVEMBER, paid));
+    assert_eq!(linked.await.0, 200);
+    rent.is_approximate(false).await;
+    rent.becomes(paid, -600).await;
+    assert_eq!(rent.payments_on(NOVEMBER).await, [(paid, 600)]);
+    let phone = rent.phone().await;
+
+    let confirms = part(NOVEMBER, paid, 800);
+    for token in [&phone, &rent.world.admin] {
+        is_refused(&rent, token, confirms.clone(), "pays 600 minor units").await;
+    }
+
+    let now = part(NOVEMBER, paid, 600);
+    assert_eq!(rent.sends(&phone, now).await.0, 200);
+    assert_eq!(rent.links().await, one(NOVEMBER, 600, "member"));
+    assert_eq!(rent.bill_on(NOVEMBER).await["state"], "paid");
+}
+
 /// Seven payments may be the bill's. The refusal names five and counts the others.
 #[tokio::test]
 async fn a_bill_paid_another_way_is_refused_with_how_many_payments_may_be_its_own() {

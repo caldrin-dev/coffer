@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 48a254f3bf4ac0c5260d35803f12d735718daeae3812e274c2fb86593c543943 # shrinks to is_weekly = false, turns = [Move { kind: 17, payment: 0, on: 0, by_agent: true }, Move { kind: 3, payment: 0, on: 0, by_agent: false }, Move { kind: 6, payment: 0, on: 0, by_agent: false }, Move { kind: 24, payment: 0, on: 0, by_agent: false }]

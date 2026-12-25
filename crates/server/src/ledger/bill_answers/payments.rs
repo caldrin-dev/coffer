@@ -13,6 +13,7 @@ use coffer_store::{
 use jiff::civil::Date;
 
 use super::links::person;
+use super::outcome::SaidPaid;
 use super::refused::{paid_by_others, taken};
 use super::writer::Writer;
 use super::{BillAnswersInput, BillPaidByInput, NO_BILL};
@@ -196,21 +197,27 @@ impl Writer<'_> {
         for link in self.links.coffers(one.transaction) {
             self.unlink(&link).await?;
         }
+        // Said for what it pays now, it is the same payment, though the bank made it less since.
+        let pays = self.links.pays(one.transaction, bill.id);
+        let is_same =
+            |had: BillPaymentRecord| had.amount_minor == amount_minor || pays == Some(amount_minor);
         let record = BillPaymentRecord {
             transaction: one.transaction,
             bill: bill.id,
             amount_minor,
             made_by: LinkMadeBy::Person(self.by),
             // A new one of an approximate bill closes it, which the store sees to.
-            closes: had.is_some_and(|had| had.closes && had.amount_minor == amount_minor),
+            closes: had.is_some_and(|had| had.closes && is_same(had)),
             created_at: self.now,
         };
         self.tx.put_bill_payment(&record).await?;
         self.links.put(record, Some(amount_minor));
-        self.made
-            .entry(record.bill)
-            .or_default()
-            .insert(record.transaction, amount_minor);
+        let said = SaidPaid {
+            amount_minor: Some(amount_minor),
+            is_new: true,
+        };
+        let of = self.made.entry(record.bill).or_default();
+        of.insert(record.transaction, said);
         let on = bill.id.on;
         let text = format!("{} {on} {amount_minor}", one.transaction);
         self.written.linked.push(text);
@@ -256,6 +263,13 @@ impl Writer<'_> {
             match self.confirms(one) {
                 None => new.push((one, bill, paid)),
                 Some(link) => {
+                    // What it pays now may be less than the link says.
+                    let said = SaidPaid {
+                        amount_minor: one.minor_units,
+                        is_new: false,
+                    };
+                    let of = self.made.entry(link.bill).or_default();
+                    of.insert(link.transaction, said);
                     if person(&link).is_none_or(|by| self.speaker.takes_over(by)) {
                         self.take_over(link).await?;
                     }

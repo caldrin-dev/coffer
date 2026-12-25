@@ -1406,6 +1406,7 @@ Say only what the household told you or the payments show, never what a payment'
 - 409 `conflict` naming payments: they may have paid a bill you call `paid_another_way`. Say of each what it is. At most 5 are named and the others counted.
 - 409 `conflict` saying that a bill wouldn't be as you say: with all that you sent, it would be paid by another payment, or nothing would have paid it. `detail` says
   what to send instead.
+- 409 `conflict` saying how much a payment pays: the bank changed it since it was linked. Send that amount, if it is what paid the bill.
 - 409 `conflict` naming bills that have the payment already: somebody linked it to them. Send at most what is left, if any is, or take back what was
   said of those bills first.
 - 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in
