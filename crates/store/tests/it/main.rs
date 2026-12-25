@@ -13,6 +13,7 @@ mod emergency_funds;
 mod entered_by_hand;
 mod forecast;
 mod foundation;
+mod fresh;
 mod future;
 mod fx;
 mod identity;

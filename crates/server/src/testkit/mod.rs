@@ -325,12 +325,19 @@ impl TestServer {
         vars.extend(extra.iter().map(|&(name, value)| (name, value.to_owned())));
         let config = Config::from_env(|name| vars.get(name).cloned()).expect("test config");
         let path = config.database_path();
-        let store = if std::env::var_os(ONE_CONNECTION).is_some() {
-            Store::open_with_one_connection_for_tests(&path).await
+        // A directory of the server's own holds no database yet. One given may, and is opened
+        // as `serve` opens it.
+        let mut store = if dir.is_some() {
+            Store::open_fresh_for_tests(&path).await
         } else {
             Store::open(&path).await
         }
         .expect("open store");
+        if std::env::var_os(ONE_CONNECTION).is_some() {
+            store = Store::open_with_one_connection_for_tests(&path)
+                .await
+                .expect("open store over one connection");
+        }
         store
             .plant_sessions_for_tests()
             .await

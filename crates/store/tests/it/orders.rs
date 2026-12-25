@@ -14,7 +14,8 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqliteConnectOptions;
 use tempfile::TempDir;
 
-use crate::duplicates::{new_account, new_transaction, open};
+use crate::duplicates::{new_account, new_transaction};
+use crate::fresh::open;
 
 const X: &str = "shop.example:X-0001";
 const Y: &str = "shop.example:Y-0002";
