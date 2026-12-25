@@ -476,6 +476,8 @@ async fn two_entered_by_hand_are_merged_from_the_page() {
     tx.commit().await.unwrap();
     let page = world.page(&detail(gone)).await;
     assert!(page.body.contains("Keep that one, delete this one"));
+    let warns = "Both were entered by hand, so merging deletes one of the two that were typed";
+    assert!(page.body.contains(warns), "said before the first press");
     let revision = async |world: &mut World, id| {
         let read = world.read(id).await;
         read["revision"].as_str().unwrap().to_owned()

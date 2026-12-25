@@ -28,6 +28,8 @@ const MERGE_FINE: &str = "Merging moves the other's bank records into the one ke
     the other paid goes to the one kept, unless that one says otherwise or pays less.";
 const DISCARD: &str = "If the one deleted holds any of those, a transfer link, or something said of \
     its bills that the one kept can't hold, discard them.";
+const BOTH_ENTERED: &str = "Both were entered by hand, so merging deletes one of the two that were \
+    typed. To merge, tick the box to discard it.";
 /// The service's conflict when the box wasn't ticked, in the page's words: it names the API's
 /// field, which the page doesn't show.
 const MERGE_HOLDS: &str = "The one to delete holds a category, parts, a review, notes, an \
@@ -217,6 +219,9 @@ fn merge_form(
             input type="hidden" name="duplicate" value=(duplicate.id);
             input type="hidden" name="expected_revision" value=(target.revision.as_str());
             input type="hidden" name="expected_duplicate_revision" value=(duplicate.revision.as_str());
+            @if target.entered_by_hand && duplicate.entered_by_hand {
+                p.fine { (BOTH_ENTERED) }
+            }
             label.choice {
                 input type="checkbox" name="discard" value="yes";
                 (DISCARD) " " (DISCARD_ORDERS)

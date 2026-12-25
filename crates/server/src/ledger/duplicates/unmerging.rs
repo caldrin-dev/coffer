@@ -146,6 +146,14 @@ impl Ledger {
         let by = attribution(actor, now);
         let looked_at = [current.id, created.id];
         let changes = if let Some(fields) = kept_fields {
+            if current.entered_by_hand {
+                // An answer about two that were entered isn't about the record that leaves. One
+                // about a bank's purchase may be, so that one goes with the records.
+                let mut entered = tx.transactions_by_id(&apart).await?;
+                entered.retain(|_, one| one.entered_by_hand);
+                let entered: Vec<TransactionId> = entered.into_keys().collect();
+                tx.keep_apart(current.id, &entered).await?;
+            }
             apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?
         } else {
             return_to_person(&mut tx, &current, &apart, changes, &by).await?

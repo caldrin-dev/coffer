@@ -7,6 +7,7 @@ mod handed_back;
 mod withdrawn;
 
 use axum::http::StatusCode;
+use coffer_domain::audit::AuditValue;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{ReviewStatus, SplitInput, TransactionOrigin};
@@ -18,8 +19,8 @@ use serde_json::json;
 
 use super::transfer_links::{linked, the_other_side};
 use super::{
-    Link, World, account, apply, category, dismiss, get, holding, link, merge, patch, record, send,
-    transactions, unmerge, world,
+    Link, World, account, apply, before, category, dismiss, get, holding, last_event, link, merge,
+    patch, record, send, transactions, unmerge, world,
 };
 
 pub(super) async fn enter(
@@ -401,7 +402,7 @@ async fn deleting_a_bare_entry_is_refused_as_that() {
         minor_units: -1_250,
         description: "Lunch".into(),
         payee: None,
-        memo: None,
+        memo: Some("table 4".into()),
         notes: None,
     };
     let bare = world
@@ -418,6 +419,11 @@ async fn deleting_a_bare_entry_is_refused_as_that() {
     let body = json!({"duplicate": bare, "discard_duplicate_state": true});
     let (status, _) = merge(&world, entered, body).await;
     assert_eq!(status, StatusCode::OK);
+    let gone = last_event(&world, bare, "transaction.merged").await;
+    assert!(
+        before(&gone, "memo") == AuditValue::Text("table 4".into()),
+        "the log keeps the memo"
+    );
 }
 
 #[tokio::test]

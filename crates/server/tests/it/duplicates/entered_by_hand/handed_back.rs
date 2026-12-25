@@ -165,3 +165,125 @@ async fn a_question_between_two_without_records_hides_no_other() {
     let both = BTreeSet::from([pair(held, tipped), pair(next, held)]);
     assert!(lunch.asks().await == both, "it counts unseen");
 }
+
+/// Takes the record `id` out of the purchase that holds it.
+async fn take_out(lunch: &Lunch, id: &str, case: &str) {
+    let kept = holding(&lunch.world, &lunch.link, id).await;
+    let mut records = kept.sources.iter();
+    let its = records.find(|one| one.provider_txn_id == id).unwrap();
+    let (status, _) = unmerge(&lunch.world, kept.id, its.id, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{case}");
+}
+
+/// Merges the purchase of the record `id` and the lunch entered with its tip, asked either way.
+async fn put_back(lunch: &Lunch, id: &str, from_the_banks: bool, case: &str) {
+    let other = lunch.of(id).await;
+    let (target, duplicate) = if from_the_banks {
+        (other, lunch.tipped)
+    } else {
+        (lunch.tipped, other)
+    };
+    let (status, _) = merge(&lunch.world, target, json!({"duplicate": duplicate})).await;
+    assert_eq!(status, StatusCode::OK, "{case}");
+}
+
+/// The person says that the two entered are two.
+async fn are_two(lunch: &Lunch, case: &str) {
+    let asking = get(&lunch.world, lunch.tipped).await;
+    let lists = if asking.duplicate_candidates.contains(&lunch.held) {
+        lunch.tipped
+    } else {
+        lunch.held
+    };
+    let (status, _) = dismiss(&lunch.world, lists).await;
+    assert_eq!(status, StatusCode::OK, "{case}");
+}
+
+/// The ways the bank's two are taken out of the lunch that holds them.
+const OUT: [&[&str]; 4] = [&["hold"], &["final"], &["hold", "final"], &["final", "hold"]];
+
+/// The answer is about the two the person entered, so no record that leaves and comes back, one
+/// or both, in any order, asks it again.
+#[tokio::test]
+async fn an_answer_outlives_records_taken_out_and_merged_again() {
+    for order in ORDERS {
+        for out in OUT {
+            for turned in [false, true] {
+                let case = format!("{order:?}, out {out:?}, turned: {turned}");
+                let lunch = Lunch::merged(order).await;
+                are_two(&lunch, &case).await;
+
+                for id in out {
+                    take_out(&lunch, id, &case).await;
+                }
+                for id in out {
+                    put_back(&lunch, id, turned, &case).await;
+                }
+
+                assert!(lunch.asks().await.is_empty(), "{case}: asked again");
+                lunch.list(&[HOLD, FINAL]).await;
+                assert!(lunch.asks().await.is_empty(), "{case}: a sync");
+            }
+        }
+    }
+}
+
+/// Answered while neither holds a record, it stands once the bank's two are merged back.
+#[tokio::test]
+async fn an_answer_between_two_without_records_outlives_the_records_coming_back() {
+    for order in ORDERS {
+        let case = format!("{order:?}");
+        let lunch = Lunch::merged(order).await;
+        for id in order {
+            take_out(&lunch, id, &case).await;
+        }
+        are_two(&lunch, &case).await;
+
+        for id in order {
+            put_back(&lunch, id, false, &case).await;
+        }
+
+        assert!(lunch.asks().await.is_empty(), "{case}: asked again");
+    }
+}
+
+/// Two entries of 12.50 and one of 14.00 that held both of the bank's, taken out again. The hold
+/// is asked about with one 12.50: once that one is merged into the 14.00, it is asked about with
+/// the other, though no record is left on either side of the merge.
+#[tokio::test]
+async fn a_merge_of_two_without_records_looks_again_at_what_they_leave() {
+    let world = world().await;
+    let checking = account(&world, "Checking").await;
+    let held = enter(&world, &checking, 2, -1_250).await;
+    let other = enter(&world, &checking, 2, -1_250).await;
+    let tipped = enter(&world, &checking, 2, -1_400).await;
+    let link = link(&world, &checking).await;
+    let lunch = Lunch {
+        world,
+        link,
+        held,
+        tipped,
+    };
+    lunch.list(&[HOLD, FINAL]).await;
+    lunch.is_tipped("final").await;
+    lunch.is_tipped("hold").await;
+    for id in ["hold", "final"] {
+        take_out(&lunch, id, id).await;
+    }
+    let hold = lunch.of("hold").await;
+    let asks = lunch.asks().await;
+    let (first, second) = if asks.contains(&pair(hold, held)) {
+        (held, other)
+    } else {
+        (other, held)
+    };
+    assert!(asks.contains(&pair(hold, first)), "the hold with one");
+    assert!(!asks.contains(&pair(hold, second)), "not with both");
+
+    let one = json!({"duplicate": first, "discard_duplicate_state": true});
+    let (status, _) = merge(&lunch.world, tipped, one).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let asks = lunch.asks().await;
+    assert!(asks.contains(&pair(hold, second)), "it counts unseen");
+}

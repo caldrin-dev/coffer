@@ -197,6 +197,9 @@ fn merged_away(
     if let Some(notes) = &duplicate.notes {
         changes = changes.unset("notes", notes.as_str());
     }
+    if let Some(memo) = &duplicate.memo {
+        changes = changes.unset("memo", memo.as_str());
+    }
     if duplicate.payee_edited {
         changes = changes.unset("payee", duplicate.payee.as_ref().map(Payee::as_str));
     }

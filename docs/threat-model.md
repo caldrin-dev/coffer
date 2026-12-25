@@ -580,7 +580,7 @@
       out carries `noopener noreferrer`. The page names other purchases with the same number, only of accounts the reader
       reads, and no API answer or revision tells of them.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
-      origin, day, amount and description and each of those values, and `transaction.merge`, under
+      origin, day, amount, description and memo and each of those values, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts
       the values back: someone enters them again from the log. No page shows the log: it is read
       through `GET /api/v1/audit`.
