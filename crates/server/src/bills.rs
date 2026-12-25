@@ -29,12 +29,13 @@ use coffer_domain::bills::{
     BillId, BillLink, BillName, DueDate, EARLY_DAYS, JudgedLink, LinkBasis, SAME_AMOUNT_DAYS,
     judge_payments,
 };
+use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::Clock;
 use coffer_store::{
     BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
-    PaymentRow, Store, StoreError, StoreTx, WhyJudged,
+    PaymentRow, Store, StoreError, StoreTx, WholeBill, WhyJudged,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;

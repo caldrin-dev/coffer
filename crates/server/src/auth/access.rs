@@ -4,7 +4,7 @@
 
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::policy::{AccountAccess, account_access_for_scope, account_access_with_grants};
-use coffer_store::{Store, StoreError};
+use coffer_store::{Store, StoreError, StoreTx};
 use jiff::Timestamp;
 
 use super::AuthError;

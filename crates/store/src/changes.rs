@@ -92,6 +92,7 @@ impl StoreTx {
         }
         // Before the count, which so holds the links it makes. Nothing may be written after it.
         self.match_bills().await?;
+        self.check_whole_bills().await?;
         // Without its row nothing would ever say that something changed: the number is then
         // NULL, which the table refuses, and the commit fails.
         let count = format!(

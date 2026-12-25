@@ -259,9 +259,7 @@ async fn a_pause_is_no_way_around() {
         let rent = &hers.rent;
         let item = format!("/api/v1/plan-items/{}", rent.item.as_str().unwrap());
         let active = |is: bool| json!({"active": is});
-        let paused = hers
-            .agent_sends(Method::PATCH, &item, &active(false))
-            .await;
+        let paused = hers.agent_sends(Method::PATCH, &item, &active(false)).await;
         assert_eq!(paused.0, 200, "{way:?}");
 
         let gone = hers.go(way).await;
@@ -312,8 +310,11 @@ async fn a_rule_run_by_an_agent_leaves_the_payment_of_a_members_bill() {
 async fn an_agent_may_change_what_pays_a_members_bill_while_it_stays_paid() {
     let hers = Closed::new(Rests::Amount, true).await;
     let rent = &hers.rent;
-    let listed = read(rent, "/api/v1/transfer-links").await;
-    let link = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let links = rent.stored().await.payments;
+    let first = links.iter().find(|one| one.transaction != hers.later);
+    let store = &rent.world.server.store;
+    let first = store.get_transaction(first.unwrap().transaction).await;
+    let link = first.unwrap().transfer_link.unwrap().id;
     let uri = format!("/api/v1/transfer-links/{link}");
 
     let ended = hers.agent_sends(Method::DELETE, &uri, &Value::Null).await;

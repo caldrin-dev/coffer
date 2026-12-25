@@ -771,7 +771,8 @@ impl Ledger {
         let written = tx.commit().await.map_err(LedgerError::from);
         written.map_err(|error| {
             error.of_batch(|opened| {
-                let is_of = |one: &Asked| opened.bills.iter().any(|bill| bill.bill.item == one.item);
+                let is_of =
+                    |one: &Asked| opened.bills.iter().any(|bill| bill.bill.item == one.item);
                 asked.iter().position(is_of)
             })
         })?;

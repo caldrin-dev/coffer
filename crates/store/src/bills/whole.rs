@@ -58,7 +58,10 @@ impl StoreTx {
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        Ok(rows.iter().filter_map(|row| super::bill(row).ok()).collect())
+        Ok(rows
+            .iter()
+            .filter_map(|row| super::bill(row).ok())
+            .collect())
     }
 
     /// Notes how the bills that members closed stand before `actor`, an agent, writes anything.
@@ -81,8 +84,6 @@ impl StoreTx {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
-        matcher
-            .keep_whole(self, &before.actor, &before.bills)
-            .await
+        matcher.keep_whole(self, &before.actor, &before.bills).await
     }
 }

@@ -49,7 +49,7 @@ use coffer_domain::policy::{
     authorize_every_account, authorize_every_account_change,
 };
 use coffer_domain::time::Clock;
-use coffer_store::{Store, StoreError, StoreTx};
+use coffer_store::{OpenedBills, Store, StoreError, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;

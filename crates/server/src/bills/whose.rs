@@ -13,7 +13,9 @@ use coffer_domain::bills::{BillSaid, BillState, Weight};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::plan::CalendarMonth;
-use coffer_store::{BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, SaidBy};
+use coffer_store::{
+    BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, OpenedBills, SaidBy,
+};
 use jiff::civil::Date;
 
 use super::kept::Standing;

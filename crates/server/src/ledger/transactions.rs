@@ -737,7 +737,9 @@ impl Ledger {
         }
         let views = views_in_tx(&mut tx, &access, &records).await?;
         let written = tx.commit().await.map_err(LedgerError::from);
-        written.map_err(|error| error.of_batch(|bills| named.iter().position(|one| bills.are_paid_by(*one))))?;
+        written.map_err(|error| {
+            error.of_batch(|bills| named.iter().position(|one| bills.are_paid_by(*one)))
+        })?;
         Ok(views)
     }
 }
