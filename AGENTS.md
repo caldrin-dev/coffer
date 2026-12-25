@@ -55,7 +55,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
   each bill and whether it is closed, `matching.rs` with `judge_payments`, the only place that links a
-  payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
+  payment by itself, `may_be.rs` what makes a payment one that may be an open bill's and why it wasn't linked, `offers.rs` with the payments
+  to show for each bill and `asked.rs` with those in question for a budget, both found by day and amount on the shelves of `shelf.rs`, one for each category,
+  never by a walk past every payment for each bill (`tests/plain.rs` compares them with that walk),
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
   `orders`, the orders a purchase paid for: `address.rs` what an order's text
@@ -63,7 +65,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
-  or deleted, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
+  or deleted, `bills/stored.rs` the bills as the stored links and answers say, for whoever reads them (no calculation does before step 9 of the design), without coffer's own links to dates that are gone, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
@@ -158,7 +160,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

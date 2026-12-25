@@ -19,6 +19,7 @@ use coffer_store::{
     SaidBy, StoreTx,
 };
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -95,7 +96,7 @@ pub struct BillSaidBy {
 }
 
 impl BillSaidBy {
-    fn new(by: SaidBy, at: Timestamp) -> Self {
+    pub(super) fn new(by: SaidBy, at: Timestamp) -> Self {
         let SaidBy { member, agent } = by;
         Self { member, agent, at }
     }
@@ -675,11 +676,8 @@ impl Ledger {
             view(bills, refused.remove(&item).unwrap_or_default(), words)
         });
         let items = items.collect::<Result<Vec<_>, _>>()?;
-        // By the day, so that the list stands as long as the household's state does.
-        let since = today.saturating_sub(Span::new().days(LISTED_DAYS));
-        let is_recent = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date() >= since;
         Ok(BillNameList {
-            confirmed_by_agents: confirmed_by_agents(&items, is_recent),
+            confirmed_by_agents: confirmed_by_agents(&items, is_listed_since(today, zone)),
             items,
         })
     }
@@ -764,6 +762,13 @@ impl Ledger {
     }
 }
 
-fn month_of(today: Date) -> Result<CalendarMonth, LedgerError> {
+pub(super) fn month_of(today: Date) -> Result<CalendarMonth, LedgerError> {
     CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))
+}
+
+/// Whether what an agent did at a time is still listed `today`. By the day, so that the list stands
+/// as long as the household's state does.
+pub(super) fn is_listed_since(today: Date, zone: TimeZone) -> impl Fn(Timestamp) -> bool {
+    let since = today.saturating_sub(Span::new().days(LISTED_DAYS));
+    move |at| at.to_zoned_datetime(zone.clone()).date() >= since
 }

@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 
 use super::HELD_DAYS;
+use super::asked::Asked;
 use super::book::{Book, Closed, Standing, days_from};
 use super::budgets::{BudgetSpending, spending};
 use super::caution::{BillUnpaid, unpaid};
-use super::may_be::{Candidates, candidates};
+use super::may_be::Candidates;
+use super::offers::Offers;
 use super::todays::{ByTodaysRules, TakenFromBudgets};
 use super::types::{BillId, BillLink, BillSaid, BillsInput, LinkNotCounted};
 use crate::ids::{CategoryId, PlannedItemId, TransactionId};
@@ -107,6 +109,7 @@ impl Bills {
     pub fn new(input: &BillsInput) -> Self {
         let book = Book::new(input);
         let seen = seen_until(&book);
+        let mut offers = Offers::new(&book);
         let mut lent: BTreeMap<BillId, i128> = BTreeMap::new();
         for one in &input.lent {
             *lent.entry(one.bill).or_default() += i128::from(one.amount_minor.max(0));
@@ -117,12 +120,12 @@ impl Bills {
             .map(|standing| {
                 let lent = lent.get(&standing.id()).copied().unwrap_or(0);
                 let is_seen = seen.get(&standing.item.item) > Some(&standing.due.on);
-                let bill = read(&book, standing, input.day, is_seen, lent);
+                let bill = read(&mut offers, standing, input.day, is_seen, lent);
                 (standing.id(), bill)
             })
             .collect();
-        let unpaid = unpaid(&book, &by_id, input.day);
-        let spending = spending(&book, &by_id);
+        let unpaid = unpaid(&mut offers, &by_id, input.day);
+        let spending = spending(&book, Asked::new(&offers, &by_id));
         Self {
             by_id,
             unpaid,
@@ -209,7 +212,14 @@ fn seen_until(book: &Book<'_>) -> BTreeMap<PlannedItemId, Date> {
     seen
 }
 
-fn read(book: &Book<'_>, bill: &Standing<'_>, day: Date, is_seen: bool, lent: i128) -> Bill {
+fn read(
+    offers: &mut Offers<'_, '_>,
+    bill: &Standing<'_>,
+    day: Date,
+    is_seen: bool,
+    lent: i128,
+) -> Bill {
+    let book = offers.book;
     let age = days_from(bill.due.on, day);
     let state = match bill.closed() {
         Some(Closed::Paid) => BillState::Paid,
@@ -249,7 +259,7 @@ fn read(book: &Book<'_>, bill: &Standing<'_>, day: Date, is_seen: bool, lent: i1
         held_minor: to_minor(held),
         is_said_owed,
         payments: bill.links.clone(),
-        may_be_paid_by: candidates(book, &[bill]),
+        may_be_paid_by: offers.of(&[bill]),
     }
 }
 

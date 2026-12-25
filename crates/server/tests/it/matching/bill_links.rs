@@ -12,6 +12,7 @@ mod changes;
 mod counted;
 mod first;
 mod kept;
+mod listed;
 mod marked;
 mod merged;
 mod moved;

@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
-use super::SAME_AMOUNT_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
 use super::may_be::NotLinked;
 use super::names::BillName;
@@ -297,9 +296,8 @@ fn by_amount(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
     let transaction = paid.payment.transaction;
     let posted_on = paid.payment.posted_on;
     let alike = || {
-        book.of_amount(paid.payment.amount)
+        book.of_amount(paid.payment.amount, posted_on)
             .filter(|bill| !bill.is_outside())
-            .filter(|bill| days_from(bill.due.on, posted_on).abs() <= SAME_AMOUNT_DAYS)
             .filter(|bill| is_partly_in_category(paid, bill.due))
             .filter(|bill| !book.is_refused(transaction, bill.item.item))
     };
