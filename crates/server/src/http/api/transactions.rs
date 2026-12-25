@@ -131,8 +131,8 @@ pub struct TransactionQuery {
     min_amount: Option<i64>,
     /// Only signed amounts of at most this many minor units.
     max_amount: Option<i64>,
-    /// 1 to 100 characters of the description, payee or notes. Case is ignored for ASCII
-    /// letters only; `%`, `_` and `\` match literally.
+    /// 1 to 100 characters of the description, payee, notes or order number. Only ASCII
+    /// case is ignored; `%`, `_` and `\` match literally.
     #[param(value_type = Option<String>, min_length = 1, max_length = 100)]
     q: Option<SearchText>,
     /// The `next` cursor of the previous page.
@@ -440,7 +440,7 @@ pub(super) async fn get(
     path = "/api/v1/transactions/{transaction_id}",
     operation_id = "updateTransaction",
     tag = tags::TRANSACTIONS,
-    description = "Changes the fields given: payee, notes, review, assignee and splits. \
+    description = "Changes the fields given: payee, notes, review, assignee, splits and orders. \
                    Marking it reviewed records who reviewed it; changing the splits records \
                    who categorized it. A patch that changes nothing records nothing. Send the \
                    `revision` you read as `expected_revision`, so that what someone changed \
@@ -609,6 +609,11 @@ pub(super) async fn batch(
                                       it. Read both again and decide again.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
+        (status = 422, description = "A submitted value is not acceptable. So is \
+                                      `discard_duplicate_state` without both revisions, from a \
+                                      token without `everything`, and from anyone, a person \
+                                      included, where it discards a person's list of orders.",
+         body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub(super) async fn merge(

@@ -1,13 +1,15 @@
 //! The one place that links a payment to a bill without being told (rule 4).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
 
 use super::SAME_AMOUNT_DAYS;
 use super::book::{Book, Paid, Standing, days_from};
 use super::may_be::NotLinked;
-use super::types::{BillId, BillLink, BillsInput, DueDate, LinkBasis};
+use super::names::BillName;
+use super::types::{BillId, BillItem, BillLink, BillPayment, BillsInput, DueDate, LinkBasis};
+use crate::ids::PlannedItemId;
 
 /// From this percentage of what is left of a date a payment is about that amount. That chooses
 /// between dates, and is asked of a biller who sells other things. It closes nothing.
@@ -21,14 +23,30 @@ const LEAST_APPROXIMATE_PERCENT: i128 = 25;
 /// and one whose biller sells other things pays a bill.
 const MOST_OF_REST_PERCENT: i128 = 110;
 
-/// The links to add to those of `input`. Added to them, a second call answers none.
+/// One of coffer's own links, and the very name that decided it, `None` for one by its amount.
+/// Whoever keeps the link keeps the name with it: when that name goes, the link is judged again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JudgedLink {
+    pub link: BillLink,
+    pub name: Option<BillName>,
+}
+
+/// [`judge_payments`] without the names.
+#[cfg(test)]
+pub(crate) fn match_payments(input: &BillsInput) -> Vec<BillLink> {
+    let made = judge_payments(input).into_iter();
+    made.map(|judged| judged.link).collect()
+}
+
+/// The links to add to those of `input`, with the name each rests on. Added to them, a second call
+/// answers none.
 ///
 /// A link is never moved or taken back here: whoever changes what one rests on leaves it out of
 /// `input`, and it is judged again.
 #[must_use]
-pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
+pub fn judge_payments(input: &BillsInput) -> Vec<JudgedLink> {
     let mut book = Book::new(input);
-    let mut made: Vec<BillLink> = Vec::new();
+    let mut made: Vec<JudgedLink> = Vec::new();
     loop {
         let before = made.len();
         for at in 0..book.payments.len() {
@@ -37,18 +55,24 @@ pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
             if payment.may_be_duplicate || paid.is_linked() {
                 continue;
             }
-            let Ok((bill, basis)) = judge(&book, paid) else {
+            let Ok((bill, name)) = judge(&book, paid) else {
                 continue;
             };
+            let name = name.cloned();
             let link = BillLink {
                 transaction: payment.transaction,
                 bill,
                 amount_minor: payment.amount.minor_units,
-                basis,
+                basis: if name.is_some() {
+                    LinkBasis::Name
+                } else {
+                    LinkBasis::Exact
+                },
+                closes: book.bills[&bill].due.is_approximate,
             };
             // It is judged for open bills in its currency only, so it counts.
             book.add(&link, at);
-            made.push(link);
+            made.push(JudgedLink { link, name });
         }
         // A link closes a bill, which can leave one bill for a payment that had two.
         if made.len() == before {
@@ -57,19 +81,86 @@ pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
     }
 }
 
-/// The bill `paid` pays, or why coffer doesn't say so. A payment with a confirmed name is never
-/// another item's by its amount.
-pub(super) fn judge(book: &Book<'_>, paid: &Paid<'_>) -> Result<(BillId, LinkBasis), NotLinked> {
+/// What the links of `input` pay of each bill, whether or not anything was owed that day: each
+/// payment for no more than it is now, and one that doesn't count nothing.
+#[must_use]
+pub fn paid_minor(input: &BillsInput) -> BTreeMap<BillId, i128> {
+    let bills = Book::since(input, |_| Date::MIN).bills.into_iter();
+    bills.map(|(id, bill)| (id, bill.paid_minor)).collect()
+}
+
+/// Coffer's own `link` to `payment` if it stands although something it rests on changed, with the
+/// name it rests on now. `due` is its bill, `None` once the plan has no such date, `names` are those
+/// its item has confirmed now, and `others_minor` is what other payments pay of the bill now
+/// ([`paid_minor`]).
+///
+/// This looks at the one link alone. Its payment paid this bill, so whether that is the nearest
+/// date, whether another bill's name fits too and what else is open isn't asked again. So no other
+/// link, and no order in which links are read, can take one from a bill that is paid.
+///
+/// A link by name stands while one of the names fits, and the amount could be the bill's: up to what
+/// a name pays at most, or about the amount, or about what the others leave of it, where the biller
+/// also sells other things. A link by amount stands while the payment is filed as the bill is. Of
+/// another amount than its link, it is another payment.
+#[must_use]
+pub fn still_stands(
+    link: &BillLink,
+    payment: &BillPayment,
+    due: Option<&DueDate>,
+    names: &[BillName],
+    others_minor: i128,
+) -> Option<JudgedLink> {
+    let is_same = link.transaction == payment.transaction
+        && link.amount_minor == payment.amount.minor_units
+        && due.is_none_or(|due| due.amount.currency == payment.amount.currency);
+    if !is_same {
+        return None;
+    }
+    let paid = i128::from(link.amount_minor);
+    let mut by = None;
+    let stands = match link.basis {
+        LinkBasis::Member | LinkBasis::Agent => true,
+        LinkBasis::Exact => {
+            due.is_some_and(|due| due.amount == payment.amount && is_filed_as(payment, due))
+        }
+        LinkBasis::Name => {
+            let name = BillName::deciding(names, &payment.words);
+            let name = name.filter(|_| !payment.words.is_typed())?;
+            by = Some(name);
+            due.is_none_or(|due| {
+                let whole = i128::from(due.amount.minor_units);
+                if name.sells_more() {
+                    [whole, whole - others_minor].into_iter().any(|left| {
+                        (left * ABOUT_PERCENT..=left * MOST_OF_REST_PERCENT).contains(&(paid * 100))
+                    })
+                } else {
+                    paid * 100 <= whole * MOST_PERCENT
+                }
+            })
+        }
+    };
+    stands.then(|| JudgedLink {
+        link: *link,
+        name: by.cloned(),
+    })
+}
+
+/// The bill `paid` pays, with the name that decided it unless its amount did, or why coffer doesn't
+/// say so. A payment with a confirmed name is never another item's by its amount.
+pub(super) fn judge<'a>(
+    book: &Book<'_>,
+    paid: &Paid<'a>,
+) -> Result<(BillId, Option<&'a BillName>), NotLinked> {
     let transaction = paid.payment.transaction;
     let is_refused = |item| book.is_refused(transaction, item);
     if paid.named.iter().all(|item| is_refused(item.item)) {
-        by_amount(book, paid).map(|bill| (bill, LinkBasis::Exact))
+        by_amount(book, paid).map(|bill| (bill, None))
     } else {
-        by_name(book, paid).map(|bill| (bill, LinkBasis::Name))
+        by_name(book, paid).map(|(bill, name)| (bill, Some(name)))
     }
 }
 
-fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
+fn by_name<'a>(book: &Book<'_>, paid: &Paid<'a>) -> Result<(BillId, &'a BillName), NotLinked> {
     if paid.named.iter().any(|item| item.matching_failed) {
         return Err(NotLinked::NotMatchedYet);
     }
@@ -90,15 +181,21 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
             .copied()
             .filter(|b| b.is_near(paid.payment.posted_on))
     };
+    // Its item is one of `named`, so a name of it fits.
+    let deciding = |item: &'a BillItem| {
+        BillName::deciding(&item.names, &paid.payment.words).ok_or(NotLinked::NoName)
+    };
     let [item] = paid.named[..] else {
         let exact: Vec<_> = near().filter(|bill| bill.left() == paid.amount()).collect();
         let bill = nearest(paid, exact.iter().copied()).ok_or(NotLinked::SeveralBills)?;
+        let of = |item: PlannedItemId| paid.named.iter().find(|named| named.item == item);
         let is_one = exact.iter().all(|other| other.item.item == bill.item.item);
-        return is_one.then(|| bill.id()).ok_or(NotLinked::SeveralBills);
+        let item = of(bill.item.item).filter(|_| is_one);
+        let item = item.ok_or(NotLinked::SeveralBills)?;
+        return Ok((bill.id(), deciding(item)?));
     };
-    let words = &paid.payment.words;
-    let mut names = item.names.iter();
-    let sells_more = names.any(|name| name.sells_more() && name.fits(words));
+    let name = deciding(item)?;
+    let sells_more = name.sells_more();
     let mut among: Vec<_> = near().collect();
     if among.is_empty() && !sells_more {
         let due = |bill: &&Standing<'_>| bill.due.on <= paid.payment.posted_on;
@@ -111,7 +208,8 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
         let fit = fit(paid, bill, sells_more)?;
         Some(((fit, nearness(paid, bill)), bill.id()))
     });
-    let best = fits.min_by_key(|(order, _)| *order).map(|(_, bill)| bill);
+    let best = fits.min_by_key(|(order, _)| *order);
+    let best = best.map(|(_, bill)| (bill, name));
     best.ok_or(if sells_more {
         NotLinked::AlsoSells
     } else {
@@ -197,7 +295,11 @@ fn nearness(paid: &Paid<'_>, bill: &Standing<'_>) -> (i64, Date) {
 
 /// Whether all of it is filed in the bill's category or not filed yet.
 pub(super) fn is_in_category(paid: &Paid<'_>, due: &DueDate) -> bool {
-    let mut parts = paid.payment.parts.iter();
+    is_filed_as(paid.payment, due)
+}
+
+fn is_filed_as(payment: &BillPayment, due: &DueDate) -> bool {
+    let mut parts = payment.parts.iter();
     parts.all(|part| part.category.is_none() || part.category == due.category)
 }
 

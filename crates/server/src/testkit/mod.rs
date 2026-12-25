@@ -367,8 +367,7 @@ impl TestServer {
             store.clone(),
             clock.clone(),
             Arc::clone(&access),
-            config.default_timezone.clone(),
-            config.fx_provider,
+            &config,
         ));
         let registry = registry(&config);
         let sync = Arc::new(SyncService::new(

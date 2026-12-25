@@ -223,11 +223,13 @@ fn add_link(home: &mut Home, (payment, item, date, amount_minor, by_member): Lin
     } else {
         LinkBasis::Agent
     };
+    let closes = home.get(bill.item, bill.on).is_approximate;
     home.input.links.push(BillLink {
         transaction,
         bill,
         amount_minor,
         basis,
+        closes,
     });
 }
 

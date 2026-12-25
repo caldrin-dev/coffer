@@ -251,7 +251,7 @@ async fn a_review_of_a_version_someone_changed_since_is_refused_as_the_api_refus
 /// A prompt injected through a bank's text could ask for these. The token could change them
 /// over the API; the tool has no way to.
 #[tokio::test]
-async fn a_review_cant_write_a_payee_or_notes() {
+async fn a_review_cant_write_a_payee_notes_or_orders() {
     let household = household().await;
     let Household {
         server,
@@ -259,24 +259,32 @@ async fn a_review_cant_write_a_payee_or_notes() {
         transaction,
         ..
     } = &household;
-    for field in ["payee", "notes"] {
+    let uri = format!("/api/v1/transactions/{transaction}");
+    let (_, read) = api(server, write, Method::GET, &uri, None).await;
+    let revision = &read["revision"];
+    let given = json!({"expected_revision": revision, "orders": ["shop.example:Y-0002"]});
+    let (status, before) = api(server, write, Method::PATCH, &uri, Some(&given)).await;
+    assert_eq!(status, StatusCode::OK);
+    // With the revision there is now, so that nothing but the field itself is refused.
+    let revision = &before["revision"];
+    for (field, value) in [
+        ("payee", json!("changed")),
+        ("notes", json!("changed")),
+        ("orders", json!(["shop.example:X-0001"])),
+    ] {
+        let operation = json!({"id": transaction, "expected_revision": revision, field: value});
         let answer = tool(
             server,
             write,
             "review_transactions",
-            json!({"operations": [{"id": transaction, field: "changed"}]}),
+            json!({"operations": [operation]}),
         )
         .await;
         assert!(matches!(answer, Answer::Problem(ref problem) if problem["code"] == "invalid"));
     }
-    let (_, seen) = api(
-        server,
-        write,
-        Method::GET,
-        &format!("/api/v1/transactions/{transaction}"),
-        None,
-    )
-    .await;
+    let (_, seen) = api(server, write, Method::GET, &uri, None).await;
+    assert_eq!(seen["orders"][0]["order"], "shop.example:Y-0002");
+    assert_eq!(seen, before);
     assert!(seen["payee"].is_null());
     assert!(seen["notes"].is_null());
 }

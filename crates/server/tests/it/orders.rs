@@ -8,6 +8,8 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod api;
+
 use std::path::{Path, PathBuf};
 
 use coffer_domain::ids::{AgentTokenId, MemberId, TransactionId};

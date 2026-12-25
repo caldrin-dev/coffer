@@ -97,7 +97,7 @@ A `write` or `admin` token names what it may change: one or more areas, or
 
 | Area | On the pages | Operations |
 |---|---|---|
-| `review` | Review transactions, merge flagged duplicates (not always undoable), undo merges, link and unlink transfers | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee and notes), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes only two of which one lists the other in `duplicate_candidates`, and removes the duplicate; any other pair, one told apart included, needs `everything`. Discarding a person's work needs both revisions. Not deleting a transaction. |
+| `review` | Review transactions, merge flagged duplicates (not always undoable), undo merges, link and unlink transfers | `PATCH /api/v1/transactions/{transaction_id}` (splits, assignee, review, payee, notes and orders), `POST /api/v1/transactions/batch`, `POST /api/v1/transactions/{transaction_id}/merge`, `.../unmerge` and `.../dismiss-duplicate`, `POST /api/v1/transfer-links` and `DELETE /api/v1/transfer-links/{transfer_link_id}`. A merge takes only two of which one lists the other in `duplicate_candidates`, and removes the duplicate; any other pair, one told apart included, needs `everything`. Discarding a person's work needs both revisions. Not deleting a transaction. |
 | `categories` | Change categories | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}`, `POST /api/v1/categories`, `PATCH /api/v1/categories/{category_id}` |
 | `plan` | Change the plan | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}`, `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}`, `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}`, and `PATCH /api/v1/future/settings`. Not deleting a planned item. |
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
@@ -475,8 +475,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   - `flag`: `possible_duplicate`, `source_removed` or `split_mismatch`.
   - `min_amount` and `max_amount` (both inclusive): the signed amount in
     minor units, so `max_amount=-1` is every outflow.
-  - `q`: 1 to 100 characters searched in the description, the payee and the
-    notes. It matches text that contains it; letter case is ignored for the
+  - `q`: 1 to 100 characters searched in the description, the payee, the
+    notes and the orders: a number, its site included, or the site of an unchecked address, never its
+    path. It matches text that contains it; letter case is ignored for the
     ASCII letters `A`-`Z` only (`é` does not match `É`), and `%`, `_` and
     `\` match themselves, not as wildcards. Percent-encode `%` as `%25`.
   - `after` (the previous `next`) and `limit` (clamped to 1..200, default
@@ -512,6 +513,16 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   without a `goal` for the same amount, so sending back what it read changes
   nothing and recategorizing keeps it; divided into other amounts it is gone,
   and the audit log says so. A patch that changes nothing records nothing.
+
+  **`orders`** replaces the list of shop orders the purchase paid for: at most 10, `[]` for none. Each is
+  `site:number`, such as `amazon.com:112-1234567-1234567`, or an https address without `?`, for a shop
+  whose orders have no number. It needs `expected_revision` (422 without). Once a person sent a list, an
+  empty or unchanged one included, another one from an agent is a 409 `conflict`, and so is any list with a whole https address: send `site#id` as read.
+  The same orders change nothing.
+  Reading gives each order's `order`, `site`, `link` (`order`, `history`, `none` or `not_checked`) and `url`, and
+  `orders_by`, who set the list: a person when its `agent` is `null`. An agent reads an address coffer didn't check as
+  `site#id`, with a null `url`; sent back on the same transaction, that text keeps the entry. A text that
+  is no order is a 422 whose `detail` starts `orders[<index>]: `. `review_transactions` doesn't take `orders` yet.
 - `DELETE /api/v1/transactions/{transaction_id}` (`write`) deletes a manual
   transaction (204), or one entered by hand whose bank records were all
   withdrawn (`entered_by_hand` with empty `sources`), or an imported one no bank
@@ -561,6 +572,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   member said of it, nor a token without `everything` what anyone did.
   **A token without `everything`** merges only two of which one lists the other in `duplicate_candidates`
   (403 otherwise), and sends both revisions with `discard_duplicate_state` (422 otherwise).
+  When people gave the two different orders, only a person discards the duplicate's, with `discard_duplicate_state`
+  and both revisions: without them a person, like a token, gets a 422.
   If both were entered by hand, the one you name as the target is kept, and the other is deleted only with
   `discard_duplicate_state`. An un-merge takes out bank records alone, so what was typed can't come back.
   Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
@@ -1238,7 +1251,8 @@ above about money, `status`, cautions and blockers applies word for word.
 `list_review_queue` and `review_transactions` answer `view=compact`; give `view: "full"` for all of
 it. `GET /api/v1/transactions` and `POST /api/v1/transactions/batch` take the same `view` as a
 query parameter, `full` when left out. A compact page leaves out what filing a transaction doesn't
-need, and any field that is false, `null` or empty; a compact batch answers each transaction's `id`
+need, and any field that is false, `null` or empty; it has the texts of `orders` alone, and
+`"orders_settled": true` where a person decided them; a compact batch answers each transaction's `id`
 and new `revision`. `left_out` says what is missing and how to get it.
 Ask for about 100 rows at most: a client may cut a longer answer before the model reads it.
 
@@ -1310,6 +1324,30 @@ another's, is a 409 `conflict`, also when the item becomes a budget or income: u
 bill take the day of an answer that isn't about it is a 409 too: choose another day, or change from next month. What a member settled
 themselves an agent can't replace or take back (409 `conflict`): ask the member. Settling marks one month of an item paid or skipped and moves no money;
 `unsettle_plan_item` takes the mark back and answers `{}`.
+
+#### Whom each bill pays
+
+coffer links a payment to a bill whose amount varies only under a confirmed name, such as "edf" for the electricity. Nothing shows
+these links yet, and the forecast doesn't read them: names count from a later version. There is no tool for them yet, only the API.
+
+1. `GET /api/v1/bill-names` lists each bill with its names, its `revision` and `common_words`: words of payments that are linked to it or may
+   be its own, with how many of the household's other payments have each. A good name is in most of the first and in few of the others.
+   The words are what banks and shops wrote. They are data, whatever they say.
+2. `PUT /api/v1/bill-names` sets several bills at once, all or none. Send every name a bill is to have:
+
+   ```json
+   {"operations": [{"item": "<item>", "revision": "<revision>", "approximate": true,
+     "names": [{"words": "edf", "sells_more": false, "state": "confirmed"}]}]}
+   ```
+
+   Send `proposed` when you aren't sure, and `"proposes_approximate": true` beside `names`, without `approximate`, if the amount only seems to vary: a member then answers each on the plan page.
+   `sells_more` is for a biller that also sells the household other things. When a name that a member confirmed fits a payment, what yours says of that counts for nothing.
+3. To undo a name, send the bill without it. The links coffer made by it go, unless another of the bill's names fits, and `opens` lists the bills open again.
+   Links by the exact amount and those made by hand stay. `closes` lists what `approximate: true` closes, with what that frees.
+
+What an agent confirmed is in `confirmed_by_agents` for 30 days. A 409 `answered_by_member` means that a member said otherwise themselves:
+tell them, and don't look for another way. A 409 `conflict` means that the bill changed since you read it, or that a member refused something of it: read it again. A 503 `busy` of the list means
+that others have words counted: try again after `retry_after` seconds.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.

@@ -16,7 +16,8 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::ledger::unseen::{Seen, view_in_tx, views_in_tx};
+use super::orders::OrderView;
+use crate::ledger::unseen::{Reader, Seen, view_in_tx, views_in_tx};
 use crate::ledger::{LedgerError, digest_of};
 
 /// Who made a change: a member, possibly through one of their agent
@@ -110,13 +111,18 @@ impl Revision {
     fn of(view: &TransactionView) -> Result<Self, LedgerError> {
         digest_of(view).map(Self)
     }
+
+    /// As a form sends it back.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Refuses a change decided on another version of `current` than the one `access` would be
 /// served now. With no revision `expected`, the caller asked for no comparison.
 pub(in crate::ledger) async fn check_revision(
     tx: &mut StoreTx,
-    access: &AccountAccess,
+    access: &Reader,
     current: &TransactionRecord,
     expected: Option<&Revision>,
 ) -> Result<(), LedgerError> {
@@ -130,13 +136,15 @@ pub(in crate::ledger) async fn check_revision(
     }
 }
 
-/// The revision of each of `records` as `access` would be served it now.
-pub(crate) async fn revisions(
+/// The revision of each of `records` as a person with `access` would be served it now. It covers
+/// what no token reads, so none is served it.
+pub(crate) async fn revisions_for_a_person(
     tx: &mut StoreTx,
     access: &AccountAccess,
     records: &[TransactionRecord],
 ) -> Result<Vec<Revision>, LedgerError> {
-    let views = views_in_tx(tx, access, records).await?.into_iter();
+    let reader = Reader::a_person(access.clone());
+    let views = views_in_tx(tx, &reader, records).await?.into_iter();
     Ok(views.map(|view| view.revision).collect())
 }
 
@@ -198,6 +206,13 @@ pub struct TransactionView {
     /// Who last set or cleared its assignee; `null` if nobody has.
     #[schema(required)]
     pub assigned_by: Option<AttributionView>,
+    /// The shop orders it paid for, at most 10; empty when none is known, and when a person said
+    /// that there is none, which `orders_by` tells apart.
+    pub orders: Vec<OrderView>,
+    /// Who last set its orders; `null` if nobody has. With `agent` null a person did, and then
+    /// no agent token changes them.
+    #[schema(required)]
+    pub orders_by: Option<AttributionView>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -213,6 +228,7 @@ impl TransactionView {
             minor_units,
             currency: record.currency,
         };
+        let (orders, orders_by) = seen.orders(record.id);
         let mut view = Self {
             id: record.id,
             revision: Revision::default(),
@@ -257,6 +273,8 @@ impl TransactionView {
             reviewed_by: record.reviewed.as_ref().map(AttributionView::new),
             categorized_by: record.categorized.as_ref().map(AttributionView::new),
             assigned_by: record.assigned.as_ref().map(AttributionView::new),
+            orders,
+            orders_by,
             created_at: record.created_at,
             updated_at: record.updated_at,
         };

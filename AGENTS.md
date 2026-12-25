@@ -54,15 +54,15 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), whose `Bills` the forecast's readers read, still built by today's rules (`forecast/todays_bills.rs`)
   until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
-  each bill and whether it is closed, `matching.rs` with `match_payments`, the only place that links a
+  each bill and whether it is closed, `matching.rs` with `judge_payments`, the only place that links a
   payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
-  `orders`, the orders a purchase paid for, written by nothing yet: `address.rs` what an order's text
+  `orders`, the orders a purchase paid for: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
-  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/said.rs` what people said of a payment merged
+  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/standing.rs` which links stand once a name or a payment changed, `bills/said.rs` what people said of a payment merged
   or deleted, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
@@ -71,7 +71,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   by itself, `commit_quietly` says why not), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
-  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
+  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
   answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, and in
   `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
@@ -138,7 +138,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed by tier, added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
   `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
-  the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
+  `plan/names.rs` the form "Who your bills pay", the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and
@@ -155,7 +155,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of
@@ -176,7 +176,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   what the actor sees at `balances`, and hands it to the domain's report),
   `manual_rates` (exchange rates an admin enters: validated, audited and marked),
   transactions and their splits (`transactions/deleting.rs` alone says which can be deleted by
-  hand, for the deletion and the page that offers it; `transactions/view.rs` is a transaction as a
+  hand, for the deletion and the page that offers it; `transactions/orders.rs` reads and
+  replaces a purchase's orders, and alone says what a token reads of an unchecked address: its site and
+  mark, never its path; `transactions/view.rs` is a transaction as a
   caller is served it, with its revision, a digest of exactly that, and the one check of a revision a
   change expects), `review_count` (how many wait for a review, in the accounts
   the actor reads), merging, un-merging and dismissing possible duplicates, `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two

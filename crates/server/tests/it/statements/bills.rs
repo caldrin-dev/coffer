@@ -108,6 +108,7 @@ impl World {
             transaction,
             bill: BillId { item, on: DUE },
             amount_minor,
+            closes: false,
             made_by: LinkMadeBy::Person(self.alices()),
             created_at: self.server.clock.now(),
         })

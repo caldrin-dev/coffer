@@ -483,6 +483,11 @@ impl Ledger {
         let sides = (&target, &duplicate);
         let cuts_said = said::is_cut(&mut tx, actor, &access, sides, shows.amount_minor).await?;
         let orders = merged_orders(&mut tx, actor, sides, turned, discard_duplicate_state).await?;
+        // A person's word is given up only by someone who read it, as it is now.
+        let unread = expected.target.is_none() || expected.duplicate.is_none();
+        if unread && orders.discards_a_persons() {
+            return Err(LedgerError::Invalid(DISCARD_UNREAD));
+        }
         // Turned, what the caller agreed to discard is what stays: that is no word about the
         // other one's.
         let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();

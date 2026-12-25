@@ -101,7 +101,7 @@ impl Bills {
         }
     }
 
-    /// Reads the links as they are. It makes none: [`match_payments`](super::match_payments)
+    /// Reads the links as they are. It makes none: [`judge_payments`](super::judge_payments)
     /// does.
     #[must_use]
     pub fn new(input: &BillsInput) -> Self {

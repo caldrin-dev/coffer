@@ -121,8 +121,10 @@ impl Need {
 
     /// A member links what is left of the payment.
     fn link(&mut self, transaction: TransactionId, bill: BillId) {
-        let amount_minor = self.rest_of(&self.bills(), transaction);
+        let bills = self.bills();
+        let amount_minor = self.rest_of(&bills, transaction);
         self.input.links.push(BillLink {
+            closes: bills.get(bill).is_some_and(|bill| bill.is_approximate),
             transaction,
             bill,
             amount_minor,

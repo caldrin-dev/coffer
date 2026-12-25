@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{SourceRecordId, StatementImportId, TransactionId};
-use coffer_domain::orders::SetBy;
 use coffer_domain::policy::AccountAccess;
 use coffer_store::{Attribution, MovedLine, StatementImportRecord, StoreTx, TransactionRecord};
 use jiff::Timestamp;
@@ -22,7 +21,7 @@ use crate::canonical::by_hand::{ask, ask_about_entered, return_to_person};
 use crate::canonical::side_by_side::drop_proven_by_moved;
 use crate::canonical::untouched::delete_untouched;
 use crate::ledger::digest_of;
-use crate::ledger::transactions::{Revision, revisions};
+use crate::ledger::transactions::{Revision, revisions_for_a_person};
 use crate::sync::apply::sync_actor;
 
 /// What becomes of a purchase with a record that the import lists.
@@ -73,10 +72,9 @@ struct Undoing {
 #[derive(Serialize)]
 struct Plan<'a> {
     import: StatementImportId,
+    /// A revision holds all that a person reads of the purchase, its orders and whose they are
+    /// included.
     purchases: Vec<(Outcome, TransactionId, Revision)>,
-    /// The orders of each purchase that has a list, which its revision leaves out, and whether
-    /// they are a person's. One without an order says that a person decided there is none.
-    orders: Vec<(TransactionId, bool, Vec<Option<String>>)>,
     /// Each line's import and new record, with the purchase that holds it and whether it shows it.
     moved: Vec<(StatementImportId, SourceRecordId, TransactionId, bool)>,
     asked_again: &'a [Pair],
@@ -142,16 +140,8 @@ impl Undoing {
     async fn plan(&self, tx: &mut StoreTx, access: &AccountAccess) -> Result<String, ImportError> {
         let (outcomes, records): (Vec<Outcome>, Vec<TransactionRecord>) =
             self.purchases.iter().cloned().unzip();
-        let revisions = revisions(tx, access, &records).await?;
+        let revisions = revisions_for_a_person(tx, access, &records).await?;
         let purchases = outcomes.into_iter().zip(&records).zip(revisions);
-        let with_orders = records.iter().filter(|one| one.orders.is_some());
-        let with_orders: Vec<TransactionId> = with_orders.map(|one| one.id).collect();
-        let orders: BTreeMap<_, _> = tx.orders_of(&with_orders).await?.into_iter().collect();
-        let orders = orders.into_iter().map(|(purchase, list)| {
-            let texts = list.entries.iter();
-            let texts = texts.map(|entry| Some(entry.order.as_ref()?.stored_text().clone()));
-            (purchase, list.set_by == SetBy::Person, texts.collect())
-        });
         let moved = self.moved.iter();
         let moved = moved.map(|line| (line.import, line.to, line.purchase, line.shown));
         Ok(digest_of(&Plan {
@@ -159,7 +149,6 @@ impl Undoing {
             purchases: purchases
                 .map(|((outcome, one), revision)| (outcome, one.id, revision))
                 .collect(),
-            orders: orders.collect(),
             moved: moved.collect(),
             asked_again: &self.asked_again,
         })?)

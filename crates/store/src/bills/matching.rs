@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart, PaymentWords};
+use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
@@ -15,6 +15,7 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
+use super::naming::{BillMarkRecord, BillMarkState};
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::open_tx;
@@ -128,6 +129,9 @@ pub struct PaymentRow {
     pub amount: Money,
     pub payee: Option<String>,
     pub description: String,
+    /// The payee and the description of each of its bank records, once
+    /// [`StoreTx::read_record_texts`] read them.
+    pub record_texts: Vec<(Option<String>, String)>,
     /// Whether the texts are somebody's own, since no bank reported it.
     pub is_typed: bool,
     pub parts: Vec<PaymentPart>,
@@ -141,22 +145,36 @@ pub struct PaymentRow {
 pub struct ItemBills {
     pub item: PlannedItemRecord,
     pub records: BillRecords,
-    /// From which month on, in the order they were written, its amount is only about what will be
-    /// paid, or no longer is.
-    pub approximate: Vec<(CalendarMonth, bool)>,
+    /// What is said and what is proposed of whether its amount is only about what will be paid.
+    pub marks: Vec<BillMarkRecord>,
+    /// How many times its names or its mark were changed.
+    pub names_changed: i64,
     /// It was there at the upgrade, and the job of the first matching hasn't come to it.
     pub awaits_first_matching: bool,
 }
 
 impl ItemBills {
-    /// Whether the amount of `month` is only about what will be paid: what the version in force in
-    /// it says, by the rule of
-    /// [`PlanVersions::in_force`](coffer_domain::plan::PlanVersions::in_force).
+    fn mark(&self, state: BillMarkState) -> Option<&BillMarkRecord> {
+        self.marks.iter().find(|one| one.state == state)
+    }
+
+    /// What was said last of whether it is approximate, and by whom.
     #[must_use]
-    pub fn is_approximate_in(&self, month: CalendarMonth) -> bool {
-        let mut by_then = self.approximate.iter().rev();
-        let found = by_then.find(|(from, _)| *from <= month);
-        found.or(self.approximate.first()).is_some_and(|one| one.1)
+    pub fn said_mark(&self) -> Option<&BillMarkRecord> {
+        self.mark(BillMarkState::Said)
+    }
+
+    /// The proposal that it is approximate, while nobody answered it.
+    #[must_use]
+    pub fn proposed_mark(&self) -> Option<&BillMarkRecord> {
+        self.mark(BillMarkState::Proposed)
+    }
+
+    /// Whether its amount is only about what will be paid, as was said last, whatever else the plan
+    /// became since.
+    #[must_use]
+    pub fn is_approximate(&self) -> bool {
+        self.said_mark().is_some_and(|mark| mark.approximate)
     }
 }
 
@@ -198,6 +216,7 @@ fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
         },
         payee: text_opt(row, "imported_payee")?,
         description: text(row, "raw_description")?,
+        record_texts: Vec::new(),
         is_typed: int(row, "is_typed")? == 1,
         parts: vec![PaymentPart {
             category,
@@ -261,30 +280,28 @@ impl StoreTx {
         month: CalendarMonth,
     ) -> Result<Vec<ItemBills>, StoreError> {
         let items = planned_items::read_all(&mut self.tx, true, month).await?;
-        let rows = sqlx::query(
-            "SELECT item_id, effective_from, is_approximate FROM planned_item_versions \
-             ORDER BY item_id, seq",
-        )
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        let marks = super::naming::marks(&mut self.tx, None).await?;
         let mut found: BTreeMap<PlannedItemId, ItemBills> = items
             .into_iter()
             .map(|item| {
                 let bills = ItemBills {
                     item,
                     records: BillRecords::default(),
-                    approximate: Vec::new(),
+                    marks: Vec::new(),
+                    names_changed: 0,
                     awaits_first_matching: false,
                 };
                 (bills.item.id, bills)
             })
             .collect();
-        for row in &rows {
-            if let Some(of) = found.get_mut(&parsed(row, "item_id")?) {
-                let from = parsed(row, "effective_from")?;
-                of.approximate
-                    .push((from, int(row, "is_approximate")? == 1));
+        for one in marks {
+            if let Some(of) = found.get_mut(&one.item) {
+                of.marks.push(one);
+            }
+        }
+        for (item, times) in super::naming::names_changed(&mut self.tx, None).await? {
+            if let Some(of) = found.get_mut(&item) {
+                of.names_changed = times;
             }
         }
         let first = sqlx::query("SELECT item_id FROM bills_first_matching")
@@ -328,23 +345,6 @@ impl StoreTx {
         month: CalendarMonth,
     ) -> Result<ItemBills, StoreError> {
         let record = planned_items::fetch(&mut self.tx, item, month).await?;
-        let rows = sqlx::query(
-            "SELECT effective_from, is_approximate FROM planned_item_versions \
-             WHERE item_id = ? ORDER BY seq",
-        )
-        .bind(item.to_string())
-        .fetch_all(&mut *self.tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        let approximate = rows
-            .iter()
-            .map(|row| {
-                Ok((
-                    parsed(row, "effective_from")?,
-                    int(row, "is_approximate")? == 1,
-                ))
-            })
-            .collect::<Result<_, StoreError>>()?;
         let awaits_first_matching = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM bills_first_matching WHERE item_id = ?)",
         )
@@ -352,10 +352,12 @@ impl StoreTx {
         .fetch_one(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        let names_changed = super::naming::names_changed(&mut self.tx, Some(item)).await?;
         Ok(ItemBills {
             item: record,
+            names_changed: names_changed.first().map_or(0, |(_, times)| *times),
             records: records(&mut self.tx, Some(item)).await?,
-            approximate,
+            marks: self.bill_marks_of(item).await?,
             awaits_first_matching,
         })
     }
@@ -597,26 +599,50 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Notes that coffer's `link` by name rests on the first of `names`, those its item has
-    /// confirmed, that fits what the bank wrote of the payment.
+    /// Adds to each of `payments` the texts of its bank records, with the ones a merge brought.
+    /// Asked once for all of them: a name can have thousands.
     ///
     /// # Errors
     ///
     /// Backend failures.
+    pub async fn read_record_texts(
+        &mut self,
+        payments: impl Iterator<Item = &mut PaymentRow>,
+    ) -> Result<(), StoreError> {
+        let mut payments: BTreeMap<String, &mut PaymentRow> = payments
+            .map(|row| (row.transaction.to_string(), row))
+            .collect();
+        if payments.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<String> = payments.keys().map(|id| format!("\"{id}\"")).collect();
+        let rows = sqlx::query(
+            "SELECT transaction_id, payee, description FROM transaction_sources \
+             WHERE transaction_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        )
+        .bind(format!("[{}]", ids.join(",")))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            if let Some(payment) = payments.get_mut(&text(row, "transaction_id")?) {
+                let text = (text_opt(row, "payee")?, text(row, "description")?);
+                payment.record_texts.push(text);
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes that coffer's `link` rests on `name`, the one that decided it, or on none.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a name for a link that isn't by one.
     pub async fn rest_link_on_name(
         &mut self,
         link: &BillLink,
-        names: &[BillName],
+        name: Option<&BillName>,
     ) -> Result<(), StoreError> {
-        let row =
-            sqlx::query("SELECT imported_payee, raw_description FROM transactions WHERE id = ?")
-                .bind(link.transaction.to_string())
-                .fetch_one(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
-        let payee = text_opt(&row, "imported_payee")?;
-        let words = PaymentWords::new(payee.as_deref(), Some(&text(&row, "raw_description")?));
-        let name = names.iter().find(|name| name.fits(&words));
         self.set_name_behind_link(link, name.map(super::words_of).as_deref())
             .await
     }

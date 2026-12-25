@@ -296,7 +296,7 @@ For each purchase with a record that this import lists and no other does, the fi
   file: if the files say the truth, nothing counts twice.
 - **Orders do as at an unbinding** (order links design §2). A person's, or their word that there is none, keep the purchase.
   An agent's go with a purchase that nobody else worked on, and its `transaction.delete` entry says which. A purchase given
-  back keeps its orders. The `plan` has the orders of each purchase, which its revision leaves out.
+  back keeps its orders. The `plan` covers them, as part of each purchase's revision.
 - **A deletion by hand that moves a line of another file says so** in its audit entry: `lines_moved`, how many, and
   `lines_moved_in`, the imports.
 - **A closed account's imports can be undone,** as its purchases can be deleted.

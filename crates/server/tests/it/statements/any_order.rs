@@ -605,7 +605,7 @@ async fn live(seed: u64) -> Happened {
         let minutes = i64::try_from(clock.below(3)).unwrap() - 1;
         let by = SignedDuration::from_mins(minutes);
         world.server.clock.advance(by);
-        story.step(&mut chance).await;
+        Box::pin(story.step(&mut chance)).await;
     }
     // Every file again, in another order: all of it is there.
     for card in [0, 1] {

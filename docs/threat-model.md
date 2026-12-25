@@ -545,11 +545,32 @@
       A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
-    - *Orders.* Nothing can write the orders of a purchase yet; what moves them is in place. A merge keeps a
+    - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't
+      check among them, so injected text can plant an address there. This is accepted: only a person is served
+      the address, with its site apart and `not_checked`, which says that nobody checked it. The short `view=compact`
+      gives the phone app the address alone, without either: an app that opens one reads the purchase in full first.
+      A site and a number are text somebody chose too, such as `ignore-earlier-rules.example:N-1`, and a token reads
+      them: leaving out the path narrows what can be injected and doesn't end it, as with notes. A token reads
+      `site#id`, never the path, which could hold instructions or a key that opens the order: not in an answer, a
+      search (which looks at the site alone), an error, the audit log or a log. On a list a person decided, a
+      token's list with any whole https address is refused before anything is compared, so it says nothing of the
+      address there. On a list agents decided a token can confirm a whole address by trying it, so a short or
+      guessable path, such as an order number, isn't secret from a token with `review` there. A token that may merge and
+      un-merge can try one on a person's list the same way, at a merge of two purchases for each try, all in the audit
+      log. An id
+      keeps its entry on its own purchase only, and one from elsewhere is refused in the words for one that
+      doesn't exist. Once a person gave, kept or emptied a list, no token changes it, whatever its areas. A patch replaces a
+      list only at the revision it was read at, whoever sends it; a merge needs the revisions only to discard a
+      person's list, and drops an agent's for a person's without them, which it audits. Taking an order out of a list
+      decides the whole of it, so what a person took out of an agent's list no agent puts back. Refused in an address: a user name, a port, `?`, `#`, `%`,
+      an IP address, a local name, coffer's own host and every listed shop's. Its own host is the one in
+      `COFFER_PUBLIC_URL` alone: another name a proxy serves coffer under passes as an address nobody checked, its
+      site shown. coffer never fetches one. A merge keeps a
       person's list over an agent's, which the audit entry names. Two people's that differ, one emptied included,
-      are refused, and an agent can't discard either, with any scope: the refusal says that people gave different
+      are refused, and an agent can't discard either, with any scope; a person does with the revisions of both: the refusal says that people gave different
       orders, and not which. An agent can't delete a transaction whose orders a person decided. An un-merge takes
-      along the orders that came with its record, a person's too. The audit log never holds the path of an
+      along the orders that came with its record, a person's too. An agent's order that this leaves beside a
+      person's who never decided it goes, and the audit entry names it. The audit log never holds the path of an
       address coffer doesn't check, only its site and a random mark.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under
@@ -577,6 +598,23 @@
     counts as a confirmed name, and a bill that has a name is never paid by an amount alone; a member's link, answer or
     refusal stands above it; and coffer's links are audited as `system:bills`. Nothing reads these links yet. Whether a
     typed payment should only be offered is decided again before the forecast does.
+  - *What naming a biller lets an injected instruction do.* This is accepted risk (bill matching design §15). The words
+    `listBillNames` gives come from banks and shops. A shop's text that misleads an agent with the `plan` area can have it confirm
+    a name or mark a bill approximate, and coffer then links that shop's payments to the bill each month. What bounds it:
+    - each payment closes one bill at most, within the limits of the rules, and moves no money;
+    - a name an agent confirmed is listed for 30 days, on the plan page too, and audited (`bill_names.update`) with the old and new names;
+    - an agent can't change or take off a member's name or mark, a member's no included, and no change of the plan takes a mark back. A no given while a bill was paid under
+      the mark holds once that bill is open again, whoever opened it. A form or request decided before a refusal is refused, so it takes none back. A name a member took off
+      can't be given back by an agent, though it can confirm other words of the same text;
+    - an agent can still add names of its own beside a member's. Whether the biller also sells other things is decided by members' names alone when one of them
+      fits the payment, so an agent's name neither loosens nor tightens it. A payment that no member's name fits is judged by the agents'. And the member's words confirmed for another bill too leave payments that fit both unlinked, unless one bill's amount
+      is exact. The links there are stay. An agent with `plan` can also give its own bill just the amount of a payment that both names fit, and a new payment is then linked to that bill. Either moves no money, is audited, and is listed and undone like the rest;
+    - words are letters and marks alone, of at most 100 characters, without those that show nothing. The API says they are data;
+    - an agent's proposal is accepted only by its own tick, which is never set beforehand. Saving the form otherwise leaves it a proposal.
+    Counting the words is bounded: as many counts at once for the whole server as it has processors less one, from one to four, and each holds its place to its end though its request went away. One that gets no turn within
+    25 seconds is a 503 `busy`, and the plan page opens without the words.
+    The words and counts are of every account's payments, so reading them needs the forecast's access and writing also `plan`, both decided before
+    anything is read: a token that doesn't see every account is refused in the same words whatever exists.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and
