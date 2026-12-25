@@ -275,20 +275,20 @@ async fn a_merge_of_two_without_records_looks_again_at_what_they_leave() {
     for id in ["hold", "final"] {
         take_out(&lunch, id, id).await;
     }
-    let hold = lunch.of("hold").await;
+    let banks = lunch.of("hold").await;
     let asks = lunch.asks().await;
-    let (first, second) = if asks.contains(&pair(hold, held)) {
+    let (first, second) = if asks.contains(&pair(banks, held)) {
         (held, other)
     } else {
         (other, held)
     };
-    assert!(asks.contains(&pair(hold, first)), "the hold with one");
-    assert!(!asks.contains(&pair(hold, second)), "not with both");
+    assert!(asks.contains(&pair(banks, first)), "the hold with one");
+    assert!(!asks.contains(&pair(banks, second)), "not with both");
 
     let one = json!({"duplicate": first, "discard_duplicate_state": true});
     let (status, _) = merge(&lunch.world, tipped, one).await;
 
     assert_eq!(status, StatusCode::OK);
     let asks = lunch.asks().await;
-    assert!(asks.contains(&pair(hold, second)), "it counts unseen");
+    assert!(asks.contains(&pair(banks, second)), "it counts unseen");
 }
