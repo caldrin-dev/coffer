@@ -158,7 +158,7 @@ impl StoreTx {
         )
         .bind(item.to_string())
         .bind(name_of(fact))
-        .bind(from.map(|from| from.to_string()).unwrap_or_default())
+        .bind(from.map_or_else(String::new, |from| from.to_string()))
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

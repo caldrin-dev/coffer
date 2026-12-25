@@ -22,11 +22,10 @@ const LEFT_OUT: &str = "Each bill also has its `category`, and each of its `paym
     and `closes`: list again with `view` set to `full` for them. A bill without `autopay` or \
     `paid_from` is one of which nobody knows that, never no; an item without `how_paid` is one of \
     which nobody said, and without `last_paid_from` one whose payments don't show it. Everything \
-    else that isn't here \
-    is false, null, 0 or empty: `approximate`, `paid`, `left`, `held`, `answer`, `payments` and \
-    `may_be_paid_by` of a bill, `paused`, `matching_failed`, `links_not_counted`, \
-    `refused_payments`, `ended` and `paid_outside` of a planned item, and on the first page \
-    `closed_by_agents` and `items_by_agents`, which no later page has.";
+    else that isn't here is false, null, 0 or empty: `approximate`, `paid`, `left`, `held`, \
+    `answer`, `payments` and `may_be_paid_by` of a bill, `paused`, `matching_failed`, \
+    `links_not_counted`, `refused_payments`, `ended` and `paid_outside` of a planned item, and on \
+    the first page `closed_by_agents` and `items_by_agents`, which no later page has.";
 
 /// The listing's `view`.
 pub(super) fn page_view() -> Object {
@@ -69,8 +68,8 @@ impl From<BillPaidBy> for CompactBillPaidBy {
         } = paid;
         Self {
             transaction,
-            account,
             posted_on,
+            account,
             minor_units,
             basis,
         }

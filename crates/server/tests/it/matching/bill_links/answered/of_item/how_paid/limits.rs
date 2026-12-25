@@ -1,0 +1,207 @@
+//! Who learns how a bill is paid, how much agents may say of it, and what a new name, a closed account
+//! and a word that can't be read do (autopay design §3.3, §7, §8).
+
+use coffer_domain::bills::BillWay;
+use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
+use coffer_server::secrets::SecretToken;
+use coffer_store::BillWayRecord;
+
+use super::*;
+
+fn grant(target: GrantTarget, level: AccountLevel) -> Vec<TokenGrant> {
+    vec![TokenGrant { target, level }]
+}
+
+/// Everything that `token` is answered of the plan, its bills and what was done, whole.
+async fn all_answers(
+    rent: &Rent,
+    token: &SecretToken,
+    hidden: AccountId,
+) -> Vec<(String, u16, String)> {
+    let item = rent.item.as_str().unwrap();
+    let mut asked = vec![(Method::DELETE, format!("plan-items/{item}"), None)];
+    for account in [hidden, AccountId::new()] {
+        let by_it = json!({"revision": "any", "how_paid": {"paid_from": {"account": account}}});
+        asked.push((Method::PUT, format!("plan-items/{item}/bills"), Some(by_it)));
+        asked.push((Method::GET, format!("bills?paid_from={account}"), None));
+    }
+    let reads = ["bills", "plan-items", "audit", "accounts", "forecast"];
+    let reads = reads.map(str::to_owned).into_iter();
+    let one = [format!("plan-items/{item}"), format!("bills?item={item}")];
+    asked.extend(reads.chain(one).map(|uri| (Method::GET, uri, None)));
+    let mut answers = Vec::new();
+    for (method, uri, body) in asked {
+        let what = format!("{method} {}", uri.split(['?', '/']).next().unwrap());
+        let uri = format!("/api/v1/{uri}");
+        let sent = rent.world.send(method, &uri, token, body.as_ref());
+        let (status, text) = sent.await;
+        answers.push((what, status.as_u16(), text));
+    }
+    answers
+}
+
+/// A token that doesn't see every account is answered the same, whatever was said of how a bill is
+/// paid and whether the account that pays exists: by refusals that name nothing, and by the plan,
+/// which doesn't have the facts.
+#[tokio::test]
+async fn a_token_that_cant_see_an_account_learns_nothing_of_what_pays() {
+    let rent = Rent::weekly().await;
+    let hidden = rent.world.funded("Hidden card", 0).await;
+    let (world, checking) = (&rent.world, GrantTarget::Account(rent.checking));
+    let some = grant(checking, AccountLevel::Write);
+    let balances = grant(GrantTarget::All, AccountLevel::Balances);
+    let mut tokens = Vec::new();
+    for grants in [some, balances] {
+        let token = world.token(Scope::Write, grants).await;
+        tokens.push((all_answers(&rent, &token, hidden).await, token));
+    }
+    for (before, _) in &tokens {
+        let other_answers = before.iter().filter(|one| ![200, 403].contains(&one.1));
+        let other_answers: Vec<_> = other_answers.map(|one| (&one.0, one.1)).collect();
+        assert_eq!(other_answers, [], "it says more than no");
+        for (what, status) in [("PUT plan-items", 403), ("GET bills", 403)] {
+            let of: Vec<_> = before.iter().filter(|one| one.0 == what).collect();
+            assert!(of.len() > 1, "{what}");
+            assert!(of.iter().all(|one| one.1 == status), "{what}");
+            assert!(of.iter().all(|one| one.2 == of[0].2), "{what}");
+        }
+        let mut plans = before.iter().filter(|one| one.0 == "GET plan-items");
+        assert!(plans.all(|one| one.1 == 200));
+    }
+
+    let by_hidden = json!({"account": hidden});
+    for paid_from in [by_hidden, other("Hidden card"), Value::Null] {
+        let said = json!({"autopay": true, "paid_from": paid_from, "from": THIS_MONTH});
+        rent.alice_tells(how(said)).await;
+        for (before, token) in &tokens {
+            let now = all_answers(&rent, token, hidden).await;
+            for (now, before) in now.iter().zip(before) {
+                assert!(now == before, "{} tells of it", now.0);
+                for fact in ["autopay", "paid_from", "how_paid"] {
+                    assert!(!now.2.contains(fact), "{} has `{fact}`", now.0);
+                }
+            }
+        }
+    }
+}
+
+/// Whoever reads every account reads how a bill is paid, and only who may change the plan says it.
+#[tokio::test]
+async fn a_token_that_reads_all_is_told_and_says_nothing() {
+    let rent = Rent::weekly().await;
+    let hers = json!({"paid_from": {"account": rent.checking}, "from": THIS_MONTH});
+    rent.alice_tells(how(hers)).await;
+    let every = |level| grant(GrantTarget::All, level);
+    let reads = rent
+        .world
+        .token(Scope::Read, every(AccountLevel::Transactions));
+    let reads = reads.await;
+    let writes = rent.world.token(Scope::Write, every(AccountLevel::Write));
+    let writes = writes.await;
+    let uri = format!("/api/v1/bills?paid_from={}", rent.checking);
+    for token in [&reads, &writes] {
+        let (status, text) = rent.world.send(Method::GET, &uri, token, None).await;
+        assert_eq!(status, 200);
+        let page: Value = serde_json::from_str(&text).unwrap();
+        let word = &page["plan_items"][0]["how_paid"]["paid_from"]["now"];
+        assert_eq!(word["value"]["account"]["id"], json!(rent.checking));
+    }
+    for (token, status) in [(&reads, 403), (&writes, 200)] {
+        let mut body = how(json!({"autopay": true}));
+        body["revision"] = rent.revision().await;
+        let uri = rent.uri();
+        let sent = rent.world.send(Method::PUT, &uri, token, Some(&body));
+        assert_eq!(sent.await.0, status);
+    }
+}
+
+/// Of 200 words an agent adds no more, and still changes one, repeats one and is told so. A member
+/// has no limit.
+#[tokio::test]
+async fn an_agent_leaves_at_most_200_words() {
+    let rent = Rent::weekly().await;
+    let agent = rent.agent().await.agent();
+    assert!(agent.is_some());
+    let by = SaidBy { agent, ..rent.by() };
+    let mut tx = rent.world.server.store.begin().await.unwrap();
+    for ago in 1..=199_i64 {
+        let from = date(2026, 10, 1).checked_sub(jiff::SignedDuration::from_hours(24 * ago));
+        let word = BillWayRecord {
+            item: id(&rent.item),
+            way: BillWay::Autopay(Some(ago % 2 == 0)),
+            from: Some(from.unwrap()),
+            by,
+            at: rent.world.server.clock.now(),
+        };
+        tx.put_bill_way(&word).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let green = other("Green card");
+    let both = json!({"autopay": true, "paid_from": green, "from": SECOND});
+    let too_many = async |body: &Value, case: &str| {
+        let before = rent.everything().await;
+        let said = rent.agent_tells(how(body.clone())).await;
+        refused(&said, "conflict", "tell the member", case);
+        assert!(rent.everything().await == before, "{case}: it wrote");
+    };
+
+    too_many(&both, "both at 199").await;
+    for (case, body) in [
+        ("the 200th", json!({"autopay": true, "from": SECOND})),
+        ("another value", json!({"autopay": null, "from": SECOND})),
+        ("said again", json!({"autopay": null, "from": THIRD})),
+    ] {
+        assert_eq!(rent.agent_tells(how(body)).await.0, 200, "{case}");
+    }
+    let one = json!({"paid_from": green, "from": SECOND});
+    too_many(&one, "one at 200").await;
+
+    let hers = json!({"autopay": true, "paid_from": green, "from": THIRD});
+    rent.alice_tells(how(hers)).await;
+    let changed = json!({"autopay": false, "from": SECOND});
+    let changed = rent.agent_tells(how(changed)).await;
+    assert_eq!(changed.0, 200, "a value changed beside 202");
+    too_many(&one, "one at 202").await;
+}
+
+/// The revision covers ids, so what was decided on it still stands once an account has another name
+/// or is closed, and the list says both.
+#[tokio::test]
+async fn a_new_name_or_a_closed_account_moves_no_revision() {
+    let rent = Rent::weekly().await;
+    let green = rent.world.funded("Green card", 0).await;
+    let said = json!({"paid_from": {"account": green}, "from": THIS_MONTH});
+    assert_eq!(rent.agent_tells(how(said)).await.0, 200);
+    let revision = rent.revision().await;
+    let uri = format!("/api/v1/accounts/{green}");
+    for (patch, name, closed) in [
+        (json!({"name": "Emerald"}), "Emerald", false),
+        (json!({"closed": true}), "Emerald", true),
+    ] {
+        rent.world.admin_send(Method::PATCH, &uri, &patch).await;
+        let account = json!({"id": green, "name": name, "closed": closed});
+        let shown = rent.shown().await;
+        let now = &shown["plan_item"]["how_paid"]["paid_from"]["now"]["value"];
+        assert_eq!(now["account"], account);
+        assert_eq!(shown["bills"][0]["paid_from"]["account"], account);
+        assert_eq!(shown["plan_item"]["revision"], revision, "{name}");
+    }
+}
+
+/// A word that can't be read reads as not said, and nobody writes over it unseen.
+#[tokio::test]
+async fn a_word_that_cant_be_read_stops_no_list_and_no_other_word_takes_its_place() {
+    let rent = Rent::weekly().await;
+    let said = json!({"autopay": true, "paid_from": other("Green card"), "from": THIS_MONTH});
+    assert_eq!(rent.agent_tells(how(said)).await.0, 200);
+    let broken = "UPDATE bill_ways SET other = 'Green card ' || ? WHERE fact = 'paid_from'";
+    rent.plant(broken, "44171").await;
+
+    let first = by_date(&rent).await[0].clone();
+    assert_eq!(first, (FIRST.to_owned(), json!(true), Value::Null));
+    let again = json!({"paid_from": other("Red card"), "from": THIS_MONTH});
+    let again = rent.agent_tells(how(again)).await;
+    refused(&again, "conflict", "can't be read", "said again");
+    let deleted = rent.agent_asks(Method::DELETE, None).await;
+    assert_eq!(deleted.0, 409, "nobody can tell whose it was");
+}

@@ -71,7 +71,8 @@ impl HowPaidInput {
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Invalid`] for a label that is none, which isn't repeated, or a day alone.
+    /// [`LedgerError::PaidFromLabel`] for a label that is none, [`LedgerError::Invalid`] for a day
+    /// alone.
     pub(super) fn said(&self) -> Result<Vec<BillWay>, LedgerError> {
         let mut said = Vec::new();
         match self.autopay {
@@ -86,21 +87,7 @@ impl HowPaidInput {
                 said.push(BillWay::PaidFrom(Some(PaidFrom::Account(*account))));
             }
             Patch::Set(PaidFromInput::Other(label)) => {
-                use coffer_domain::bills::PaidFromLabelError as Why;
-                let label = PaidFromLabel::parse(label).map_err(|why| {
-                    LedgerError::Invalid(match why {
-                        Why::Length => "`other` has 1 to 40 characters, spaces around it aside",
-                        Why::Hidden => {
-                            "`other` holds a character that can't be seen or that misleads: write \
-                             it without"
-                        }
-                        Why::Blank => "`other` shows nothing: write a word that people know",
-                        Why::Numbers => {
-                            "`other` holds more than 4 digits: write at most the last 4 of a card, \
-                             never its whole number"
-                        }
-                    })
-                })?;
+                let label = PaidFromLabel::parse(label).map_err(LedgerError::PaidFromLabel)?;
                 said.push(BillWay::PaidFrom(Some(PaidFrom::Other(label))));
             }
         }
