@@ -69,9 +69,10 @@ impl Ledger {
 
     /// Lets no rule start to run or be taken back any more, those that wait for a place
     /// included, and ends those that go on at their next batch. The server calls it as soon as
-    /// it is told to stop.
+    /// it is told to stop. Nor does any count of words begin then.
     pub(crate) fn close_rule_work(&self) {
         self.rule_work.close();
+        self.word_counts.close();
     }
 
     /// Waits until no rule runs or is taken back. The server calls it once it answers no more

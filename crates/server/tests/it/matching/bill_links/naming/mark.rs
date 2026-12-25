@@ -3,6 +3,7 @@
 
 use coffer_domain::plan::CalendarMonth;
 
+use super::super::moved::{due, fortnightly, one_off};
 use super::*;
 
 impl Rent {
@@ -79,6 +80,88 @@ async fn no_change_of_plan_brings_back_a_mark_a_member_took_off() {
         assert_eq!(marked, [true, false], "{what}");
         assert_eq!(rent.listed_rent().await["approximate"], false, "{what}");
         assert_eq!(rent.links().await, one("2026-11-05", 300, "name"), "{what}");
+    }
+}
+
+/// 3.00 pay 10.00 under an agent's mark, and the member then says that the amount isn't
+/// approximate. What was paid stays so. Once the agent takes its name off, the bill is open, and
+/// the same 3.00 pay only a part of it.
+#[tokio::test]
+async fn a_members_no_holds_once_an_agent_opens_the_bill_again() {
+    for (what, schedule, on, days_later) in [
+        ("this month's", monthly("2026-11-05"), "2026-11-05", 0),
+        (
+            "an earlier month's",
+            monthly("2026-11-05"),
+            "2026-11-05",
+            31,
+        ),
+        ("a one-off", one_off("2026-11-10"), "2026-11-10", 0),
+        ("a past one-off", one_off("2026-11-10"), "2026-11-10", 31),
+    ] {
+        let rent = due(1_000, &schedule).await;
+        rent.pay("2026-11-11", 300).await;
+        rent.agent_names(&[named("purchase", "confirmed")]).await;
+        assert_eq!(rent.agent_marks(true).await.0, 200, "{what}");
+        let clock = &rent.world.server.clock;
+        clock.advance(jiff::SignedDuration::from_hours(24 * days_later));
+        rent.member_names("purchase", false).await;
+        assert_eq!(rent.links().await, one(on, 300, "name"), "{what}");
+
+        let opened = json!([{"item": rent.item, "due_on": on}]);
+        assert_eq!(rent.agent_names(&[]).await["opens"], opened, "{what}");
+        rent.agent_names(&[named("purchase", "confirmed")]).await;
+
+        assert_eq!(rent.links().await, one(on, 300, "name"), "{what}");
+        let saved = rent.agent_names(&[]).await;
+        assert_eq!(saved["opens"], json!([]), "{what}: it wasn't paid");
+    }
+}
+
+/// 8.50 pay the 10.00 of the 15th under the mark. The mark is taken off while the plan has no such
+/// date, or before the bill's day moves: it is paid on whatever day it is due.
+#[tokio::test]
+async fn a_bill_paid_under_the_mark_stays_paid_when_its_date_goes_or_moves() {
+    let ended = json!({"type": "recurring", "every": 2, "unit": "weeks",
+                       "anchor_on": "2026-11-01", "end_on": "2026-11-10"});
+    for (what, first, before, after, on) in [
+        (
+            "gone and back",
+            fortnightly(),
+            Some(ended),
+            fortnightly(),
+            "2026-11-15",
+        ),
+        (
+            "moved",
+            monthly("2026-11-15"),
+            None,
+            monthly("2026-11-20"),
+            "2026-11-20",
+        ),
+    ] {
+        let rent = due(1_000, &first).await;
+        if before.is_some() {
+            // The bill of the 1st, so that the other payment is the 15th's.
+            rent.pay("2026-11-02", 1_000).await;
+        }
+        rent.pay("2026-11-14", 850).await;
+        rent.agent_names(&[named("purchase", "confirmed")]).await;
+        rent.agent_marks(true).await;
+        let paid_on = |on: &str| (on.to_owned(), 850, "name");
+        let is_paid = rent.links().await.contains(&paid_on("2026-11-15"));
+        assert!(is_paid, "{what}");
+        if let Some(schedule) = before {
+            rent.change(&json!({"schedule": schedule})).await;
+        }
+        assert_eq!(rent.agent_marks(false).await.0, 200, "{what}");
+        rent.change(&json!({"schedule": after})).await;
+        assert!(rent.links().await.contains(&paid_on(on)), "{what}");
+
+        let saved = rent.agent_names(&[]).await;
+
+        let opened = json!([{"item": rent.item, "due_on": on}]);
+        assert_eq!(saved["opens"], opened, "{what}: it was paid until now");
     }
 }
 

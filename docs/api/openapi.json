@@ -11947,7 +11947,7 @@
           },
           "sells_more": {
             "type": "boolean",
-            "description": "Whether the biller also sells the household other things. coffer then links only a payment\nnear the bill's amount, unless another name of the bill that doesn't say so fits it too."
+            "description": "Whether the biller also sells the household other things. coffer then links only a payment\nnear the bill's amount, unless another name of the bill that doesn't say so fits it too. When\na name that a member confirmed fits a payment, only members' names decide that."
           },
           "state": {
             "$ref": "#/components/schemas/NameState"

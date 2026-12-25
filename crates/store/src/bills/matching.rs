@@ -145,12 +145,26 @@ pub struct ItemBills {
     /// What was proposed and said of whether its amount is only about what will be paid, the oldest
     /// first.
     pub marks: Vec<BillMarkRecord>,
+    /// The days of the bills that were paid while approximate when the mark was taken off, each
+    /// with whether it was opened since.
+    pub closings: BTreeMap<Date, bool>,
     /// It was there at the upgrade, and the job of the first matching hasn't come to it.
     pub awaits_first_matching: bool,
 }
 
 impl ItemBills {
-    /// Whether the amount of the bills of `month` is only about what will be paid: what was said
+    /// Whether the amount of the bill of `on` is only about what will be paid. One that was paid
+    /// when the mark was taken off stays so while a payment of it is left, and once it is opened
+    /// it never is again by that mark.
+    #[must_use]
+    pub fn is_approximate_on(&self, on: Date) -> bool {
+        match self.closings.get(&on) {
+            Some(opened) => !opened && self.records.payments.iter().any(|one| one.bill.on == on),
+            None => CalendarMonth::of(on).is_ok_and(|month| self.is_approximate_in(month)),
+        }
+    }
+
+    /// What the marks alone say, whatever was paid: whether the amount of the bills of `month` is only about what will be paid: what was said
     /// last of those that count by then, whatever else the plan became since. A one-off has one
     /// bill, so its mark is that bill's on whatever day it is due.
     #[must_use]
@@ -288,6 +302,7 @@ impl StoreTx {
                     item,
                     records: BillRecords::default(),
                     marks: Vec::new(),
+                    closings: BTreeMap::new(),
                     awaits_first_matching: false,
                 };
                 (bills.item.id, bills)
@@ -296,6 +311,11 @@ impl StoreTx {
         for one in marks {
             if let Some(of) = found.get_mut(&one.item) {
                 of.marks.push(one);
+            }
+        }
+        for (item, on, opened) in self.bill_closings(None).await? {
+            if let Some(of) = found.get_mut(&item) {
+                of.closings.insert(on, opened);
             }
         }
         let first = sqlx::query("SELECT item_id FROM bills_first_matching")
@@ -346,8 +366,10 @@ impl StoreTx {
         .fetch_one(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
+        let closings = self.bill_closings(Some(item)).await?.into_iter();
         Ok(ItemBills {
             item: record,
+            closings: closings.map(|(_, on, opened)| (on, opened)).collect(),
             records: records(&mut self.tx, Some(item)).await?,
             marks: self.bill_marks_of(item).await?,
             awaits_first_matching,

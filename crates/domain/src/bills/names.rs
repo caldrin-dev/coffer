@@ -130,6 +130,7 @@ pub enum BillNameError {
 pub struct BillName {
     words: BTreeSet<String>,
     sells_more: bool,
+    is_a_members: bool,
 }
 
 /// Its words, folded, in order and apart by one space: two names of the same words read alike.
@@ -159,11 +160,29 @@ impl BillName {
         if !words.iter().any(|word| can_be_a_name(word)) {
             return Err(BillNameError::NoWord);
         }
-        let name = Self { words, sells_more };
+        let name = Self {
+            words,
+            sells_more,
+            is_a_members: false,
+        };
         if is_long(&name.to_string()) {
             return Err(BillNameError::TooLong);
         }
         Ok(name)
+    }
+
+    /// The same name, confirmed by a member themselves: beside it, what an agent's name says of
+    /// the biller counts for nothing.
+    #[must_use]
+    pub fn of_a_member(self) -> Self {
+        Self {
+            is_a_members: true,
+            ..self
+        }
+    }
+
+    pub(super) fn is_a_members(&self) -> bool {
+        self.is_a_members
     }
 
     /// The words, folded, in order.

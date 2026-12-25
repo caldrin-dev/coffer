@@ -567,13 +567,16 @@
     a name or mark a bill approximate, and coffer then links that shop's payments to the bill each month. What bounds it:
     - each payment closes one bill at most, within the limits of the rules, and moves no money;
     - a name an agent confirmed is listed for 30 days, on the plan page too, and audited (`bill_names.update`) with the old and new names;
-    - a member's name or mark is out of an agent's reach, a member's no to a mark included, and no change of the plan takes a mark back. A name a member took off
+    - an agent can't change or take off a member's name or mark, a member's no included, and no change of the plan takes a mark back. A no given while a bill was paid under
+      the mark holds once that bill is open again, whoever opened it. A form or request decided before a refusal is refused, so it takes none back. A name a member took off
       can't be given back by an agent, though it can confirm other words of the same text;
-    - an agent can still add names of its own beside a member's. One that says the biller also sells other things doesn't weaken the member's: a payment that fits
-      a name without that is judged by it. But the member's words confirmed for another bill too leave payments that fit both unlinked, unless one bill's amount
+    - an agent can still add names of its own beside a member's. Whether the biller also sells other things is decided by members' names alone when one of them
+      fits the payment, so an agent's name neither loosens nor tightens it. A payment that no member's name fits is judged by the agents'. And the member's words confirmed for another bill too leave payments that fit both unlinked, unless one bill's amount
       is exact. That links nothing wrongly, keeps the links there are, and is listed and undone like the rest;
     - words are letters and marks alone, of at most 100 characters, without those that show nothing. The API says they are data;
     - an agent's proposal is accepted only by its own tick, which is never set beforehand. Saving the form otherwise leaves it a proposal.
+    Counting the words is bounded: four counts at once for the whole server, and each holds its place to its end though its request went away. One that gets no turn within
+    25 seconds is a 503 `busy`, and the plan page opens without the words.
     The words and counts are of every account's payments, so reading them needs the forecast's access and writing also `plan`, both decided before
     anything is read: a token that doesn't see every account is refused in the same words whatever exists.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request

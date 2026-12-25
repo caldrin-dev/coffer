@@ -83,7 +83,7 @@ fn carried(bill: &BillNamesView) -> Result<String, LedgerError> {
 /// costs the page nothing else.
 pub(super) async fn card(state: &AppState, actor: &Actor, csrf: &str) -> Markup {
     let read = async {
-        let list = state.ledger.bill_names(actor).await?;
+        let list = state.ledger.bill_names_for_page(actor).await?;
         let zone = state.ledger.timezone().await?;
         form(&list, &zone, csrf)
     };

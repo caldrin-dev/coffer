@@ -28,14 +28,28 @@ CREATE TABLE bill_marks (
         OR (approximate = 1 AND counts_from IS NULL AND said_by_agent IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 
+-- The bills that were paid while they were approximate, written when the mark was taken off. Such a
+-- bill stays approximate, and so paid, as long as a payment of it is left. Once none is, `opened`
+-- is 1 and it is what was said last: not approximate. A row goes where its bill goes, as the
+-- amount in bill_amounts does.
+CREATE TABLE bill_closings (
+    item_id TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
+    due_on TEXT NOT NULL
+        CHECK (due_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    opened INTEGER NOT NULL CHECK (opened IN (0, 1)),
+    PRIMARY KEY (item_id, due_on)
+) STRICT, WITHOUT ROWID;
+
 -- The names a member took off an item, or refused when an agent proposed them. No agent gives one
 -- back. They are kept for good, so whoever reads them asks for one name or for the latest few.
+-- `seq` counts what was refused of an item, the latest last.
 CREATE TABLE bill_names_refused (
     item_id TEXT NOT NULL REFERENCES planned_items (id) ON DELETE CASCADE,
     words TEXT NOT NULL CHECK (length(words) >= 3),
+    seq INTEGER NOT NULL CHECK (seq > 0),
     said_by_member TEXT NOT NULL REFERENCES members (id),
     said_at INTEGER NOT NULL,
     PRIMARY KEY (item_id, words)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX bill_names_refused_latest ON bill_names_refused (item_id, said_at DESC, words);
+CREATE UNIQUE INDEX bill_names_refused_latest ON bill_names_refused (item_id, seq);

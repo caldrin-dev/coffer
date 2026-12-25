@@ -15,7 +15,8 @@ use coffer_domain::ids::{AgentTokenId, MemberId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, MAX_PLAN_ITEMS, PlanItemType};
 use coffer_store::{
-    BillMarkRecord, BillMarkState, BillNameRecord, BillNameState, ItemBills, SaidBy, StoreTx,
+    BillMarkRecord, BillMarkState, BillNameRecord, BillNameState, ItemBills, RefusedBillName,
+    SaidBy, StoreTx,
 };
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
@@ -25,9 +26,12 @@ use utoipa::ToSchema;
 use super::{Ledger, LedgerError, audit, digest_of};
 use crate::bills::naming::{BillsStanding, WordsRead, is_approximate, is_bill, write_mark};
 use crate::http::problem::ProblemCode;
+use crate::tasks::Place;
 
 /// How long what an agent confirmed is listed.
 const LISTED_FOR: SignedDuration = SignedDuration::from_hours(30 * 24);
+/// How long a page waits for its turn to have the words counted.
+const PAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// The most names one bill may have.
 const MAX_NAMES: usize = 5;
 
@@ -108,7 +112,8 @@ pub struct BillNameView {
     /// when its bank's text has each of them as a whole word.
     pub words: String,
     /// Whether the biller also sells the household other things. coffer then links only a payment
-    /// near the bill's amount, unless another name of the bill that doesn't say so fits it too.
+    /// near the bill's amount, unless another name of the bill that doesn't say so fits it too. When
+    /// a name that a member confirmed fits a payment, only members' names decide that.
     pub sells_more: bool,
     pub state: NameState,
     /// Who confirmed it, or proposed it while it is only that.
@@ -327,19 +332,24 @@ fn names_of(bills: &ItemBills) -> Vec<BillNameView> {
     bills.records.names.iter().map(Into::into).collect()
 }
 
-fn revision_of(bills: &ItemBills) -> Result<String, LedgerError> {
+/// `refused` are the latest names a member took off the bill, the last one first: with that one a
+/// refusal moves the revision too, though it may leave the names as they were.
+fn revision_of(bills: &ItemBills, refused: &[RefusedBillName]) -> Result<String, LedgerError> {
     let said = bills.said_mark().map(BillSaidBy::of_mark);
     let proposed = bills.proposed_mark().map(BillSaidBy::of_mark);
     let mark = (is_approximate(bills), said, proposed);
-    digest_of(&(bills.item.id, names_of(bills), mark))
+    let refused = refused.first().map(|one| (&one.words, one.by, one.at));
+    digest_of(&(bills.item.id, names_of(bills), mark, refused))
 }
 
 fn view(
     bills: &ItemBills,
-    refused_names: Vec<String>,
+    refused: Vec<RefusedBillName>,
     words: Vec<CommonWord>,
 ) -> Result<BillNamesView, LedgerError> {
     let item = &bills.item;
+    let revision = revision_of(bills, &refused)?;
+    let refused_names = refused.into_iter().map(|one| one.words).collect();
     Ok(BillNamesView {
         item: item.id,
         name: item.name.as_str().to_owned(),
@@ -350,7 +360,7 @@ fn view(
         names: names_of(bills),
         refused_names,
         common_words: words.into_iter().map(Into::into).collect(),
-        revision: revision_of(bills)?,
+        revision,
     })
 }
 
@@ -536,7 +546,8 @@ impl Moment<'_> {
         if bills.item.schedule.item_type() == PlanItemType::Goal {
             return Err(LedgerError::Invalid(NOT_A_BILL));
         }
-        if revision_of(&bills)? != asked.revision {
+        let latest = tx.latest_refused_bill_names(Some(item)).await?;
+        if revision_of(&bills, &latest)? != asked.revision {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, CHANGED));
         }
         let mut refused = BTreeSet::new();
@@ -623,33 +634,78 @@ impl Moment<'_> {
             by: self.by(),
             at: self.now,
         };
-        let audited = write_mark(tx, &record, self.month, audited).await?;
+        let audited = write_mark(tx, bills, &record, self.month, audited).await?;
         Ok((audited, record.counts_from()))
     }
 }
 
 impl Ledger {
     /// Every bill with its names, its mark and the common words of its payments, and what agents
-    /// confirmed in the last 30 days.
+    /// confirmed in the last 30 days. It waits for its turn to count the words, and whoever waits
+    /// holds no connection.
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Denied`] without the forecast's access; storage failures, an item with a row
-    /// that no longer parses included.
+    /// [`LedgerError::Denied`] without the forecast's access; [`LedgerError::WordsBusy`] when its
+    /// turn doesn't come in time; [`LedgerError::Auth`] when the actor stopped holding meanwhile;
+    /// storage failures, an item with a row that no longer parses included.
     pub async fn bill_names(&self, actor: &Actor) -> Result<BillNameList, LedgerError> {
+        self.authorize_forecast(actor).await?;
+        let place = self.word_counts.place().await;
+        let place = place.ok_or(LedgerError::WordsBusy)?;
+        let actor = self.access.current(actor, self.clock.now()).await?;
+        self.list_bill_names(&actor, Some(place)).await
+    }
+
+    /// The same for a page, which is given it without the words when their turn doesn't come at
+    /// once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::bill_names`], but never [`LedgerError::WordsBusy`].
+    pub(crate) async fn bill_names_for_page(
+        &self,
+        actor: &Actor,
+    ) -> Result<BillNameList, LedgerError> {
+        let place = tokio::time::timeout(PAGE_WAIT, self.word_counts.place()).await;
+        self.list_bill_names(actor, place.ok().flatten()).await
+    }
+
+    /// Takes every place that words are counted in, until what it answers is dropped.
+    #[cfg(feature = "testkit")]
+    pub async fn take_word_places(&self) -> impl Send + use<> {
+        let mut taken = Vec::new();
+        while self.word_counts.has_room() {
+            taken.extend(self.word_counts.place().await);
+        }
+        taken
+    }
+
+    /// With the words when there is a `place` to count them in.
+    async fn list_bill_names(
+        &self,
+        actor: &Actor,
+        place: Option<Place>,
+    ) -> Result<BillNameList, LedgerError> {
         self.authorize_forecast(actor).await?;
         let mut tx = self.store.begin_read().await?;
         let today = self.time.today_seen_by(&mut tx).await?;
         let month = month_of(today)?;
         let mut all = tx.every_item_bills(month).await?;
         all.retain(|one| is_bill(one) || !one.records.names.is_empty());
-        let mut refused: BTreeMap<PlannedItemId, Vec<String>> = BTreeMap::new();
+        let mut refused: BTreeMap<PlannedItemId, Vec<RefusedBillName>> = BTreeMap::new();
         for one in tx.latest_refused_bill_names(None).await? {
-            refused.entry(one.item).or_default().push(one.words);
+            refused.entry(one.item).or_default().push(one);
         }
-        let read = WordsRead::read(&mut tx, today).await?;
+        let read = match place {
+            Some(place) => Some((WordsRead::read(&mut tx, today).await?, place)),
+            None => None,
+        };
         drop(tx);
-        let (all, mut words) = read.count(all).await?;
+        let (all, mut words) = match read {
+            Some((read, place)) => read.count(all, place).await?,
+            None => (all, BTreeMap::new()),
+        };
         let items = all.iter().map(|bills| {
             let item = bills.item.id;
             let words = words.remove(&item).unwrap_or_default();
@@ -735,9 +791,10 @@ impl Ledger {
                     result.closes.extend(closed);
                 }
             }
+            let latest = tx.latest_refused_bill_names(Some(item)).await?;
             result.items.push(BillNamesSaved {
                 item,
-                revision: revision_of(&bills)?,
+                revision: revision_of(&bills, &latest)?,
                 approximate: is_approximate(&bills),
                 approximate_from,
             });

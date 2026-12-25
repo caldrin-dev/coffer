@@ -1,6 +1,8 @@
 //! What was said of whether a bill is approximate, and which names a member took off it (bill
 //! matching design §4). The names an item has are with the other records of its bills.
 
+use std::collections::BTreeMap;
+
 use coffer_domain::bills::BillName;
 use coffer_domain::ids::{MemberId, PlannedItemId};
 use coffer_domain::plan::CalendarMonth;
@@ -159,13 +161,13 @@ impl StoreTx {
             "SELECT refused.* FROM planned_items AS item \
              JOIN bill_names_refused AS refused ON refused.item_id = item.id \
              WHERE refused.words IN (SELECT words FROM bill_names_refused \
-             WHERE item_id = item.id ORDER BY said_at DESC, words LIMIT ",
+             WHERE item_id = item.id ORDER BY seq DESC LIMIT ",
         );
         query.push_bind(LATEST_REFUSED).push(")");
         if let Some(item) = item {
             query.push(" AND item.id = ").push_bind(item.to_string());
         }
-        query.push(" ORDER BY refused.item_id, refused.said_at DESC, refused.words");
+        query.push(" ORDER BY refused.item_id, refused.seq DESC");
         let rows = query.build().fetch_all(&mut *self.tx).await;
         let rows = rows.map_err(StoreError::from_sqlx)?;
         let rows = rows.iter().map(|row| {
@@ -212,15 +214,80 @@ impl StoreTx {
         at: Timestamp,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO bill_names_refused (item_id, words, said_by_member, said_at) \
-             VALUES (?, ?, ?, ?) \
-             ON CONFLICT (item_id, words) DO UPDATE SET \
+            "INSERT INTO bill_names_refused (item_id, words, seq, said_by_member, said_at) \
+             SELECT ?1, ?2, coalesce(max(seq), 0) + 1, ?3, ?4 \
+             FROM bill_names_refused WHERE item_id = ?1 \
+             ON CONFLICT (item_id, words) DO UPDATE SET seq = excluded.seq, \
              said_by_member = excluded.said_by_member, said_at = excluded.said_at",
         )
         .bind(item.to_string())
         .bind(name.to_string())
         .bind(by.to_string())
         .bind(at.as_millisecond())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(())
+    }
+
+    /// The closings of `item`, or of every one, as [`ItemBills::closings`](crate::ItemBills) holds
+    /// them.
+    pub(super) async fn bill_closings(
+        &mut self,
+        item: Option<PlannedItemId>,
+    ) -> Result<Vec<(PlannedItemId, Date, bool)>, StoreError> {
+        read(
+            &mut self.tx,
+            "bill_closings",
+            item,
+            "item_id, due_on",
+            |row| {
+                let opened = int(row, "opened")? == 1;
+                Ok((parsed(row, "item_id")?, parsed(row, "due_on")?, opened))
+            },
+        )
+        .await
+    }
+
+    /// Replaces the closings of `item` with `closings`.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including an item that does not exist.
+    pub async fn set_bill_closings(
+        &mut self,
+        item: PlannedItemId,
+        closings: &BTreeMap<Date, bool>,
+    ) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM bill_closings WHERE item_id = ?")
+            .bind(item.to_string())
+            .execute(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        for (on, opened) in closings {
+            sqlx::query("INSERT INTO bill_closings (item_id, due_on, opened) VALUES (?, ?, ?)")
+                .bind(item.to_string())
+                .bind(on.to_string())
+                .bind(opened)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the closings of bills that no payment is left of. The matching asks it before it links
+    /// another payment to one, so that this one finds the bill as it was said to be last.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn end_unpaid_bill_closings(&mut self) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE bill_closings SET opened = 1 WHERE opened = 0 AND NOT EXISTS \
+             (SELECT 1 FROM bill_payments AS paid WHERE paid.item_id = bill_closings.item_id \
+             AND paid.due_on = bill_closings.due_on)",
+        )
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

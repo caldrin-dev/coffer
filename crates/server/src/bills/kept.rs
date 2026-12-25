@@ -290,6 +290,21 @@ impl PlanBefore {
         let planned: BTreeMap<Date, &DueDate> = dates.iter().map(|due| (due.on(), due)).collect();
         self.keep_amounts(tx, &places, &answers.replaced, &planned)
             .await?;
+        // A closing goes where its bill goes, as its amount does. One that the marks say again
+        // needs none.
+        let is_marked = after.said_mark().is_some_and(|mark| mark.approximate);
+        let closings = after.closings.iter();
+        let closings = closings.filter(|(on, _)| !places.day_is_anothers(**on));
+        let mut closings: BTreeMap<Date, bool> = closings
+            .map(|(on, opened)| (places.of(*on).unwrap_or(*on), *opened))
+            .collect();
+        closings.retain(|on, _| {
+            let month = CalendarMonth::of(*on);
+            !(is_marked && month.is_ok_and(|month| after.is_approximate_in(month)))
+        });
+        if closings != after.closings {
+            tx.set_bill_closings(item, &closings).await?;
+        }
 
         for link in stay.into_iter().filter(is_coffers) {
             let on = link.bill.on;

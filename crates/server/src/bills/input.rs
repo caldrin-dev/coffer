@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{
-    BillItem, BillLink, BillPayment, BillRefusal, BillsInput, DueDate, EARLY_DAYS, PaymentWords,
-    SAME_AMOUNT_DAYS,
+    BillItem, BillLink, BillName, BillPayment, BillRefusal, BillsInput, DueDate, EARLY_DAYS,
+    PaymentWords, SAME_AMOUNT_DAYS, Weight,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
@@ -78,12 +78,17 @@ pub(super) async fn read_items(
     Ok((read, ids.unreadable))
 }
 
+/// The confirmed ones of `names`, a member's first: they decide, so a link rests on one of them.
 pub(super) fn confirmed(
     names: &[coffer_store::BillNameRecord],
 ) -> Vec<coffer_domain::bills::BillName> {
     let names = names.iter();
     let names = names.filter(|one| one.state == BillNameState::Confirmed);
-    names.map(|one| one.name.clone()).collect()
+    let (members, agents): (Vec<_>, Vec<_>) =
+        names.partition(|one| one.by.weight() == Weight::Member);
+    let members = members.into_iter().map(|one| one.name.clone());
+    let agents = agents.into_iter().map(|one| one.name.clone());
+    members.map(BillName::of_a_member).chain(agents).collect()
 }
 
 /// The last day whose bills can matter on `day`: those a payment of that day is compared with, and
@@ -122,10 +127,10 @@ pub(super) fn dates_between(
         let values = item.values_in(read_in);
         let is_bill = is_one_off || values.spending == Some(PlanSpending::Bill);
         if is_bill && values.direction == PlanDirection::Outflow {
-            let approximate = bills.is_approximate_in(month);
             let due = item.schedules.occurrences_in(month).into_iter();
             // A plan's amount is above 0: the store reads no other.
             dates.extend(due.filter_map(|on| {
+                let approximate = bills.is_approximate_on(on);
                 DueDate::new(on, values.amount, Some(values.category), approximate).ok()
             }));
         }

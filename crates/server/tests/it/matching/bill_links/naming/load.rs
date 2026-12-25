@@ -130,6 +130,38 @@ async fn every_group_of_a_full_plan_can_be_saved() {
     );
 }
 
+/// Every place is taken: the plan opens without the words, and the API is refused after 25 seconds.
+#[tokio::test]
+async fn words_are_counted_only_in_their_turn() {
+    let rent = rent().await;
+    rent.pay("2026-11-06", 900).await;
+    let taken = rent.world.server.ledger.take_word_places().await;
+
+    let (_, plan) = rent.member().await;
+    assert!(plan.body.contains("Who your bills pay"));
+    assert!(!plan.body.contains("Words in payments"));
+
+    let time_passes = async {
+        // Until the request waits for nothing but its turn.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(25)).await;
+        tokio::time::resume();
+    };
+    let asking = rent.ask(&rent.world.admin, None);
+    let ((status, problem), ()) = tokio::join!(asking, time_passes);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem["code"], "busy");
+    assert_eq!(problem["outcome"], "not_started");
+    assert_eq!(problem["retry_after"], 5);
+
+    drop(taken);
+    let words = &rent.listed_rent().await["common_words"];
+    assert_eq!(words[0]["word"], "purchase");
+    let (_, plan) = rent.member().await;
+    assert!(plan.body.contains("Words in payments"));
+}
+
 /// 10,000 payments in the last 12 months, a payment of each bill in each month among them.
 async fn ten_thousand_payments(rent: &Rent) {
     let mut tx = rent.world.server.store.begin().await.unwrap();

@@ -98,9 +98,14 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
         return is_one.then(|| bill.id()).ok_or(NotLinked::SeveralBills);
     };
     let words = &paid.payment.words;
-    // A name that says all its payments are the bill's holds, whatever another name says beside it.
-    let mut fitting = item.names.iter().filter(|name| name.fits(words)).peekable();
-    let sells_more = fitting.peek().is_some() && fitting.all(BillName::sells_more);
+    // Beside a member's name an agent's says nothing. Of those that count, one that says all its
+    // payments are the bill's holds, whatever another says.
+    let fitting = || item.names.iter().filter(|name| name.fits(words));
+    let is_said_by_member = fitting().any(BillName::is_a_members);
+    let mut counting = fitting()
+        .filter(|name| name.is_a_members() == is_said_by_member)
+        .peekable();
+    let sells_more = counting.peek().is_some() && counting.all(BillName::sells_more);
     let mut among: Vec<_> = near().collect();
     if among.is_empty() && !sells_more {
         let due = |bill: &&Standing<'_>| bill.due.on <= paid.payment.posted_on;

@@ -1,6 +1,8 @@
 //! What a member answers an agent's proposals on the plan page, each by its own tick, and that the
 //! answer is theirs from then on.
 
+use coffer_domain::money::Currency;
+
 use super::*;
 
 /// The field that carries the proposed name of [`Rent::propose`].
@@ -106,6 +108,105 @@ async fn an_answer_that_says_two_things_is_refused() {
     }
     let listed = rent.listed_rent().await;
     assert_eq!(listed["names"][0]["state"], "proposed");
+}
+
+/// The form was opened before an agent proposed anything, and says what was refused since.
+#[tokio::test]
+async fn a_form_of_before_a_refusal_never_takes_it_back() {
+    for (what, tick, words, approximate) in [
+        ("the name", "x0.0", "purchase", false),
+        ("the mark", "x0", "", true),
+    ] {
+        let rent = rent().await;
+        let (mut browser, plan) = rent.member().await;
+        rent.propose().await;
+        let refused = rent.save(&[("n0.0", ""), PROPOSED, (tick, "yes")]).await;
+        assert_eq!(refused.status, 303, "{what}");
+        // Nothing but the refusal is left of the proposals.
+        if tick == "x0.0" {
+            assert_eq!(rent.agent_marks(false).await.0, 200);
+        }
+        let before = rent.listed_rent().await;
+
+        let stale = rent.submit((&mut browser, &plan), words, approximate).await;
+
+        assert_eq!(stale.status, 409, "{what}");
+        assert_eq!(rent.listed_rent().await, before, "{what}");
+    }
+}
+
+/// An agent proposes a name and a member refuses it: all else is as it was.
+#[tokio::test]
+async fn a_refused_name_moves_the_revision() {
+    let rent = rent().await;
+    let (mut browser, plan) = rent.member().await;
+    rent.agent_names(&[named("purchase", "proposed")]).await;
+    let refused = rent.save(&[("n0.0", ""), PROPOSED, ("x0.0", "yes")]).await;
+    assert_eq!(refused.status, 303);
+
+    let stale = rent.submit((&mut browser, &plan), "purchase", false).await;
+
+    assert_eq!(stale.status, 409);
+    let listed = rent.listed_rent().await;
+    assert_eq!(listed["names"], json!([]));
+    assert_eq!(listed["refused_names"], json!(["purchase"]));
+}
+
+/// The bank writes "AMAZON PAYMENTS". A member says that Amazon also sells other things, or that it
+/// doesn't, and an agent says the opposite of a name of its own, before or after them.
+#[tokio::test]
+async fn an_agents_name_changes_nothing_of_what_a_members_says() {
+    for (what, member_sells_more, is_agent_first) in [
+        ("loosened", true, false),
+        ("loosened before", true, true),
+        ("tightened", false, false),
+        ("tightened before", false, true),
+    ] {
+        let rent = rent().await;
+        let mut agents = named("payments", "confirmed");
+        agents["sells_more"] = json!(!member_sells_more);
+        let mut members = named("amazon", "confirmed");
+        members["sells_more"] = json!(member_sells_more);
+        if is_agent_first {
+            rent.agent_names(std::slice::from_ref(&agents)).await;
+        }
+        let mut fields = vec![("n0.0", "amazon")];
+        if member_sells_more {
+            fields.push(("m0.0", "yes"));
+        }
+        if is_agent_first {
+            fields.push(("n0.1", "payments"));
+            if !member_sells_more {
+                fields.push(("m0.1", "yes"));
+            }
+        }
+        assert_eq!(rent.save(&fields).await.status, 303, "{what}");
+        if !is_agent_first {
+            rent.agent_names(&[members, agents]).await;
+        }
+
+        // 2.00 of the 10.00: a part, which one who sells other things isn't linked for.
+        let mut tx = rent.world.server.store.begin().await.unwrap();
+        let new = NewTransaction {
+            origin: TransactionOrigin::Imported,
+            account: rent.checking,
+            posted_on: date(2026, 11, 6),
+            transacted_on: None,
+            pending: false,
+            amount_minor: -200,
+            currency: Currency::parse("USD").unwrap(),
+            raw_description: Description::parse("AMAZON PAYMENTS").unwrap(),
+            imported_payee: None,
+            memo: None,
+            notes: None,
+            created_at: rent.world.server.clock.now(),
+        };
+        tx.insert_transaction(new).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let is_linked = !rent.links().await.is_empty();
+        assert_eq!(is_linked, !member_sells_more, "{what}");
+    }
 }
 
 #[tokio::test]

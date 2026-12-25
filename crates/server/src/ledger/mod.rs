@@ -71,6 +71,8 @@ pub struct Ledger {
     rate_provider_configured: bool,
     /// Where rules run and are taken back, whoever still waits for the answer.
     rule_work: Outliving,
+    /// Where the words of payments are counted, whoever still waits for them.
+    word_counts: Outliving,
 }
 
 impl std::fmt::Debug for Ledger {
@@ -99,6 +101,7 @@ impl Ledger {
             access,
             rate_provider_configured: fx_provider != FxProviderKind::Off,
             rule_work: rules::places(),
+            word_counts: crate::bills::naming::count_places(),
         }
     }
 
@@ -274,6 +277,12 @@ pub enum LedgerError {
     /// Nothing was started, so the same request can be sent again.
     #[error("Nothing was done: coffer is running other rules or stopping. Try again shortly.")]
     RulesBusy,
+    /// No place came free to count the words of payments in, or the server is stopping.
+    #[error(
+        "Nothing was read: coffer is counting the words of payments for others or stopping. Try \
+         again shortly."
+    )]
+    WordsBusy,
     /// The server is stopping, so a rule's run or its taking back ended between two batches.
     #[error(
         "coffer is stopping, so this ended before it was through. What it did stays. Send it \
@@ -407,6 +416,14 @@ impl From<LedgerError> for Problem {
             .with_detail(message)
             .with_retry_after(RULES_RETRY_SECONDS)
             // The place comes before the first batch.
+            .with_outcome(Outcome::NotStarted),
+            LedgerError::WordsBusy => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ProblemCode::Busy,
+                "Too many counts of words are running",
+            )
+            .with_detail(message)
+            .with_retry_after(RULES_RETRY_SECONDS)
             .with_outcome(Outcome::NotStarted),
             LedgerError::RuleCutShort => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,

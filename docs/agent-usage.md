@@ -1318,12 +1318,13 @@ these links yet, and the forecast doesn't read them: names count from a later ve
    ```
 
    Send `proposed` when you aren't sure, and `"proposes_approximate": true` beside `names`, without `approximate`, if the amount only seems to vary: a member then answers each on the plan page.
-   `sells_more` is for a biller that also sells the household other things.
+   `sells_more` is for a biller that also sells the household other things. When a name that a member confirmed fits a payment, what yours says of that counts for nothing.
 3. To undo a name, send the bill without it. The links coffer made by it go, unless another of the bill's names fits, and `opens` lists the bills open again.
    Links by the exact amount and those made by hand stay. `closes` lists what `approximate: true` closes, with what that frees.
 
 What an agent confirmed is in `confirmed_by_agents` for 30 days. A 409 `answered_by_member` means that a member said otherwise themselves:
-tell them, and don't look for another way. A 409 `conflict` means that the bill changed since you read it: read it again.
+tell them, and don't look for another way. A 409 `conflict` means that the bill changed since you read it, or that a member refused something of it: read it again. A 503 `busy` of the list means
+that others have words counted: try again after `retry_after` seconds.
 
 Categories and groups are shared by every account and member. Archiving one keeps the splits
 it already has, and `archived: false` restores it. A tool can't delete one.

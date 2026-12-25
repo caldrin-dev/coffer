@@ -361,6 +361,7 @@ impl Household {
             tx.delete_bill_payment(old.transaction, old.bill).await?;
             audit(tx, now, "bill.unlink", &old).await?;
         }
+        tx.end_unpaid_bill_closings().await?;
         for link in made.values() {
             let made_by = match link.basis {
                 LinkBasis::Name => LinkMadeBy::Name,
