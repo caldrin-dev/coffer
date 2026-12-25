@@ -6,6 +6,7 @@
 
 pub mod accounts;
 mod balances;
+pub mod bill_answers;
 pub mod bill_names;
 pub mod bills;
 pub mod buckets;
@@ -240,6 +241,11 @@ pub enum PartedBill {
     Answer { on: Date },
 }
 
+fn payments_text(payments: &[TransactionId]) -> String {
+    let payments: Vec<String> = payments.iter().map(ToString::to_string).collect();
+    payments.join(", ")
+}
+
 /// Why a ledger operation failed. Every message is safe to show the
 /// requester: none echoes input.
 #[derive(Debug, thiserror::Error)]
@@ -277,6 +283,17 @@ pub enum LedgerError {
     /// the plan reads every account, so it names the payment.
     #[error("{0}")]
     PartsBill(PartedBill),
+    /// A bill said to be paid another way may have been paid by these payments, the closest in
+    /// amount. Whoever answers for a bill reads every account.
+    #[error(
+        "the bill of {on} may have been paid by {}: say which one paid it in `paid_by`, or that \
+         none did in `not_paid_by`",
+        payments_text(.payments)
+    )]
+    MayHavePaid {
+        on: Date,
+        payments: Vec<TransactionId>,
+    },
     /// The caller decided on a version of this transaction that is no longer what it would
     /// read. Named only to a caller who may write to it.
     #[error(
@@ -415,7 +432,9 @@ impl From<LedgerError> for Problem {
             LedgerError::Conflict(code, _) => {
                 Self::new(StatusCode::CONFLICT, code, "Conflict").with_detail(message)
             }
-            LedgerError::ChangedSince(_) | LedgerError::PartsBill(_) => {
+            LedgerError::ChangedSince(_)
+            | LedgerError::PartsBill(_)
+            | LedgerError::MayHavePaid { .. } => {
                 Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
                     .with_detail(message)
             }

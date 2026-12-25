@@ -74,8 +74,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
-  answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, and in
-  `bills/pauses.rs` the months an item was paused through), the household settings (with the
+  answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, in
+  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
@@ -158,7 +158,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back: the one place that says whose link, answer or refusal stands), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

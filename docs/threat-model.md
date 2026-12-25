@@ -632,6 +632,18 @@
     Comparing open bills with payments takes the longer the more are open: it runs in one of the few places for reports, on a thread that holds up no other request, and keeps
     its place to its end though its request went away. However many ways purchases are split, a bill is compared only with those partly in its category or
     filed nowhere, found by day and amount. A page holds no more items than its `limit`, and 20 of each list of an item with a count of the others. A made-up cursor is refused before the work.
+  - *What answering for bills lets an injected instruction do.* This is accepted risk (bill matching design §15). A payment's text that misleads an
+    agent with the `plan` area can have it link a payment to a bill, refuse one, or say that a bill was paid another way, was skipped or is still
+    owed (`answerBills`). What bounds it:
+    - an agent never changes or takes back a link, an answer or a refusal that a member gave themselves, by settling a month neither: 409
+      `answered_by_member`, decided under the write lock. A member's word replaces an agent's;
+    - it moves no money, and the links people made of a payment never add up to more than it;
+    - an agent sends the `revision` of what it decided on, so an answer to bills that changed since is refused;
+    - what an agent closes beyond what was paid is listed for 30 days, each write is audited (`bills.answer`, `bills.take_back`) with member and
+      agent, and `undoBillAnswer` takes it back. A payment an agent linked by hand isn't on that list: the bill shows it with who linked it.
+    A 409 can name up to five payments, and every answer the item's payments, so both need `all` at `write`, decided before anything is read: a token
+    that doesn't see every account is refused in the same words whatever exists. The bills are worked out up to three times under the write lock, in
+    one of the few places for reports, and every other write waits meanwhile.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and

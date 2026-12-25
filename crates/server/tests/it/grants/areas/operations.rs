@@ -206,7 +206,19 @@ async fn plan_writes(world: &World, full: &SecretToken, category: CategoryId) ->
     let revision = listed["items"][0]["revision"].clone();
     let names = [json!({"words": "Water works", "sells_more": false, "state": "confirmed"})];
     let to_name = json!({"operations": [{"item": item, "revision": revision, "names": names}]});
+    let bills = format!("/api/v1/bills?item={item}");
+    let (_, listed) = world.call(Method::GET, &bills, full, None).await;
+    let revision = &listed["plan_items"][0]["revision"];
+    let answers = json!({"revision": revision, "answers": [{"due_on": due, "said": "skipped"}]});
+    let bills = format!("plan-items/{item}/bills");
     vec![
+        row("answerBills", Area(Plan), &format!("PUT {bills}"), answers),
+        row(
+            "undoBillAnswer",
+            Area(Plan),
+            &format!("DELETE {bills}/{due}"),
+            None,
+        ),
         row("setBillNames", Area(Plan), "PUT bill-names", to_name),
         row("createCover", Area(Plan), "POST covers", cover),
         row(

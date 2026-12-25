@@ -397,6 +397,16 @@ impl Answers<'_> {
                 went.push(format!("{said} {to}"));
             }
         }
+        // What "still owed" said of payments goes with it, to be taken back with it.
+        if let Some((first, _)) = self.leaving.first() {
+            let item = first.answer.bill.item;
+            for (payment, on) in tx.owed_refusals(item).await? {
+                let mut leaving = self.leaving.iter();
+                if let Some((_, to)) = leaving.find(|(one, _)| one.answer.bill.on == on) {
+                    tx.set_owed_refusal(payment, item, *to).await?;
+                }
+            }
+        }
         Ok(changes.change("bill_answers", from.join(","), went.join(",")))
     }
 }

@@ -41,7 +41,7 @@ const OPERATIONS: &[(&str, &str)] = &[
          syncConnection bindProviderAccount unbindProviderAccount
          createAccountForProviderAccount dismissProviderAccount restoreProviderAccount",
     ),
-    ("reporting_write", "createCover"),
+    ("reporting_write", "createCover answerBills undoBillAnswer"),
     ("long", "applyRule undoRule"),
     (
         "provider",

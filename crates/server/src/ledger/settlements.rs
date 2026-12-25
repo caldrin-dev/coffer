@@ -176,7 +176,8 @@ impl Ledger {
             let on = item.schedules.occurrences_in(month);
             let is_said = tx.settling_replaces_a_members_answer(id, &on).await?;
             if is_said || current.is_some_and(|one| one.agent.is_none()) {
-                return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
+                let code = ProblemCode::AnsweredByMember;
+                return Err(LedgerError::Conflict(code, MEMBER_SAID));
             }
         }
         let audited = match current {
@@ -249,7 +250,8 @@ impl Ledger {
         };
         // Its answers are by whoever settled the month, and go with it.
         if current.agent.is_none() && matches!(actor.via, Via::Agent { .. }) {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBER_SAID));
+            let code = ProblemCode::AnsweredByMember;
+            return Err(LedgerError::Conflict(code, MEMBER_SAID));
         }
         tx.delete_settlement(id, month).await?;
         audit(

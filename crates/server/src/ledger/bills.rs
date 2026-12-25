@@ -341,6 +341,27 @@ pub struct BillPage {
     pub next: Option<String>,
 }
 
+/// One planned item and all its bills, each as the list of bills shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ItemBillsView {
+    /// The item, with the `revision` it has now.
+    pub plan_item: BilledItemView,
+    /// Every bill of it, by date.
+    pub bills: Vec<BillView>,
+}
+
+/// `item` as `stored` has it.
+pub(super) fn item_as_shown(
+    stored: &StoredBills,
+    item: PlannedItemId,
+) -> Result<ItemBillsView, LedgerError> {
+    let shown = Shown::new(stored);
+    Ok(ItemBillsView {
+        plan_item: shown.item(item)?,
+        bills: stored.bills.of(item).map(|one| shown.bill(one)).collect(),
+    })
+}
+
 /// Which bills to list.
 #[derive(Debug, Clone, Default)]
 pub struct BillFilter {

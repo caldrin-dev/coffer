@@ -9086,6 +9086,352 @@
         ]
       }
     },
+    "/api/v1/plan-items/{item_id}/bills": {
+      "put": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "Says what became of a planned item's bills.",
+        "description": "Says what became of one item's bills, all that is sent or none of it: 1 to 500 things. coffer then matches the payments again, and the answer is the item with every bill as `listBills` shows them.\n\n*What can be said.* `paid_by`: this payment paid that bill, whole or in part. It takes the place of coffer's own links of the payment, of a refusal of it and of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the item's, so its links with the item go and it is never offered for it again; `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` closes a bill paid in part, `paid_another_way` and `skipped` close one that payments didn't, and `still_owed` holds one until it is paid and, if payments closed it, says that they aren't the item's. What isn't sent stays as it is, and what is said already writes nothing.\n\n*Who says it.* A member's word stands above an agent's. An agent can't change or take back a link, an answer or a refusal that a member gave themselves: 409 `answered_by_member`. What an agent closes beyond what was paid counts at once and is in `closed_by_agents` of `listBills` for 30 days.\n\n*The revision.* An agent sends the item's `revision` from `listBills`, and a person may. If anything shown of the item changed since, it is a 409 `conflict` and nothing is written. So a retry whose first answer was lost is one too: read the bills again.\n\n`paid_another_way` is a 409 `conflict` while payments may be the bill's own. `detail` names up to 5: say of each what it is, in the same request if you like.\n\n`getForecast` doesn't read any of this yet: it goes by the payments it finds and by the months settled.\n\nNeeds `write`; a token limited to areas needs `plan`, and one with account grants also `all` at `write`, decided before anything is looked up. An unknown item is a 404, and so is a goal, which has no bills.",
+        "operationId": "answerBills",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "description": "The planned item's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlannedItemId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillAnswersInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The item and its bills as they are now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemBillsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: the bills aren't as `revision` says any more, or what is said doesn't fit what was paid. `answered_by_member`: an agent would change what a member said. Nothing was written.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/plan-items/{item_id}/bills/{due_on}": {
+      "delete": {
+        "tags": [
+          "plan"
+        ],
+        "summary": "Takes back what was said of one bill.",
+        "description": "Takes back all that was said of the bill of one date: its answer, the payments somebody linked to it, and what `still_owed` said of payments. coffer then matches the payments again, and the answer is the item with every bill as `listBills` shows them. A payment refused by itself stays refused: `may_pay_again` of `answerBills` takes that back.\n\nWith nothing said it writes nothing and answers the same. The item needn't have a bill on that date any more. A settlement of the month stays, and only what it said of this bill goes.\n\nAn agent takes back what agents said and leaves what a member said themselves. When there is nothing else, it is a 409 `answered_by_member`.\n\nNeeds `write`; a token limited to areas needs `plan`, and one with account grants also `all` at `write`, decided before anything is looked up. An unknown item is a 404, and so is a goal.",
+        "operationId": "undoBillAnswer",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "description": "The planned item's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlannedItemId"
+            }
+          },
+          {
+            "name": "due_on",
+            "in": "path",
+            "description": "The date of the bill (ISO 8601).",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item and its bills as they are now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemBillsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`answered_by_member`: only a member said something of this bill, and an agent asks. `conflict`: something stored of the item can't be read. Nothing was written.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/plan-items/{item_id}/settlements/{month}": {
       "put": {
         "tags": [
@@ -16214,6 +16560,25 @@
           "given_away"
         ]
       },
+      "BillAnswerInput": {
+        "type": "object",
+        "description": "What became of a bill.",
+        "required": [
+          "due_on",
+          "said"
+        ],
+        "properties": {
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "said": {
+            "$ref": "#/components/schemas/BillSaid",
+            "description": "`paid_in_full`: what was paid of it was all of it. `paid_another_way`: it was paid where\ncoffer can't see. `skipped`: it won't be paid. `still_owed`: it is owed whatever coffer\nthinks, so the payments that closed it aren't its own."
+          }
+        },
+        "additionalProperties": false
+      },
       "BillAnswerView": {
         "type": "object",
         "description": "What somebody said of a bill.",
@@ -16229,6 +16594,48 @@
             "$ref": "#/components/schemas/BillSaidBy"
           }
         }
+      },
+      "BillAnswersInput": {
+        "type": "object",
+        "description": "What is said of one item's bills.",
+        "properties": {
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillAnswerInput"
+            },
+            "description": "At most one for each date."
+          },
+          "may_pay_again": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The payments that somebody said aren't this item's and that may be after all."
+          },
+          "not_paid_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The payments that aren't this item's, whatever the date. coffer never links or offers them\nfor it again."
+          },
+          "paid_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillPaidByInput"
+            },
+            "description": "The payments that paid bills. One payment may pay several, each a part of it."
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item's `revision` this was decided on. An agent has to send it."
+          }
+        },
+        "additionalProperties": false
       },
       "BillCandidate": {
         "type": "object",
@@ -16626,6 +17033,33 @@
             "$ref": "#/components/schemas/TransactionId"
           }
         }
+      },
+      "BillPaidByInput": {
+        "type": "object",
+        "description": "A payment that paid a bill.",
+        "required": [
+          "due_on",
+          "transaction"
+        ],
+        "properties": {
+          "due_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The date of the bill it paid."
+          },
+          "minor_units": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much of the bill it paid, in minor units of the payment's currency. Left out, all of the\npayment that nobody linked to another bill."
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionId"
+          }
+        },
+        "additionalProperties": false
       },
       "BillSaid": {
         "type": "string",
@@ -21224,6 +21658,27 @@
           "months",
           "years"
         ]
+      },
+      "ItemBillsView": {
+        "type": "object",
+        "description": "One planned item and all its bills, each as the list of bills shows it.",
+        "required": [
+          "plan_item",
+          "bills"
+        ],
+        "properties": {
+          "bills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillView"
+            },
+            "description": "Every bill of it, by date."
+          },
+          "plan_item": {
+            "$ref": "#/components/schemas/BilledItemView",
+            "description": "The item, with the `revision` it has now."
+          }
+        }
       },
       "ItemLine": {
         "type": "object",
