@@ -337,6 +337,10 @@ pub(crate) async fn absorb(
         entity_id: id.to_string(),
         changes,
     };
+    let asked = [
+        (target, asked_with(tx, target.id).await?),
+        (duplicate, asked_with(tx, duplicate.id).await?),
+    ];
     let said = SaidOfBills::read(tx, duplicate.id).await?;
     let matched = Matched::read(tx, duplicate.id).await?;
     let discarded = orders.unset(said.unset(merged_away(duplicate, target.id)?));
@@ -373,7 +377,27 @@ pub(crate) async fn absorb(
         tx.append_audit(now, &replaced).await?;
     }
     drop_stale_candidates(tx, now, by, target.id, &[]).await?;
+
+    // Nobody answered those that are gone, so an un-merge asks them again.
+    let still = asked_with(tx, target.id).await?;
+    let ended = asked.map(|(one, others)| {
+        let others = others.difference(&still).copied();
+        let others = others.filter(|other| ![target.id, duplicate.id].contains(other));
+        (one, others.collect())
+    });
+    tx.note_ended_questions(&ended).await?;
     Ok(())
+}
+
+/// Those that a question is open about with `one`, whichever of the two lists the other.
+async fn asked_with(
+    tx: &mut StoreTx,
+    one: TransactionId,
+) -> Result<BTreeSet<TransactionId>, StoreError> {
+    let mut others: BTreeSet<TransactionId> =
+        tx.listed_as_candidate(one).await?.into_iter().collect();
+    others.extend(tx.get_transaction(one).await?.duplicate_candidates);
+    Ok(others)
 }
 
 /// The versions a merge was decided on, each compared only if given.

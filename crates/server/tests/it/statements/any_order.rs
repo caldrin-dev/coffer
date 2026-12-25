@@ -221,7 +221,8 @@ impl Story<'_> {
     /// Imports what `preview` showed. False if the plan no longer held.
     async fn import(&mut self, card: usize, listed: &Listed, preview: &Preview) -> bool {
         let before = self.all(card).await;
-        let asked = questions(&self.watch(card).await);
+        let there = self.watch(card).await;
+        let asked = questions(&there);
         let others = self.all(1 - card).await;
         let text = text_of(listed);
         let request = ImportRequest {
@@ -243,7 +244,13 @@ impl Story<'_> {
             done => done.unwrap(),
         };
         let pays = plan::links(world).await;
-        assert!(pays.is_superset(&paid), "an import takes a payment off");
+        for (id, ..) in paid.difference(&pays) {
+            // The link of one on the list waits. If the file answers the last question about it,
+            // it is judged by what the purchase shows since (`plan.rs`).
+            let waits = |one: &TransactionRecord| !one.duplicate_candidates.is_empty();
+            let judged_again = there.get(id).is_some_and(waits) && !waits(&world.one(*id).await);
+            assert!(judged_again, "an import takes a payment off");
+        }
         let after = self.all(card).await;
         if !done.known {
             self.noted.shared(card, done.receipt.id, &after, listed);
@@ -588,7 +595,7 @@ impl Story<'_> {
         }
         self.check(card).await;
         self.watch(card).await;
-        self.happened.paid += plan::check(self.world, &self.owed).await;
+        self.happened.paid += plan::check(self.world, &self.owed, &self.noted.taken_from).await;
     }
 }
 

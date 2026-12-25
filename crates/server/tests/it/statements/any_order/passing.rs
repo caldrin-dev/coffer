@@ -8,7 +8,7 @@ use coffer_store::TransactionRecord;
 
 use super::Story;
 use super::bank::{Chance, Purchases, recorded, says};
-use super::questions::{has_the_most, may_still_be_one, questions};
+use super::questions::{may_still_be_one, questions};
 
 impl Story<'_> {
     /// Whether what `one` says is like nothing that `other` ever said.
@@ -56,8 +56,8 @@ impl Story<'_> {
         pairs
     }
 
-    /// Each question there was is still asked once the other is out again, but for one that the
-    /// merge ended, if as many as the most are asked instead.
+    /// Each question there was is asked once the other is out again, whether or not the merge ended
+    /// it meanwhile.
     pub(super) async fn pass_through(&mut self, chance: &mut Chance, card: usize) {
         let before = self.watch(card).await;
         let pairs = self.passing(&before);
@@ -84,15 +84,9 @@ impl Story<'_> {
         let gone: BTreeSet<_> = questions(&before).difference(&asks).copied().collect();
         let ended_by_it = gone.iter().any(|two| open.contains(two));
         assert!(!ended_by_it, "what passes through ends a question");
-        // What the merge ended is asked again, but for two that can't be merged, since a file lists
-        // the one beside a line of the other, or that an answer stands about (§5.4).
-        let all = self.with_entered(card).await;
-        let asked_again = gone.iter().all(|(a, b)| {
-            let (a, b) = (&all[a], &all[b]);
-            self.noted.lists_both(false, a, b) || self.noted.are_apart(a, b)
-        });
+        // Each purchase holds what it held before, and nobody answered anything meanwhile.
         assert!(
-            asked_again || has_the_most(&asks, one),
+            gone.is_empty(),
             "a question that the merge ended isn't asked again"
         );
         self.happened.parted += 1;

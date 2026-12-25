@@ -71,6 +71,8 @@ pub(super) struct Noted {
     alone: Vec<BTreeSet<SourceRecordId>>,
     /// How many lines came to stand for another record.
     pub(super) moved: usize,
+    /// The purchases that the person took a line out of.
+    pub(super) taken_from: BTreeSet<TransactionId>,
 }
 
 impl Noted {
@@ -481,6 +483,7 @@ impl Noted {
         all: &Purchases,
         (left, parted): (TransactionId, TransactionId),
     ) {
+        self.taken_from.insert(left);
         let asks = super::questions::questions(all);
         let gone: Vec<Pair> = self.open[card].difference(&asks).copied().collect();
         for two in gone {

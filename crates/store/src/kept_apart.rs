@@ -162,8 +162,8 @@ impl StoreTx {
         Ok(())
     }
 
-    /// The answers about `source` are about `replacement` from now on: their provider names
-    /// the one as the other's earlier form.
+    /// The answers about `source`, and the questions about it that a merge ended, are about
+    /// `replacement` from now on: their provider names the one as the other's earlier form.
     ///
     /// # Errors
     ///
@@ -173,12 +173,17 @@ impl StoreTx {
         source: SourceRecordId,
         replacement: SourceRecordId,
     ) -> Result<(), StoreError> {
-        sqlx::query("UPDATE kept_apart_records SET source_id = ? WHERE source_id = ?")
-            .bind(replacement.to_string())
-            .bind(source.to_string())
-            .execute(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        for statement in [
+            "UPDATE kept_apart_records SET source_id = ? WHERE source_id = ?",
+            "UPDATE questions_merges_ended SET source_id = ? WHERE source_id = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(replacement.to_string())
+                .bind(source.to_string())
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
         Ok(())
     }
 

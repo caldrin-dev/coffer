@@ -1,7 +1,7 @@
-//! What an un-merge asks again (spec §8.4, "What a merge kept from being asked"): a merge may
-//! have ended a question that nobody answered, or carried one along ([`carried`]). So each of the
-//! two is asked about with what it resembles now, unless a file, a bank or a person tells the two
-//! apart.
+//! What an un-merge asks again (spec §8.4, "What a merge kept from being asked"). The questions
+//! that a merge ended without an answer, or carried along, are known ([`carried`]). What came while
+//! the two were one was never asked about with either, so each is also asked about with what it
+//! resembles now, unless a file, a bank or a person tells the two apart.
 //!
 //! What a person entered by hand and no bank reports is paired by `canonical::by_hand`, after
 //! this, and purchases of one amount that could be paired another way by the sync's M7.
@@ -226,9 +226,12 @@ pub(super) async fn ask_again(
         .collect();
     apart.insert(pair(left.id, taken.id));
     apart.extend(carried.stay.iter().map(|other| pair(left.id, *other)));
+    tx.forget_ended_questions(&carried.again).await?;
     let moves = carried.moves.iter().map(|other| pair(taken.id, *other));
     let mut asks: Vec<Pair> = moves.collect();
     apart.extend(&asks);
+    let reopened = carried.reopened.iter();
+    asks.extend(reopened.map(|other| pair(left.id, *other)));
     let room = |open: &[TransactionId]| MOST_CHECKED.saturating_sub(open.len());
     let most = room(&carried.moves);
     let sides = [(&left, room(&carried.stay)), (&taken, most)];

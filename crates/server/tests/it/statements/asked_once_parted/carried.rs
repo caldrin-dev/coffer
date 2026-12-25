@@ -71,6 +71,43 @@ async fn an_answer_about_one_line_does_not_answer_for_the_others() {
     assert!(!world.asks(twelve, fourteen).await, "a person answered it");
 }
 
+/// Whether 12.00 is 14.40 is asked, and stays asked when 14.40 is merged with a bakery's line and
+/// shows only that. A file lists the bakery's beside a café's, and the café's passes through 12.00:
+/// nothing that the two show is alike, and still nobody has answered.
+#[tokio::test]
+async fn a_question_about_a_line_that_shows_no_more_is_asked_again() {
+    let cafe = "2026-11-24,2026-11-25,CAFE,,Bought,4.00,Ada";
+    let world = world().await;
+    let account = world.card(&[STORE]).await;
+    world.land(&[&costing("14.40")], account).await;
+    let twelve = world.only(account, 1_200).await;
+    let fourteen = world.only(account, 1_440).await;
+    world.land(&[BAKERY], account).await;
+    let bakery = world.only(account, 3_000).await;
+    world.merge(fourteen, bakery).await;
+    world.land(&[cafe, BAKERY], account).await;
+    let passes = world.only(account, 400).await;
+    assert!(world.asks(twelve, fourteen).await, "before");
+
+    for _ in 0..2 {
+        let passes = world.only(account, 400).await;
+        world.merge(twelve, passes).await;
+        assert!(!world.asks(twelve, fourteen).await, "one file lists both");
+        let out = world.apart(twelve, 400).await;
+        assert!(world.asks(twelve, fourteen).await, "nobody answered it");
+        assert!(!world.asks(out, fourteen).await, "one file lists both");
+    }
+    assert_eq!(world.one(twelve).await.sources.len(), 1);
+    assert_ne!(world.only(account, 400).await, passes, "a new purchase");
+
+    // Told apart, it isn't asked once more.
+    world.dismiss_with(twelve, fourteen).await;
+    let passes = world.only(account, 400).await;
+    world.merge(twelve, passes).await;
+    world.apart(twelve, 400).await;
+    assert!(!world.asks(twelve, fourteen).await, "a person answered it");
+}
+
 /// The same, but the line that nobody told from 14.40 is the one taken out: the question is
 /// about that one, and what is left was answered exactly.
 #[tokio::test]

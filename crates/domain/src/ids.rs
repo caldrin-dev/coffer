@@ -180,6 +180,10 @@ id_type!(
     AnswerId
 );
 id_type!(
+    /// Identifies a question about two transactions that a merge ended and nobody answered.
+    EndedQuestionId
+);
+id_type!(
     /// Identifies one import of a card statement.
     StatementImportId
 );

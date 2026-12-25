@@ -14,6 +14,7 @@ mod connections;
 mod convert;
 mod covers;
 mod emergency_funds;
+mod ended_questions;
 mod entered_by_hand;
 mod error;
 mod forecast;
@@ -97,6 +98,7 @@ pub use forecast::{
     BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalSpent, GoalsUsed,
     LooseEndsRow, MonthsToRead, NewerSpendingRow, SpentTransactionRow,
 };
+pub use ended_questions::{EndedQuestion, EndedSide};
 pub use found::{Form, FoundDatabase};
 pub use future::FutureData;
 pub use household::HouseholdSettingsRecord;
