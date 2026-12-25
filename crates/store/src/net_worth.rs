@@ -31,9 +31,11 @@ use crate::fx::load_rate_book;
 use crate::household::fetch_display_currency;
 use crate::{StoreError, StoreTx};
 
+mod change;
 mod reads;
 mod runner;
 
+pub use change::NetWorthChangeData;
 pub use reads::NetWorthData;
 pub(crate) use reads::fetch_net_worth;
 pub use runner::RunsThrough;

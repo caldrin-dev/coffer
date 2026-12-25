@@ -50,7 +50,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   money, with a range, a target's dates and the monthly saving the data says; `fx`, exchange rates held
   exactly and conversion through the euro; `transfer_rate`, the check of a transfer link's legs in
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
-  periods and the report; `bills`, which payment paid which bill by links and answers
+  periods, the report and, in `net_worth/change.rs`, why it moved between two days (`change/stay.rs` which balances of an account are compared,
+  `change/links.rs` what each side of a link means, `change/pieces.rs` one account's change in pieces that add up in its own currency); `bills`, which payment paid which bill by links and answers
   (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), whose `Bills` the forecast's readers read, still built by today's rules (`forecast/todays_bills.rs`)
   until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
@@ -99,7 +100,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   a snapshot, a rate, the display currency or a time zone that puts today before its
   last day changes it in its own transaction,
   or, past 25,000 rows, asks for a rebuild that runs in short transactions,
-  and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
+  and a test fails for a new writer of `balance_snapshots` until it refreshes the table; `net_worth/change.rs` reads what the change between two days is worked out from), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
   `fresh.rs` (tests only), new databases copied from one migrated once,

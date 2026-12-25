@@ -216,6 +216,7 @@ fn read_uris(
         "/api/v1/household/settings".to_owned(),
         "/api/v1/reports/net-worth?from=2026-01-01&interval=day".to_owned(),
         "/api/v1/reports/net-worth?from=2026-01-01&interval=month".to_owned(),
+        "/api/v1/reports/net-worth-change?from=2026-01-01".to_owned(),
         "/api/v1/fx/coverage".to_owned(),
         "/api/v1/fx/rates?currency=JPY&from=2026-01-01&to=2026-12-31".to_owned(),
     ];

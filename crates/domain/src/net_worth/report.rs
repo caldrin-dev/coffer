@@ -285,9 +285,12 @@ fn gather<'a>(
 
 /// N9: closed, it counts up to the day before it closed, unless it still owes.
 fn counts_on_its_day(holder: &ReportAccount, row: &DailyValue) -> bool {
-    holder
-        .closed_on
-        .is_none_or(|closed_on| row.on < closed_on || row.balance_minor < 0)
+    counts_while_open(holder.closed_on, row)
+}
+
+/// As [`counts_on_its_day`], for an account known by its closing day alone.
+pub(super) fn counts_while_open(closed_on: Option<Date>, row: &DailyValue) -> bool {
+    closed_on.is_none_or(|closed_on| row.on < closed_on || row.balance_minor < 0)
 }
 
 /// The row's amount, only if it is in the currency being summed: the store
@@ -388,7 +391,7 @@ fn sum_of<'a, 'b: 'a>(
     money(sum, currency).map(Some)
 }
 
-fn money(minor: i128, currency: Currency) -> Result<Money, NetWorthError> {
+pub(super) fn money(minor: i128, currency: Currency) -> Result<Money, NetWorthError> {
     Ok(Money {
         minor_units: i64::try_from(minor).map_err(|_| NetWorthError::OutOfRange)?,
         currency,
@@ -648,7 +651,7 @@ fn leg_currencies(leg: RateLeg, held: Currency, display: Currency) -> Vec<Curren
 
 /// Why `currency` has no rate: what its coverage says or, when that is nothing,
 /// that it has rates and none that early.
-fn missing_reason(currency: Currency, input: &NetWorthInput) -> RateMissingReason {
+pub(super) fn missing_reason(currency: Currency, input: &NetWorthInput) -> RateMissingReason {
     input
         .coverage
         .iter()
