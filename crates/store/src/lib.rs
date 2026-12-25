@@ -184,6 +184,8 @@ const MAX_PAGE_LIMIT: u32 = 200;
 #[derive(Debug, Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
+    /// One connection that only reads, for [`StoreTx::before`].
+    before: SqlitePool,
     write_line: WriteLine,
     /// The file whose lock says who is running a net worth rebuild.
     rebuild_claim: Arc<Path>,
@@ -203,6 +205,7 @@ type Matcher = Arc<OnceLock<Arc<dyn BillMatcher>>>;
 #[derive(Debug)]
 pub struct StoreTx {
     pub(crate) tx: OpenTx,
+    before: SqlitePool,
     writer: Writer,
     matcher: Matcher,
     /// Set for an agent's transaction, while there are bills that members closed.
@@ -266,6 +269,10 @@ impl Store {
             // has no writable temporary directory, and household-scale data
             // keeps them small.
             .pragma("temp_store", "memory");
+        // Opened by the first write that asks for it.
+        let before = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(options.clone().pragma("query_only", "ON"));
         let pool = pool
             .connect_with(options)
             .await
@@ -278,6 +285,7 @@ impl Store {
         rebuild_claim.push(".rebuild-lock");
         Ok(Self {
             pool,
+            before,
             write_line: WriteLine::new(),
             rebuild_claim: Path::new(&rebuild_claim).into(),
             matcher: Matcher::default(),

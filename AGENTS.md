@@ -405,7 +405,9 @@ a throwaway server and seed. What holds it together:
 - **Work that holds a transaction asks the database only through it**: never `self.store`, which
   takes a second connection, and never another write transaction, which waits for itself for
   15 s. `tests/it/one_connection.rs` runs the operations and tools on one connection to catch
-  it; `COFFER_TEST_ONE_CONNECTION=1` does so for any test.
+  it; `COFFER_TEST_ONE_CONNECTION=1` does so for any test. The one exception is `StoreTx::before`,
+  what stood before the write: it reads on a connection outside the pool that only the one writer
+  uses, so no request ever waits for it.
 - Every handler authorizes through `coffer_domain::policy`: `authorize` for
   household actions, `authorize_account` for anything tied to an account,
   `authorize_every_account` for what spans every account (the rule table in

@@ -75,12 +75,41 @@ impl StoreTx {
         let changed_before = rows_changed(&mut tx).await?;
         Ok(Self {
             tx,
+            before: store.before.clone(),
             writer,
             matcher: Arc::clone(&store.matcher),
             before_agent: None,
             reaching: None,
             must_match_bills: false,
             bells: store.bells.clone(),
+            changed_before,
+        })
+    }
+
+    /// What is stored without what this transaction wrote, to read: nothing else can commit while
+    /// it holds the write lock, so that is what stood before it. It is read on a connection that
+    /// only the one writer uses, so this waits for no other request. Commit it once it is read, as
+    /// what it holds open keeps the log of writes from being cleared.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, and a transaction that only reads, which holds no lock.
+    pub async fn before(&self) -> Result<Self, StoreError> {
+        if self.tx.only_reads() {
+            return Err(StoreError::Invalid("only a write has a state before it"));
+        }
+        let connection = self.before.acquire().await.map_err(StoreError::from_sqlx)?;
+        let mut tx = OpenTx::new(connection, None).begin().await?;
+        let changed_before = rows_changed(&mut tx).await?;
+        Ok(Self {
+            tx,
+            before: self.before.clone(),
+            writer: Writer::System,
+            matcher: Arc::clone(&self.matcher),
+            before_agent: None,
+            reaching: None,
+            must_match_bills: false,
+            bells: self.bells.clone(),
             changed_before,
         })
     }
