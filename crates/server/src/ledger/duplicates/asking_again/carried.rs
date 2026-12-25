@@ -1,27 +1,25 @@
-//! What becomes of the questions that were open about a purchase when a record is taken out of it
-//! (spec §8.4, "A question open before an un-merge").
+//! What becomes of the questions about a purchase when a record is taken out of it (spec §8.4, "A
+//! question open before a merge or an un-merge").
 //!
-//! One rule for all: such a question is still open, about the purchase that stays, unless somebody
-//! answered exactly it, or the record taken out was what it was about. An answer counts for the
-//! records it was given about and no others, so one that a merge brought along says nothing of
-//! what else the purchase holds. What a bank listed at overlapping times says nothing either
-//! (M8): only one answer that lists both does.
+//! Each was written down before the first merge or un-merge that touched it, by what its two sides
+//! held then. One rule for all: it is open about the purchase that holds what it was about, unless
+//! somebody answered exactly it. An answer counts for the records it was given about and no others,
+//! so one that a merge brought along says nothing of what else the purchase holds. What a bank
+//! listed at overlapping times says nothing either (M8): only one answer that lists both does.
 //!
-//! A question that a merge ended without an answer is one of them, by what it was about then. It
-//! isn't asked again while a merge of the two would be refused, unless both hold the very records
-//! that they held when it was open: then it comes back as it was.
+//! One that would be open about others than before waits while a merge of the two would be refused,
+//! unless both hold the very records that it is about. What waits stays written down.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use coffer_domain::ids::{AnswerId, EndedQuestionId, SourceRecordId, TransactionId};
+use coffer_domain::ids::{AnswerId, SourceRecordId, TransactionId};
 use coffer_domain::transactions::TransactionOrigin;
 use coffer_store::{
-    EndedQuestion, EndedSide, ImportedFields, KeptApart, SourceRecord, StatementProof, StoreError,
-    StoreTx, TransactionRecord,
+    ImportedFields, KeptApart, NotedQuestion, QuestionSide, SourceRecord, StatementProof,
+    StoreError, StoreTx, TransactionRecord,
 };
 
 use super::{Distance, Look, Looking, distance};
-use crate::canonical::side_by_side::{Question, reported_as_two};
 use crate::sync::statements::{Pair, may_have_been_asked, pair};
 
 /// Something that was said of a purchase: by a record of it, or by the person who entered it.
@@ -130,106 +128,51 @@ fn names(one: &[SourceRecord], other: &[SourceRecord]) -> bool {
         .any(|a| other.iter().any(|b| named(a, b) || named(b, a)))
 }
 
-/// How far a question about a purchase is known to be about what is left of it, or about the
-/// record taken out.
+/// Whether `question` is about what the one says and what the other says.
+fn is_about(
+    question: &NotedQuestion,
+    (one, its): (&TransactionRecord, Said<'_>),
+    (other, others): (&TransactionRecord, Said<'_>),
+) -> bool {
+    let about = |side: &QuestionSide, of: &TransactionRecord, said: Said<'_>| {
+        side.was_about(of.id, said.record.map(|record| record.id))
+    };
+    let [a, b] = &question.sides;
+    (about(a, one, its) && about(b, other, others))
+        || (about(b, one, its) && about(a, other, others))
+}
+
+/// One of the two that an un-merge left, and what its records say of the others.
+struct Parted<'a> {
+    purchase: &'a TransactionRecord,
+    /// Those that its records say are another purchase, each as it is.
+    proven: HashSet<TransactionId>,
+    /// Those that it can't be merged with.
+    refused: HashSet<TransactionId>,
+}
+
+/// How far a question is about one of the two that an un-merge left.
 struct Standing {
-    /// Somebody told all that it holds from the other.
-    told: bool,
+    /// Nobody told all of it that the question is about from the other.
+    untold: bool,
     /// Its records say that the two are two, each as it is.
     proven: bool,
     /// What nobody told from the other may be it.
     may_be: bool,
 }
 
-impl Standing {
-    fn is_answered(&self) -> bool {
-        self.told || self.proven
-    }
-}
-
-/// A question about the purchase that a record left, and the one `with` which it was asked about.
-struct Asked<'a> {
-    with: TransactionId,
-    /// What it was about, if a merge ended it. Of an open one that isn't known: it may be about
-    /// anything that the two hold.
-    before: Option<&'a EndedQuestion>,
-}
-
-impl<'a> Asked<'a> {
-    /// Those open with each of `listing` first, and then the ones that a merge `ended`.
-    fn all(
-        listing: &HashSet<TransactionId>,
-        ended: &'a [EndedQuestion],
-        two: [TransactionId; 2],
-    ) -> Vec<Self> {
-        let open = listing.iter().map(|with| Self {
-            with: *with,
-            before: None,
-        });
-        let mut all: Vec<Self> = open.collect();
-        all.sort_unstable_by_key(|one| one.with);
-        all.extend(ended.iter().flat_map(|one| Self::before(one, two)));
-        all
-    }
-
-    /// `question` about each other purchase that it is about now. Its sides may be in one of the
-    /// `two`, or in both: a person just said that these are two.
-    fn before(question: &'a EndedQuestion, two: [TransactionId; 2]) -> impl Iterator<Item = Self> {
-        let places = question.sides.iter().flat_map(|side| &side.places);
-        let others: BTreeSet<TransactionId> =
-            places.copied().filter(|one| !two.contains(one)).collect();
-        others.into_iter().map(move |with| Self {
-            with,
-            before: Some(question),
-        })
-    }
-
-    /// Whether it is, or may be, about what the one says and what the other says.
-    fn is_about(
-        &self,
-        (one, its): (&TransactionRecord, Said<'_>),
-        (other, others): (&TransactionRecord, Said<'_>),
-    ) -> bool {
-        let about = |side: &EndedSide, of: &TransactionRecord, said: Said<'_>| {
-            side.was_about(of.id, said.record.map(|record| record.id))
-        };
-        self.before.is_none_or(|question| {
-            let [a, b] = &question.sides;
-            (about(a, one, its) && about(b, other, others))
-                || (about(b, one, its) && about(a, other, others))
-        })
-    }
-}
-
-/// The open questions about `one`, as they are listed, and those that they are asked about with.
-async fn open_about(
-    tx: &mut StoreTx,
-    one: &TransactionRecord,
-) -> Result<(Vec<Pair>, HashSet<TransactionId>), StoreError> {
-    let mut others: HashSet<TransactionId> = one.duplicate_candidates.iter().copied().collect();
-    let its = one.duplicate_candidates.iter();
-    let mut open: Vec<Pair> = its.map(|other| (one.id, *other)).collect();
-    for other in tx.listed_as_candidate(one.id).await? {
-        open.push((other, one.id));
-        others.insert(other);
-    }
-    Ok((open, others))
-}
-
-/// What becomes of the questions about the purchase that a record left, each by the other
-/// purchase it is about, whichever of the two lists it, or both.
+/// What becomes of the questions about the two that an un-merge left, each by the other purchase
+/// it is about, whichever of the two lists it, or both.
 #[derive(Default)]
 pub(super) struct Carried {
     /// Those open about the purchase that stays.
-    pub(super) stay: Vec<TransactionId>,
-    /// Those of them that a merge had ended.
+    pub(super) stay: BTreeSet<TransactionId>,
+    /// Those of them that weren't open just before.
     pub(super) reopened: Vec<TransactionId>,
-    /// What was noted of the ones that a merge had ended and that are open again.
-    pub(super) again: Vec<EndedQuestionId>,
     /// Those that aren't open any more, as they are listed.
     pub(super) drop: Vec<Pair>,
-    /// Those that go along with the record taken out.
-    pub(super) moves: Vec<TransactionId>,
+    /// Those that are about the record taken out.
+    pub(super) moves: BTreeSet<TransactionId>,
     /// Of those that stay, the ones that may as well be about the record taken out.
     pub(super) either: Vec<Distance>,
 }
@@ -255,7 +198,32 @@ impl Looking {
         }
     }
 
-    /// Sorts the open questions about `left`, which `taken` was taken out of.
+    /// How far `question` is about `side` and `other`, by what was `said` of each and the `answers`.
+    fn standing(
+        &self,
+        question: &NotedQuestion,
+        (side, other): (&Parted<'_>, &TransactionRecord),
+        (said, answers): (&AllSaid, &Answers),
+        ever: bool,
+    ) -> Standing {
+        let one = side.purchase;
+        let pairs = said
+            .of(one)
+            .flat_map(|its| said.of(other).map(move |others| (its, others)))
+            .filter(|(its, others)| is_about(question, (one, *its), (other, *others)));
+        let mut untold = pairs.filter(|(its, others)| !answers.tell((one, *its), (other, *others)));
+        let is_untold = untold.clone().next().is_some();
+        let alike = untold.any(|(its, others)| self.alike(others, its, ever));
+        Standing {
+            untold: is_untold,
+            proven: side.proven.contains(&other.id),
+            may_be: alike || (is_untold && names(&one.sources, &other.sources)),
+        }
+    }
+
+    /// Sorts the questions about `left`, which `taken` was taken out of, and about `taken`: all
+    /// that were open are written down. Forgets those that are open again about all they were
+    /// about, and narrows the others to the one of the two that they are about.
     ///
     /// One between two that a person entered stays unless it was answered: coffer asks about two
     /// such in no other way, so if it went, both would count and nothing would ask again.
@@ -266,124 +234,139 @@ impl Looking {
         answers: &Answers,
     ) -> Result<Carried, StoreError> {
         let mut carried = Carried::default();
-        let (mut open, listing) = open_about(tx, left).await?;
-        let ended = tx.ended_questions(&[left.id, taken.id]).await?;
-        let asked = Asked::all(&listing, &ended, [left.id, taken.id]);
-        if asked.is_empty() {
-            return Ok(carried);
-        }
-        let ids: HashSet<TransactionId> = asked.iter().map(|one| one.with).collect();
+        let mut open: Vec<Pair> = Vec::new();
+        open.extend(left.duplicate_candidates.iter().map(|one| (left.id, *one)));
+        let listers = tx.listed_as_candidate(left.id).await?;
+        open.extend(listers.into_iter().map(|one| (one, left.id)));
+        let listed: HashSet<TransactionId> = open
+            .iter()
+            .map(|(one, other)| if *one == left.id { *other } else { *one })
+            .collect();
+
+        let two = [left.id, taken.id];
+        let noted = tx.noted_questions(&two).await?;
+        let ids: BTreeSet<TransactionId> = noted.iter().flat_map(|one| one.others(two)).collect();
         let ids: Vec<TransactionId> = ids.into_iter().collect();
         let mut others = tx.transactions_by_id(&ids).await?;
         // One may have gone to another account with its provider account since.
         others.retain(|_, other| other.account == left.account);
         let in_one_by_hand = tx.asked_among(&ids).await?;
-        let left_proven = self.proven(tx, left, &others).await?;
-        let taken_proven = self.proven(tx, taken, &others).await?;
-        // What a file keeps from being merged with the record taken out isn't asked about anew.
-        let refused = tx.proven_apart(taken.id, &ids, StatementProof::AgainstMerging);
-        let refused = refused.await?;
-        let two = [left, taken];
-        let said = AllSaid::read(tx, others.values().chain(two)).await?;
-        for question in asked {
-            let id = question.with;
-            let Some(other) = others.get(&id) else {
-                continue;
-            };
-            // A person sees one question at a time of one they entered.
-            let entered = [left, other].map(|one| one.origin == TransactionOrigin::Manual);
-            if question.before.is_some() && entered[0] != entered[1] {
-                let pairs_with_another = in_one_by_hand.contains(&id) && !listing.contains(&id);
-                if pairs_with_another || (entered[0] && !listing.is_empty()) {
+        let stays = self.parted(tx, left, &others).await?;
+        let goes = self.parted(tx, taken, &others).await?;
+        let said = AllSaid::read(tx, others.values().chain([left, taken])).await?;
+        let mut again = Vec::new();
+        let mut not_about_left = Vec::new();
+        let mut not_about_taken = Vec::new();
+        for question in &noted {
+            let about = question.others(two);
+            for id in &about {
+                let Some(other) = others.get(id) else {
+                    continue;
+                };
+                let known = (&said, answers);
+                let its = self.standing(question, (&stays, other), known, true);
+                let gone = self.standing(question, (&goes, other), known, false);
+                if !its.untold && !gone.untold {
                     continue;
                 }
-            }
-            let standing = |one: &TransactionRecord, proven: &HashSet<_>, ever| {
-                let pairs = said
-                    .of(one)
-                    .flat_map(|its| said.of(other).map(move |others| (its, others)))
-                    .filter(|(its, others)| question.is_about((one, *its), (other, *others)));
-                let mut untold =
-                    pairs.filter(|(its, others)| !answers.tell((one, *its), (other, *others)));
-                let told = untold.clone().next().is_none();
-                let alike = untold.any(|(its, others)| self.alike(others, its, ever));
-                Standing {
-                    told,
-                    proven: proven.contains(&id),
-                    may_be: alike || (!told && names(&one.sources, &other.sources)),
-                }
-            };
-            let its = standing(left, &left_proven, true);
-            let gone = standing(taken, &taken_proven, false);
-            let both_entered = left.entered_by_hand && other.entered_by_hand;
-            let may_go = gone.may_be && !gone.is_answered();
-            let is_open = !its.is_answered() && (its.may_be || both_entered || !may_go);
-            // If a person told all that is left from the other, or a merge ended the question about
-            // nothing that is left, it can only have been about the record taken out.
-            let goes = !is_open && (may_go || (its.told && !gone.is_answered()));
-            if let Some(before) = question.before
-                && (is_open || goes)
-            {
-                // Who answers that the two are one has to be able to merge them, but one that was
-                // open although they couldn't is open again if both are as they were.
-                let about = if is_open { left } else { taken };
-                let (its, others) = (&about.sources, &other.sources);
-                if !before.is_as_it_was(about, other)
-                    && reported_as_two(tx, its, others, &[], Question::Asked).await?
+                let both_entered = left.entered_by_hand && other.entered_by_hand;
+                let may_go = gone.may_be && !gone.proven;
+                let is_gone = gone.untold
+                    && (!its.untold || (may_go && (its.proven || !(its.may_be || both_entered))));
+                let (side, is_proven, not_about) = if is_gone {
+                    (&goes, gone.proven, &mut not_about_left)
+                } else {
+                    (&stays, its.proven, &mut not_about_taken)
+                };
+                if about.len() == 1
+                    && let Some(number) = question.side_beside(*id)
                 {
+                    not_about.push((question.id, number));
+                }
+                let is_open = !is_gone && listed.contains(id);
+                if is_proven || (!is_open && !side.may_ask(question, other)) {
                     continue;
                 }
-                carried.again.push(before.id);
-            }
-            if goes && !carried.moves.contains(&id) {
-                carried.moves.push(id);
-            }
-            if !is_open || carried.stay.contains(&id) {
-                continue;
-            }
-            carried.stay.push(id);
-            // One entered by hand is in one question with a bank's purchase at a time.
-            if may_go
-                && other.origin == TransactionOrigin::Imported
-                && !both_entered
-                && !answers.0.contains_key(&pair(taken.id, id))
-                && !refused.contains(&id)
-                && !self
-                    .bank_lists_both(tx, &taken.sources, &other.sources)
-                    .await?
-            {
-                let shown = (other.posted_on, other.amount_minor, id);
-                carried.either.push(distance(taken, shown));
+                // A person sees one question at a time of one they entered.
+                let entered = |one: &TransactionRecord| one.origin == TransactionOrigin::Manual;
+                if !is_open && entered(side.purchase) != entered(other) {
+                    let pairs_with_another = in_one_by_hand.contains(id) && !listed.contains(id);
+                    let has_another = !listed.is_empty() || !carried.stay.is_empty();
+                    if pairs_with_another || (entered(side.purchase) && has_another) {
+                        continue;
+                    }
+                }
+                if question.is_about_all_of(side.purchase, other) {
+                    again.push(question.id);
+                }
+                if is_gone {
+                    carried.moves.insert(*id);
+                    continue;
+                }
+                // One entered by hand is in one question with a bank's purchase at a time.
+                if carried.stay.insert(*id)
+                    && may_go
+                    && other.origin == TransactionOrigin::Imported
+                    && !both_entered
+                    && !answers.0.contains_key(&pair(taken.id, *id))
+                    && !goes.refused.contains(id)
+                    && !self
+                        .bank_lists_both(tx, &taken.sources, &other.sources)
+                        .await?
+                {
+                    let shown = (other.posted_on, other.amount_minor, *id);
+                    carried.either.push(distance(taken, shown));
+                }
             }
         }
-        let stay: HashSet<TransactionId> = carried.stay.iter().copied().collect();
+        tx.forget_noted_questions(&again).await?;
+        tx.narrow_noted_questions(&not_about_left, left.id).await?;
+        tx.narrow_noted_questions(&not_about_taken, taken.id)
+            .await?;
+
+        let stay = &carried.stay;
         open.retain(|(one, other)| !stay.contains(one) && !stay.contains(other));
         carried.drop = open;
-        let reopened = stay.difference(&listing);
+        let reopened = stay.iter().filter(|one| !listed.contains(one));
         carried.reopened = reopened.copied().collect();
         // One that goes along with the record may be meant by another question that stays.
-        let moves: HashSet<TransactionId> = carried.moves.iter().copied().collect();
+        let moves = &carried.moves;
         carried.either.retain(|(.., other)| !moves.contains(other));
         Ok(carried)
     }
 
-    /// Those of `others` that the records of `one` prove another purchase, so that an open
-    /// question about the two is answered: one file or one answer of a bank lists both.
-    async fn proven(
+    /// `purchase`, one of the two that an un-merge left, with what its records say of `others`:
+    /// one file or one answer of a bank may list both.
+    async fn parted<'a>(
         &mut self,
         tx: &mut StoreTx,
-        one: &TransactionRecord,
+        purchase: &'a TransactionRecord,
         others: &HashMap<TransactionId, TransactionRecord>,
-    ) -> Result<HashSet<TransactionId>, StoreError> {
+    ) -> Result<Parted<'a>, StoreError> {
         let ids: Vec<TransactionId> = others.keys().copied().collect();
-        let ends = StatementProof::EndsQuestion;
-        let mut proven = tx.proven_apart(one.id, &ids, ends).await?;
+        let (ends, against) = (StatementProof::EndsQuestion, StatementProof::AgainstMerging);
+        let mut proven = tx.proven_apart(purchase.id, &ids, ends).await?;
+        let mut refused = tx.proven_apart(purchase.id, &ids, against).await?;
         for other in others.values() {
-            let (its, others) = (&one.sources, &other.sources);
+            let (its, others) = (&purchase.sources, &other.sources);
             if self.feeds.end_question(tx, its, others).await? {
                 proven.insert(other.id);
+                refused.insert(other.id);
             }
         }
-        Ok(proven)
+        Ok(Parted {
+            purchase,
+            proven,
+            refused,
+        })
+    }
+}
+
+impl Parted<'_> {
+    /// Whether `question` may be asked about it and `other`, if it isn't open about the two: who
+    /// answers that they are one has to be able to merge them. One that was open although they
+    /// couldn't is open again if both hold what they held.
+    fn may_ask(&self, question: &NotedQuestion, other: &TransactionRecord) -> bool {
+        !self.refused.contains(&other.id) || question.is_as_it_was(self.purchase, other)
     }
 }

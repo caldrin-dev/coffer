@@ -1,14 +1,14 @@
 //! A purchase merged by mistake into one that coffer asks about, though it is like nothing that
 //! one is asked about with, and taken out again: it answers no question.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::ids::TransactionId;
 use coffer_store::TransactionRecord;
 
 use super::Story;
 use super::bank::{Chance, Purchases, recorded, says};
-use super::questions::{may_still_be_one, questions};
+use super::questions::{Pair, may_still_be_one, pair, questions};
 
 impl Story<'_> {
     /// Whether what `one` says is like nothing that `other` ever said.
@@ -59,6 +59,70 @@ impl Story<'_> {
     /// Each question there was is asked once the other is out again, whether or not the merge ended
     /// it meanwhile.
     pub(super) async fn pass_through(&mut self, chance: &mut Chance, card: usize) {
+        if chance.one_in(3) {
+            return self.stack(chance, card).await;
+        }
+        self.pass_one_through(chance, card).await;
+    }
+
+    /// Merges up to three into one that coffer asks about, on top of each other and whether or not
+    /// it asks about them, and takes them out in another order. Each purchase then holds what it
+    /// held before, so each question there was is asked, but for those that the person answered by
+    /// taking one of these from another.
+    async fn stack(&mut self, chance: &mut Chance, card: usize) {
+        let asks = questions(&self.watch(card).await);
+        let all = self.all(card).await;
+        let about: BTreeSet<_> = asks
+            .iter()
+            .flat_map(|(one, other)| [*one, *other])
+            .collect();
+        let about: Vec<_> = about
+            .into_iter()
+            .filter(|one| all.contains_key(one))
+            .collect();
+        if about.is_empty() {
+            return;
+        }
+        let one = chance.of(&about);
+        let mut lines = Vec::new();
+        for _ in 0..6 {
+            let all = self.with_entered(card).await;
+            let single = |it: &&TransactionRecord| {
+                it.id != one && it.sources.len() == 1 && !it.entered_by_hand && it.notes.is_none()
+            };
+            let others: Vec<_> = all.values().filter(single).map(|it| it.id).collect();
+            if others.is_empty() || lines.len() == 3 {
+                break;
+            }
+            let other = chance.of(&others);
+            let ledger = &self.world.server.ledger;
+            match ledger.merge(&self.world.alice, one, other, false).await {
+                Ok(merged) => assert!(merged.id == one, "the other is kept"),
+                Err(err) => {
+                    self.refused(&err, &all[&one], &all[&other]);
+                    continue;
+                }
+            }
+            self.noted.merged(card, &all, one, other);
+            self.watch(card).await;
+            lines.push((other, all[&other].sources[0].id));
+        }
+        // What each is now.
+        let mut out = BTreeMap::from([(one, one)]);
+        while !lines.is_empty() {
+            let (other, record) = lines.swap_remove(chance.below(lines.len()));
+            out.insert(other, self.take_out(card, one, record).await.id);
+        }
+        let now = questions(&self.with_entered(card).await);
+        let is = |it: &TransactionId| out.get(it).copied().unwrap_or(*it);
+        let told = |two: &Pair| out.contains_key(&two.0) && out.contains_key(&two.1);
+        let mut unanswered = asks.iter().filter(|two| !told(two));
+        let all_asked = unanswered.all(|(a, b)| now.contains(&pair(is(a), is(b))));
+        assert!(all_asked, "a question is gone once a stack is taken apart");
+        self.happened.parted += out.len() - 1;
+    }
+
+    async fn pass_one_through(&mut self, chance: &mut Chance, card: usize) {
         let before = self.watch(card).await;
         let pairs = self.passing(&before);
         if pairs.is_empty() {

@@ -80,7 +80,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
-  the questions that a merge ended and nobody answered (`ended_questions.rs`; triggers of migration 0062 forget
+  the open questions as they were before a merge or an un-merge of either side (`noted_questions.rs`; triggers of migration 0062 forget
   those of deleted records and transactions, so a migration that rebuilds either table makes them again),
   the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
   `sources.rs`, the one place a record gets another transaction, puts it, and `delete_source` there

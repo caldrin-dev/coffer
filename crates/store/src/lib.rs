@@ -14,7 +14,6 @@ mod connections;
 mod convert;
 mod covers;
 mod emergency_funds;
-mod ended_questions;
 mod entered_by_hand;
 mod error;
 mod forecast;
@@ -31,6 +30,7 @@ mod left_by_version;
 mod members;
 mod needs_a_look;
 mod net_worth;
+mod noted_questions;
 mod open_tx;
 mod orders;
 mod parted;
@@ -93,7 +93,6 @@ pub use connections::{
     UnknownConnectionStatus,
 };
 pub use covers::CoverRecord;
-pub use ended_questions::{EndedQuestion, EndedSide};
 pub use error::StoreError;
 pub use forecast::{
     BucketsData, CategorySpentRow, ConnectionHealth, ForecastData, GoalSpent, GoalsUsed,
@@ -113,6 +112,7 @@ pub use left_by_version::{LeftByVersion, VERSION_OF_0_4_0, contents_for_tests};
 pub use members::{Member, NewMember};
 pub use needs_a_look::NeedsALookData;
 pub use net_worth::{NetWorthData, NetWorthState, RebuildBatch, RunsThrough};
+pub use noted_questions::{NotedQuestion, QuestionSide, QuestionSideNumber};
 pub use orders::{Attached, MoveEnd, OrderRow, OrdersMoved, StoredOrders};
 pub use passkeys::{NewPasskey, PasskeyRecord};
 pub use plan_report::PlanReportData;

@@ -337,10 +337,10 @@ pub(crate) async fn absorb(
         entity_id: id.to_string(),
         changes,
     };
-    let asked = [
-        (target, asked_with(tx, target.id).await?),
-        (duplicate, asked_with(tx, duplicate.id).await?),
-    ];
+    let sides = (target.id, duplicate.id);
+    // An un-merge asks each again, but not whether these two are one: that is answered now.
+    tx.note_open_questions(&[sides.0, sides.1]).await?;
+    tx.answer_noted_questions(&[sides]).await?;
     let said = SaidOfBills::read(tx, duplicate.id).await?;
     let matched = Matched::read(tx, duplicate.id).await?;
     let discarded = orders.unset(said.unset(merged_away(duplicate, target.id)?));
@@ -355,7 +355,6 @@ pub(crate) async fn absorb(
     };
     let noted = [own, shown_record(duplicate)];
     // Before the records, which would each take only their own along.
-    let sides = (target.id, duplicate.id);
     let changes = orders.carry(tx, sides, noted, changes).await?;
     let (changes, listers) = delete_into(tx, (now, by), target, duplicate, changes).await?;
     let own = SaidOfBills::read(tx, target.id).await?;
@@ -377,27 +376,7 @@ pub(crate) async fn absorb(
         tx.append_audit(now, &replaced).await?;
     }
     drop_stale_candidates(tx, now, by, target.id, &[]).await?;
-
-    // Nobody answered those that are gone, so an un-merge asks them again.
-    let still = asked_with(tx, target.id).await?;
-    let ended = asked.map(|(one, others)| {
-        let others = others.difference(&still).copied();
-        let others = others.filter(|other| ![target.id, duplicate.id].contains(other));
-        (one, others.collect())
-    });
-    tx.note_ended_questions(&ended, duplicate.id).await?;
     Ok(())
-}
-
-/// Those that a question is open about with `one`, whichever of the two lists the other.
-async fn asked_with(
-    tx: &mut StoreTx,
-    one: TransactionId,
-) -> Result<BTreeSet<TransactionId>, StoreError> {
-    let mut others: BTreeSet<TransactionId> =
-        tx.listed_as_candidate(one).await?.into_iter().collect();
-    others.extend(tx.get_transaction(one).await?.duplicate_candidates);
-    Ok(others)
 }
 
 /// The versions a merge was decided on, each compared only if given.
@@ -612,6 +591,9 @@ impl Ledger {
             tx.clear_duplicate_candidates(current.id).await?;
             tx.keep_apart(current.id, &current.duplicate_candidates)
                 .await?;
+            let others = current.duplicate_candidates.iter();
+            let answered: Vec<_> = others.map(|other| (current.id, *other)).collect();
+            tx.answer_noted_questions(&answered).await?;
             changes = changes.unset("duplicate_candidates", candidates);
         }
         if flagged {

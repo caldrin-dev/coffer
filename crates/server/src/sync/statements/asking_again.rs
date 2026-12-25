@@ -89,13 +89,13 @@ pub(crate) async fn once_parted(
     let shows_a_line =
         |one: &TransactionRecord| one.sources.iter().any(|its| its.provider_account == feed);
     let sides: Vec<_> = sides.iter().filter(|(one, _)| shows_a_line(one)).collect();
-    let days = || sides.iter().map(|(one, _)| one.posted_on);
-    let (Some(first), Some(last), Some((one, _))) = (days().min(), days().max(), sides.first())
-    else {
-        return Ok(Vec::new());
-    };
-    let near = around((first, last));
-    let near = tx.statement_purchases(one.account, feed, near).await?;
+    // The two may be years apart: only the days around each are read.
+    let mut near = BTreeMap::new();
+    for (one, _) in &sides {
+        let days = around((one.posted_on, one.posted_on));
+        let its = tx.statement_purchases(one.account, feed, days).await?;
+        near.extend(its.into_iter().map(|one| (one.transaction, one)));
+    }
     let mut texts = Texts::default();
     let mut wanted = HashSet::new();
     for (one, _) in &sides {
@@ -104,7 +104,7 @@ pub(crate) async fn once_parted(
         wanted.extend(agreements(made_on, wording, one.amount_minor));
     }
     // The two are among them.
-    let near = near.into_iter().filter(|one| {
+    let near = near.into_values().filter(|one| {
         let made_on = one.transacted_on.unwrap_or(one.posted_on);
         let wording = texts.number(one.description.as_str());
         let mut its = agreements(made_on, wording, one.amount_minor).into_iter();

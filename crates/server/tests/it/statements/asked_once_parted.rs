@@ -3,6 +3,7 @@
 
 mod carried;
 mod noted;
+mod stacked;
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use jiff::civil::date;

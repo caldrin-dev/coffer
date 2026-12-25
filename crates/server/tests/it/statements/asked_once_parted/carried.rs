@@ -34,7 +34,7 @@ impl World {
     }
 
     /// With how many others `one` is asked about, whichever of the two is flagged.
-    async fn many_asked(&self, account: AccountId, one: TransactionId) -> usize {
+    pub(super) async fn many_asked(&self, account: AccountId, one: TransactionId) -> usize {
         let mut asked: BTreeSet<_> = self
             .one(one)
             .await
@@ -159,7 +159,8 @@ async fn a_question_that_has_to_move_comes_before_the_others() {
     let line = world.apart(kept, 1_700).await;
     assert!(world.asks(line, earlier).await, "its own question is gone");
     assert!(!world.asks(kept, earlier).await);
-    assert_eq!(world.many_asked(account, line).await, 8);
+    // Its nine of before: only what coffer guesses anew stops at eight.
+    assert_eq!(world.many_asked(account, line).await, 9);
     assert_eq!(world.many_asked(account, kept).await, 8);
 }
 
@@ -214,5 +215,36 @@ async fn an_unmerge_among_thousands_measured() {
         let started = Instant::now();
         world.apart(kept, 1_600).await;
         println!("among {name}: {:.2?}", started.elapsed());
+    }
+}
+
+/// The same for two that lie years apart, with more and more purchases between them.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn an_unmerge_across_years_measured() {
+    for files in [0, 1, 3] {
+        let world = world().await;
+        let account = world.card(&[STORE]).await;
+        for file in 0..files {
+            let year = 2023 + file;
+            let row = |at: usize| {
+                let (month, day) = (1 + at % 12, 1 + at / 12 % 28);
+                let day = format!("{year}-{month:02}-{day:02}");
+                format!("{day},{day},ACME STORE,Acme,Bought,12.00,Ada")
+            };
+            let rows: Vec<String> = (0..5_000).map(row).collect();
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            world.land(&rows, account).await;
+        }
+        let old = costing("14.40").replace("2026-", "2022-");
+        world.land(&[&old], account).await;
+        let kept = world.only(account, 1_440).await;
+        world.land(&[&costing("16.00")], account).await;
+        let gone = world.only(account, 1_600).await;
+        world.merge(kept, gone).await;
+        let started = Instant::now();
+        world.apart(kept, 1_600).await;
+        println!("{} between: {:.2?}", files * 5_000, started.elapsed());
     }
 }

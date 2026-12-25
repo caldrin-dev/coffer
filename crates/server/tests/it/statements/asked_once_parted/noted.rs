@@ -7,13 +7,13 @@ use jiff::civil::date;
 use super::super::{COFFEE, STORE, World, world};
 use super::{BAKERY, costing};
 
-const CAFE: &str = "2026-11-24,2026-11-25,CAFE,,Bought,4.00,Ada";
-const KIOSK: &str = "2026-11-22,2026-11-23,KIOSK,,Bought,2.00,Ada";
+pub(super) const CAFE: &str = "2026-11-24,2026-11-25,CAFE,,Bought,4.00,Ada";
+pub(super) const KIOSK: &str = "2026-11-22,2026-11-23,KIOSK,,Bought,2.00,Ada";
 
 impl World {
-    /// Whether anything is noted of a question that a merge ended.
-    async fn has_notes(&self) -> bool {
-        let all = "UPDATE questions_merges_ended SET side = side WHERE ? = ''";
+    /// Whether any question is written down.
+    pub(super) async fn has_notes(&self) -> bool {
+        let all = "UPDATE noted_questions SET side = side WHERE ? = ''";
         let store = &self.server.store;
         store.execute_unchecked_for_tests(all, "").await.unwrap() > 0
     }
@@ -128,6 +128,32 @@ async fn nothing_is_noted_of_what_is_gone() {
             ledger.delete_transaction(&world.alice, one).await.unwrap();
         }
         assert!(!world.has_notes().await, "{gone}");
+    }
+}
+
+/// Open while a bakery's line passes through 12.00, a question is written down. Whoever answers it
+/// then, by telling the two apart or by merging them, leaves nothing of it.
+#[tokio::test]
+async fn an_answer_ends_a_question_that_is_open_and_noted() {
+    for merges in [false, true] {
+        let world = world().await;
+        let account = world.card(&[STORE]).await;
+        world.land(&[&costing("14.40")], account).await;
+        world.land(&[BAKERY], account).await;
+        let twelve = world.only(account, 1_200).await;
+        let fourteen = world.only(account, 1_440).await;
+        let bakery = world.only(account, 3_000).await;
+        world.merge(twelve, bakery).await;
+        assert!(world.asks(twelve, fourteen).await, "nothing ended it");
+        assert!(world.has_notes().await, "{merges}: not written down");
+
+        if merges {
+            world.merge(twelve, fourteen).await;
+        } else {
+            world.dismiss_with(twelve, fourteen).await;
+        }
+
+        assert!(!world.has_notes().await, "{merges}: a person answered it");
     }
 }
 

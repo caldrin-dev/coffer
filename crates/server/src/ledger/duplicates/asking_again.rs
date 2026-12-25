@@ -190,8 +190,8 @@ async fn nearest(
 }
 
 /// Asks again about `left` and `taken`, the transaction that a record left and the one it is in
-/// now. Each is brought to [`MOST_CHECKED`] questions at most: those that were open come first,
-/// however many, and then the nearest.
+/// now. Those that were open come first, however many, and then the nearest, up to
+/// [`MOST_CHECKED`] for each.
 ///
 /// # Errors
 ///
@@ -212,7 +212,8 @@ pub(super) async fn ask_again(
         statements: tx.takes_statements(feed).await?,
         feeds: Feeds::default(),
     };
-    let mut answered = tx.kept_apart(left.account, &[]).await?;
+    let two = [left.id, taken.id];
+    let mut answered = tx.kept_apart_about(left.account, &two).await?;
     // One that a merge hid behind the other's question is an answer all the same.
     answered.retain(|side| side.stands || side.waits || side.asked);
     let answers = Answers::read(tx, (&left, &taken), &answered).await?;
@@ -226,15 +227,14 @@ pub(super) async fn ask_again(
         .collect();
     apart.insert(pair(left.id, taken.id));
     apart.extend(carried.stay.iter().map(|other| pair(left.id, *other)));
-    tx.forget_ended_questions(&carried.again).await?;
     let moves = carried.moves.iter().map(|other| pair(taken.id, *other));
     let mut asks: Vec<Pair> = moves.collect();
     apart.extend(&asks);
     let reopened = carried.reopened.iter();
     asks.extend(reopened.map(|other| pair(left.id, *other)));
-    let room = |open: &[TransactionId]| MOST_CHECKED.saturating_sub(open.len());
-    let most = room(&carried.moves);
-    let sides = [(&left, room(&carried.stay)), (&taken, most)];
+    let room = |open: usize| MOST_CHECKED.saturating_sub(open);
+    let most = room(carried.moves.len());
+    let sides = [(&left, room(carried.stay.len())), (&taken, most)];
     let found = if looking.statements {
         once_parted(tx, feed, &sides, &apart).await?
     } else {
