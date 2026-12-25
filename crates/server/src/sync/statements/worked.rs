@@ -2,7 +2,7 @@
 //! the whole preview and of all that the result depends on (the statement import design, §3, §5
 //! and §7).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use coffer_domain::accounts::AccountName;
@@ -12,7 +12,7 @@ use coffer_store::{AccountRecord, HeldElsewhere, StatementPurchase, StatementRec
 use jiff::civil::Date;
 use serde::Serialize;
 
-use super::resembling::{MOST_DAYS_APART, later, resembling};
+use super::resembling::{MOST_DAYS_APART, around, later, resembling};
 use super::standing::{Held, Lines, Standing, by_print};
 use super::types::{Elsewhere, ImportError, NotListed, Preview};
 use super::{count, internal};
@@ -43,23 +43,28 @@ fn key_of(print: Print) -> String {
 pub(super) struct Covered {
     made: (Date, Date),
     cleared: (Date, Date),
-    /// The days that the lines it adds were made on, and whether they are money out.
-    added: HashSet<(Date, bool)>,
+    /// The days that the lines it adds cleared on, by the day they were made and whether they are
+    /// money out.
+    added: HashMap<(Date, bool), BTreeSet<Date>>,
 }
 
 impl Covered {
-    /// `lines` are the days each line was made and cleared on, `added` the day and the amount of
-    /// those that weren't there. `None` for a file without a line.
+    /// `lines` are the days each line was made and cleared on, `added` the same with the amount
+    /// of those that weren't there. `None` for a file without a line.
     pub(super) fn by(
         lines: impl Iterator<Item = (Date, Date)> + Clone,
-        added: impl Iterator<Item = (Date, i64)>,
+        those_added: impl Iterator<Item = (Date, Date, i64)>,
     ) -> Option<Self> {
         let made = lines.clone().map(|(made, _)| made);
         let cleared = lines.map(|(_, cleared)| cleared);
+        let mut added: HashMap<(Date, bool), BTreeSet<Date>> = HashMap::new();
+        for (made, cleared, minor) in those_added {
+            added.entry((made, minor < 0)).or_default().insert(cleared);
+        }
         Some(Self {
             made: made.clone().min().zip(made.max())?,
             cleared: cleared.clone().min().zip(cleared.max())?,
-            added: added.map(|(made, minor)| (made, minor < 0)).collect(),
+            added,
         })
     }
 
@@ -67,6 +72,10 @@ impl Covered {
     /// and last days, but on one of those only if the file adds a line made the same day. A
     /// file may have been exported in the middle of its last day, and one of a month by the day
     /// made has lines that cleared in the next month, where others do too.
+    ///
+    /// Outside its days, a line it adds may still be what `purchase` became, if that was made the
+    /// same day and cleared at most [`MOST_DAYS_APART`] days from it: both count until somebody
+    /// looks, so it is told too.
     fn has(&self, purchase: &StatementPurchase) -> bool {
         // Every statement record has the day it was made.
         let made_on = purchase.transacted_on.unwrap_or(purchase.posted_on);
@@ -75,10 +84,15 @@ impl Covered {
         if each.all(|(day, (first, last))| first < day && day < last) {
             return true;
         }
+        let Some(cleared) = self.added.get(&(made_on, purchase.amount_minor < 0)) else {
+            return false;
+        };
         let within = days
             .iter()
             .all(|(day, (first, last))| first <= day && day <= last);
-        within && self.added.contains(&(made_on, purchase.amount_minor < 0))
+        let near = later(purchase.posted_on, -MOST_DAYS_APART)
+            ..=later(purchase.posted_on, MOST_DAYS_APART);
+        within || cleared.range(near).next().is_some()
     }
 
     /// Those of `purchases`, all of earlier statements, on days it covers that the file doesn't
@@ -250,7 +264,7 @@ impl<'a> Worked<'a> {
         let mut records = Vec::new();
         let mut purchases = Vec::new();
         if let Some(id) = id {
-            let around = (later(from, -MOST_DAYS_APART), later(until, MOST_DAYS_APART));
+            let around = around(listing.days);
             if tx.statement_period_exceeds(id, around, most).await? {
                 return Err(SyncError::Conflict(CROWDED).into());
             }
@@ -278,7 +292,8 @@ impl<'a> Worked<'a> {
                 .lines
                 .iter()
                 .map(|one| (one.made_on, one.cleared_on)),
-            new.iter().map(|one| (one.made_on, one.amount.minor_units)),
+            new.iter()
+                .map(|one| (one.made_on, one.cleared_on, one.amount.minor_units)),
         );
         let not_listed = covered.map(|days| days.not_listed(&purchases, &standing));
         purchases.retain(|one| !standing.shows(one.transaction));

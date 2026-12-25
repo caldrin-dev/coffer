@@ -3,6 +3,7 @@
 
 use coffer_domain::transactions::TransactionFlag;
 use coffer_server::ledger::LedgerError;
+use jiff::civil::date;
 
 use super::{COFFEE, STORE, world};
 
@@ -78,6 +79,146 @@ async fn a_file_that_lists_one_of_two_leaves_the_other_question() {
     // The same file with one more line changes nothing about that.
     world.land(&[STORE, TIPPED, COFFEE], card).await;
     assert_eq!(world.one(tipped).await, left);
+}
+
+/// `STORE`, cleared a day later.
+const LATER: &str = "2026-11-29,2026-12-01,ACME STORE,Acme,Bought,12.00,Ada";
+const LAST: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,15.00,Ada";
+
+/// Three of 12.00, then a file with two of them and 14.40: coffer asks whether that is the third.
+/// The first is corrected after that, so of the two that file listed one shows something else now.
+/// It still listed the first and the second, never the third, which a person may merge.
+#[tokio::test]
+async fn a_file_lists_the_twins_that_showed_its_lines_when_it_came() {
+    for turned in [false, true] {
+        let world = world().await;
+        let card = world.card(&[STORE, STORE, STORE]).await;
+        let twins = world.costing(card, 1200).await;
+        let (first, second, third) = (twins[0].id, twins[1].id, twins[2].id);
+        world.land(&[STORE, STORE, TIPPED], card).await;
+        let tipped = world.costing(card, 1440).await.remove(0);
+        assert_eq!(tipped.duplicate_candidates, [third]);
+        world.land(&[LATER], card).await;
+        let all = world.purchases(card).await;
+        let later = all.iter().find(|one| one.posted_on == date(2026, 12, 1));
+        world.merge(first, later.unwrap().id).await;
+
+        let ledger = &world.server.ledger;
+        let refused = ledger.merge(&world.alice, second, tipped.id, false).await;
+        assert!(
+            matches!(refused, Err(LedgerError::Invalid(_))),
+            "one is lost"
+        );
+        let (kept, gone) = if turned {
+            (tipped.id, third)
+        } else {
+            (third, tipped.id)
+        };
+        world.merge(kept, gone).await;
+        assert_eq!(world.spent(card).await, 1200 + 1200 + 1440);
+    }
+}
+
+/// Two of 12.00, then a file with one of them and 14.40: coffer asks whether that is the second.
+/// The first is corrected, and so is 14.40. The file of before answers nothing by that.
+#[tokio::test]
+async fn a_correction_of_a_twin_answers_no_question_of_the_other() {
+    let world = world().await;
+    let card = world.card(&[STORE, STORE]).await;
+    let twins = world.costing(card, 1200).await;
+    let (first, second) = (twins[0].id, twins[1].id);
+    world.land(&[STORE, TIPPED], card).await;
+    let tipped = world.costing(card, 1440).await.remove(0);
+    assert_eq!(tipped.duplicate_candidates, [second]);
+    world.land(&[LATER], card).await;
+    let all = world.purchases(card).await;
+    let later = all.iter().find(|one| one.posted_on == date(2026, 12, 1));
+    world.merge(first, later.unwrap().id).await;
+
+    world.land(&[LAST], card).await;
+    let last = world.costing(card, 1500).await[0].id;
+    world.merge(tipped.id, last).await;
+
+    let asked = world.one(tipped.id).await.duplicate_candidates;
+    assert!(asked.contains(&second), "a merge answers another question");
+}
+
+/// 12.00 became 14.40, and then a file lists 12.00 and 13.20: that 12.00 may be another purchase,
+/// so whether 14.40 became 13.20 stays asked. Another correction of 14.40 doesn't answer it.
+#[tokio::test]
+async fn a_merge_ends_no_question_by_a_line_of_before() {
+    let world = world().await;
+    let card = world.card(&[STORE]).await;
+    let store = world.purchases(card).await[0].id;
+    world.land(&[TIPPED], card).await;
+    let tipped = world.costing(card, 1440).await[0].id;
+    world.merge(store, tipped).await;
+    world.land(&[STORE, MORE], card).await;
+    let more = world.costing(card, 1320).await[0].id;
+    let asks = async || {
+        let (one, other) = (world.one(store).await, world.one(more).await);
+        one.duplicate_candidates.contains(&more) || other.duplicate_candidates.contains(&store)
+    };
+    assert!(asks().await);
+
+    world.land(&[LAST], card).await;
+    let last = world.costing(card, 1500).await[0].id;
+    world.merge(store, last).await;
+    assert!(asks().await, "a merge answers another question");
+}
+
+/// 12.00 and 14.40 came in two files, then one with 12.00 and 13.20. Once the first two are
+/// merged, that file lists the merged one as it was, so it can't be merged with 13.20 and stays
+/// asked about. The file names it, and without the line of before the two can be merged.
+#[tokio::test]
+async fn once_a_line_of_before_is_taken_out_the_rest_can_be_merged() {
+    let world = world().await;
+    let card = world.card(&[STORE]).await;
+    let store = world.purchases(card).await.remove(0);
+    world.land(&[TIPPED], card).await;
+    let tipped = world.costing(card, 1440).await[0].id;
+    world.land(&[STORE, MORE], card).await;
+    let more = world.costing(card, 1320).await[0].id;
+    world.merge(store.id, tipped).await;
+    let asked = world.one(more).await.duplicate_candidates;
+    assert_eq!(asked, [store.id]);
+    let ledger = &world.server.ledger;
+    let refused = ledger.merge(&world.alice, store.id, more, false).await;
+    assert!(
+        matches!(refused, Err(LedgerError::Invalid(_))),
+        "one is lost"
+    );
+
+    let told = world.land(&[STORE, MORE], card).await;
+    assert!(told.known);
+    assert_eq!(told.receipt.listed_as_before, [store.id]);
+    let line = store.sources[0].id;
+    let parted = ledger.unmerge(&world.alice, store.id, line, None).await;
+    parted.unwrap();
+    world.merge(store.id, more).await;
+    assert_eq!(world.spent(card).await, 1200 + 1320);
+}
+
+/// Of two of 12.00 the first became 14.40, which may be 13.20 too. A file lists 12.00, which only
+/// the second shows, and 13.20: nothing is left to check of the two it lists.
+#[tokio::test]
+async fn a_receipt_counts_what_is_to_check_of_the_twin_it_lists() {
+    let world = world().await;
+    let card = world.card(&[MORE]).await;
+    world.land(&[STORE, STORE], card).await;
+    let twins = world.costing(card, 1200).await;
+    let (first, second) = (twins[0].id, twins[1].id);
+    world.land(&[TIPPED], card).await;
+    let tipped = world.costing(card, 1440).await[0].id;
+    world.merge(first, tipped).await;
+
+    let done = world.land(&[STORE, MORE], card).await.receipt;
+    assert_eq!(world.one(second).await.flags, []);
+    assert_eq!(
+        world.one(first).await.flags,
+        [TransactionFlag::PossibleDuplicate]
+    );
+    assert_eq!(done.to_check, 0);
 }
 
 /// The most lines a file may have all ask about one purchase, which is then merged with a

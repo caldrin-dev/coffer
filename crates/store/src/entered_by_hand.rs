@@ -56,10 +56,16 @@ const FLAG_FIRST_OF_PAIRS: &str = "UPDATE transactions SET flag_possible_duplica
 const LIST_SECOND_OF_PAIRS: &str = "INSERT INTO duplicate_candidates (transaction_id, candidate_id) \
     SELECT value ->> 0, value ->> 1 FROM json_each(?) WHERE true ON CONFLICT DO NOTHING";
 
-const OPEN_QUESTIONS: &str = "SELECT d.transaction_id, d.candidate_id FROM transactions t \
-    CROSS JOIN duplicate_candidates d ON d.transaction_id = t.id \
-    WHERE t.account_id = ? AND t.flag_possible_duplicate = 1 \
+/// CROSS JOIN reads what the bound ones list, never what else is asked in their account. The plus
+/// keeps `SQLite` from trying every bound one as a candidate of each: 2 s for 5,000.
+const QUESTIONS_AMONG: &str = "SELECT d.transaction_id, d.candidate_id FROM json_each(?1) one \
+    CROSS JOIN duplicate_candidates d ON d.transaction_id = one.value \
+    WHERE +d.candidate_id IN (SELECT value FROM json_each(?1)) \
     ORDER BY d.transaction_id, d.candidate_id";
+
+const ASKED_AMONG: &str = "SELECT one.value AS id FROM json_each(?) one \
+    WHERE EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.transaction_id = one.value) \
+    OR EXISTS (SELECT 1 FROM duplicate_candidates d WHERE d.candidate_id = one.value)";
 
 const FORGET_PAIRS: &str = "DELETE FROM duplicate_candidates WHERE (transaction_id, candidate_id) \
     IN (SELECT value ->> 0, value ->> 1 FROM json_each(?))";
@@ -237,17 +243,35 @@ impl StoreTx {
         u32::try_from(flagged.rows_affected()).map_err(StoreError::backend)
     }
 
-    /// The open questions of `account`: each transaction that lists candidates, with each of them.
+    /// Those of `transactions` that a question is open about, whichever of the two lists the other.
     ///
     /// # Errors
     ///
     /// Backend failures, or a row that no longer parses.
-    pub async fn open_questions(
+    pub async fn asked_among(
         &mut self,
-        account: AccountId,
+        transactions: &[TransactionId],
+    ) -> Result<HashSet<TransactionId>, StoreError> {
+        let rows = sqlx::query(ASKED_AMONG)
+            .bind(serde_json::to_string(transactions).map_err(StoreError::backend)?)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
+    }
+
+    /// The open questions of which both sides are among `transactions`: each that lists
+    /// candidates, with each of them.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn questions_among(
+        &mut self,
+        transactions: &[TransactionId],
     ) -> Result<Vec<(TransactionId, TransactionId)>, StoreError> {
-        let rows = sqlx::query(OPEN_QUESTIONS)
-            .bind(account.to_string())
+        let rows = sqlx::query(QUESTIONS_AMONG)
+            .bind(serde_json::to_string(transactions).map_err(StoreError::backend)?)
             .fetch_all(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;

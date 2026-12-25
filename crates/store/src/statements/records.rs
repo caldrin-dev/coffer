@@ -12,20 +12,19 @@ use sqlx::sqlite::SqliteRow;
 use crate::convert::{corrupt, parsed, text};
 use crate::{StoreError, StoreTx};
 
-/// Whether the record `s` is the one that its purchase shows: the one that says all that the
-/// purchase does, buyer included, else the last one it holds.
+/// Which import added the record `s`, and which brought the next line of its purchase. A purchase
+/// shows the last of its lines, in the order the server's merge goes by (`once_merged`).
 ///
 /// The plus keeps `SQLite` from looking through every record of the feed for each purchase, which
 /// took 10 s for 5,000 purchases beside 20,000 others.
-macro_rules! is_shown {
+macro_rules! when_shown {
     () => {
-        "s.id = (SELECT x.id FROM transaction_sources x JOIN transactions t ON t.id = x.transaction_id \
+        "COALESCE(s.import_number, 0) AS came, \
+         (SELECT MIN(COALESCE(x.import_number, 0)) FROM transaction_sources x \
              WHERE x.transaction_id = s.transaction_id \
              AND +x.provider_account_ref = s.provider_account_ref \
-             ORDER BY (x.posted_on = t.posted_on AND x.transacted_on IS t.transacted_on \
-                 AND x.amount_minor = t.amount_minor AND x.description = t.raw_description \
-                 AND x.buyer IS t.buyer AND x.payee IS t.imported_payee AND x.memo IS t.memo) DESC, \
-             x.id DESC LIMIT 1) AS shown"
+             AND (COALESCE(x.import_number, 0), x.last_seen_at, x.posted_on, x.id) \
+             > (COALESCE(s.import_number, 0), s.last_seen_at, s.posted_on, s.id)) AS replaced"
     };
 }
 
@@ -54,8 +53,11 @@ pub struct StatementRecord {
     pub print: String,
     pub number: u32,
     pub transaction: TransactionId,
-    /// It is what its purchase shows, and not what that showed before a person merged it.
-    pub shown: bool,
+    /// The number of the import that added it.
+    pub came: i64,
+    /// The number of the import that brought the line its purchase showed next. `None` for the
+    /// one it shows.
+    pub replaced: Option<i64>,
 }
 
 /// A record that an import lists, as the line it was.
@@ -69,12 +71,12 @@ pub struct StatementLine {
     pub added: bool,
 }
 
-/// Which records of some prints there are, and how many of each print every import that isn't
-/// undone lists.
+/// Which records of some prints there are, and how many of each print some imports list, each by
+/// its number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementListings {
     pub records: Vec<StatementRecord>,
-    pub listed: Vec<(StatementImportId, String, usize)>,
+    pub listed: Vec<(i64, String, usize)>,
 }
 
 /// The print and the number that a record's id names.
@@ -93,7 +95,8 @@ fn record(row: &SqliteRow) -> Result<StatementRecord, StoreError> {
         print: print.to_owned(),
         number,
         transaction: parsed(row, "transaction_id")?,
-        shown: row.try_get("shown").map_err(StoreError::from_sqlx)?,
+        came: row.try_get("came").map_err(StoreError::from_sqlx)?,
+        replaced: row.try_get("replaced").map_err(StoreError::from_sqlx)?,
     })
 }
 
@@ -110,7 +113,7 @@ impl StoreTx {
     ) -> Result<Vec<StatementRecord>, StoreError> {
         let rows = sqlx::query(concat!(
             "SELECT s.id, s.provider_txn_id, s.transaction_id, ",
-            is_shown!(),
+            when_shown!(),
             " FROM transaction_sources s \
              WHERE s.provider_account_ref = ? AND s.posted_on BETWEEN ? AND ?",
         ))
@@ -123,8 +126,9 @@ impl StoreTx {
         rows.iter().map(record).collect()
     }
 
-    /// Every record of `feed` of a print that one of `purchases` holds, and which imports that
-    /// aren't undone list how many of each of these prints.
+    /// Every record of `feed` of a print that `one` or one of `others` holds, and how many of each
+    /// of these prints is listed by each import that isn't undone and lists a print of `one`.
+    /// The other imports say nothing of `one`, however many list the others.
     ///
     /// # Errors
     ///
@@ -132,11 +136,23 @@ impl StoreTx {
     pub async fn statement_listings(
         &mut self,
         feed: ProviderAccountId,
-        purchases: &[TransactionId],
+        one: TransactionId,
+        others: &[TransactionId],
     ) -> Result<StatementListings, StoreError> {
-        let purchases = serde_json::to_string(purchases).map_err(StoreError::backend)?;
+        let imports: Vec<String> = sqlx::query_scalar(of_their_prints!(
+            ["DISTINCT l.import_id"],
+            "CROSS JOIN statement_import_records l ON l.source_id = s.id WHERE p.id = ?2"
+        ))
+        .bind(serde_json::to_string(&[one]).map_err(StoreError::backend)?)
+        .bind(feed.to_string())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let imports = serde_json::to_string(&imports).map_err(StoreError::backend)?;
+        let purchases: Vec<&TransactionId> = others.iter().chain([&one]).collect();
+        let purchases = serde_json::to_string(&purchases).map_err(StoreError::backend)?;
         let rows = sqlx::query(of_their_prints!(
-            ["s.id, s.provider_txn_id, s.transaction_id, ", is_shown!()],
+            ["s.id, s.provider_txn_id, s.transaction_id, ", when_shown!()],
             "WHERE p.id = ?2"
         ))
         .bind(&purchases)
@@ -146,20 +162,23 @@ impl StoreTx {
         .map_err(StoreError::from_sqlx)?;
         let records = rows.iter().map(record).collect::<Result<_, _>>()?;
         let rows = sqlx::query(of_their_prints!(
-            ["l.import_id, rtrim(prints.start, ':') AS print, COUNT(*) AS lines"],
+            ["i.number, rtrim(prints.start, ':') AS print, COUNT(*) AS lines"],
             "CROSS JOIN statement_import_records l ON l.source_id = s.id \
+                 AND l.import_id IN (SELECT value FROM json_each(?3)) \
              CROSS JOIN statement_imports i ON i.id = l.import_id \
-             WHERE p.id = ?2 AND i.undone_at IS NULL GROUP BY l.import_id, prints.start"
+             WHERE p.id = ?2 AND i.undone_at IS NULL GROUP BY i.number, prints.start"
         ))
         .bind(&purchases)
         .bind(feed.to_string())
+        .bind(imports)
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
         let listed = rows.iter().map(|row| {
             let lines: i64 = row.try_get("lines").map_err(StoreError::from_sqlx)?;
             let lines = usize::try_from(lines).map_err(StoreError::backend)?;
-            Ok((parsed(row, "import_id")?, text(row, "print")?, lines))
+            let number = row.try_get("number").map_err(StoreError::from_sqlx)?;
+            Ok((number, text(row, "print")?, lines))
         });
         Ok(StatementListings {
             records,

@@ -53,8 +53,8 @@ pub(in crate::sync) async fn entered_alike(
     let amounts: BTreeSet<i64> = new.iter().map(|line| line.amount.minor_units).collect();
     let manual = TransactionOrigin::Manual;
     let mut entered = tx.shown_near(account, manual, around, amounts).await?;
-    let questions = tx.questions_by_hand(account).await?.into_iter();
-    let asked: HashSet<TransactionId> = questions.flat_map(|(one, other)| [one, other]).collect();
+    let ids: Vec<TransactionId> = entered.iter().map(|one| one.transaction).collect();
+    let asked = tx.asked_among(&ids).await?;
     entered.retain(|one| !asked.contains(&one.transaction));
 
     // They have no ids yet, and equal ones are told apart by theirs: in file order, as they land.

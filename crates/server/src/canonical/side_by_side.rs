@@ -18,7 +18,7 @@ use coffer_domain::matching::DATE_TOLERANCE_DAYS;
 use coffer_store::{SourceRecord, StoreError, StoreTx};
 
 use super::posted_by;
-use crate::sync::statements::proven_apart;
+use crate::sync::statements::{Proof, proven_apart};
 
 /// Whether a person was asked if two transactions are one purchase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +126,9 @@ pub(crate) async fn reported_as_two(
                 its.find_map(|one| one.transaction)
             };
             if let (Some(one), Some(other)) = (of(one), of(other))
-                && !proven_apart(tx, *by, one, &[other]).await?.is_empty()
+                && !proven_apart(tx, *by, one, &[other], Proof::AgainstMerging)
+                    .await?
+                    .is_empty()
             {
                 return Ok(true);
             }

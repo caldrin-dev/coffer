@@ -3,7 +3,7 @@
 
 use coffer_domain::ids::{
     AccountId, ConnectionId, MemberId, ProviderAccountId, SourceRecordId, StatementImportId,
-    StatementOperationId,
+    StatementOperationId, TransactionId,
 };
 use coffer_domain::money::Currency;
 use jiff::Timestamp;
@@ -438,23 +438,18 @@ impl StoreTx {
         Ok(())
     }
 
-    /// How many purchases `import` lists a record of are flagged now.
+    /// How many of `purchases` are flagged now.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn flagged_in_statement(
-        &mut self,
-        import: StatementImportId,
-    ) -> Result<u32, StoreError> {
+    pub async fn count_flagged(&mut self, purchases: &[TransactionId]) -> Result<u32, StoreError> {
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(DISTINCT t.id) FROM statement_import_records r \
-             JOIN transaction_sources s ON s.id = r.source_id \
-             JOIN transactions t ON t.id = s.transaction_id \
-             WHERE r.import_id = ? AND (t.flag_possible_duplicate = 1 \
-             OR t.flag_source_removed = 1 OR t.flag_split_mismatch = 1)",
+            "SELECT COUNT(*) FROM transactions WHERE id IN (SELECT value FROM json_each(?)) \
+             AND (flag_possible_duplicate = 1 OR flag_source_removed = 1 \
+             OR flag_split_mismatch = 1)",
         )
-        .bind(import.to_string())
+        .bind(serde_json::to_string(purchases).map_err(StoreError::backend)?)
         .fetch_one(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

@@ -165,6 +165,85 @@ async fn ordinary_files_raise_no_false_alarm_at_their_edges() {
     }
 }
 
+/// 45.00 at a café became 54.00 at a café bar and cleared on another day than before, outside the
+/// file's days. Only a line that the file adds, made the same day in the same direction and
+/// cleared at most 4 days apart, says that the first is gone.
+#[tokio::test]
+async fn a_purchase_just_outside_the_files_days_is_told_beside_a_new_line() {
+    let taxi = "2026-11-27,2026-11-28,TAXI,,Bought,8.00,Ada";
+    let old = "2026-11-29,2026-11-30,CAFE,,Bought,45.00,Ada";
+    let new = "2026-11-29,2026-11-29,CAFE BAR,,Bought,54.00,Ada";
+    let cases: [(&str, &[&str], &[&str], u32); 9] = [
+        (
+            "cleared after the file's days",
+            &[taxi, old],
+            &[taxi, new],
+            1,
+        ),
+        (
+            "cleared before them",
+            &["2026-11-25,2026-11-26,CAFE,,Bought,45.00,Ada"],
+            &["2026-11-25,2026-11-28,CAFE BAR,,Bought,54.00,Ada", taxi],
+            1,
+        ),
+        (
+            "4 days apart",
+            &["2026-11-29,2026-12-03,CAFE,,Bought,45.00,Ada"],
+            &[taxi, new],
+            1,
+        ),
+        (
+            "5 days apart",
+            &["2026-11-29,2026-12-04,CAFE,,Bought,45.00,Ada"],
+            &[taxi, new],
+            0,
+        ),
+        ("the file adds nothing", &[taxi, old], &[taxi], 0),
+        (
+            "what it adds was there that day",
+            &[taxi, old, new],
+            &[taxi, new],
+            0,
+        ),
+        (
+            "what it adds was made another day",
+            &[taxi, old],
+            &[taxi, "2026-11-28,2026-11-29,CAFE BAR,,Bought,54.00,Ada"],
+            0,
+        ),
+        (
+            "what it adds is money back",
+            &[taxi, old],
+            &[taxi, "2026-11-29,2026-11-29,CAFE BAR,,Returned,-54.00,Ada"],
+            0,
+        ),
+        // Coffer can't tell these from a correction, so it says so.
+        (
+            "two of one day that cleared in two months, each in its month's file",
+            &[taxi, old],
+            &["2026-11-29,2026-12-01,BAKERY,,Bought,6.00,Ada"],
+            1,
+        ),
+    ];
+    for (case, there, rows, expected) in cases {
+        let world = world().await;
+        let card = world.card(there).await;
+        let into = Target::Account(card);
+        let text = file(rows);
+        let preview = world.preview(&text, Some(&into)).await.unwrap();
+        assert_eq!(preview.not_listed.count, expected, "{case}");
+        let before = world.spent(card).await;
+        let done = world.import(&text, &into).await.receipt;
+        assert_eq!(done.not_listed, preview.not_listed, "{case}");
+        // It only tells.
+        let all = world.purchases(card).await;
+        assert!(all.iter().all(|one| one.flags.is_empty()), "{case}");
+        let new = usize::try_from(done.new).unwrap();
+        assert_eq!(all.len(), there.len() + new, "{case}");
+        assert!(done.new == 0 || world.spent(card).await != before, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn a_file_of_another_card_is_hinted_at() {
     let world = world().await;

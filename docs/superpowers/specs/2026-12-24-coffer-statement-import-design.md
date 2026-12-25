@@ -157,6 +157,10 @@ a purchase that shows it, and only without one for a purchase that did. The prev
 (§5.1) and the list of possible duplicates all ask one place (`statements/standing.rs`). What an import lists (§3) stays the
 lowest-numbered records, whoever holds them: that says only which import owns a line.
 
+**What an older file proves goes by what each purchase showed when it came:** the last of its lines there were by then, by
+the imports' numbers. Three of 12.00, then a file with two of them and 14.40, which may be the third. If the first is
+corrected later and merged, that file still listed the first and the second, so the third can be merged with 14.40.
+
 **Purchases entered by hand.** A new line is paired with one by the rule for any bank's (M9). The preview does it, counts the
 line in `to_check`, and the import asks about exactly those pairs.
 
@@ -182,8 +186,11 @@ works this out when it is read, so it says so until it is done.
 **Two statement purchases can't be merged while the lines of one import stand for both.** For the provider `statement`,
 `reported_as_two` (`canonical/side_by_side.rs`) goes by that instead of the sighting times. Banks keep their rules.
 **An import also takes two purchases off the list of possible duplicates when it lists what each shows.** If it lists one
-only as it was before, the question stays: that line may be another purchase's (§5.2). A merge can make an older file prove
+only as it was before, the question stays: that line may be another purchase's (§5.2). A merge clears by the same rule the
+questions of the purchase that is left, with what each file listed when it came. A merge can make an older file prove
 two others apart. Merging those is refused, and their question stays until a person dismisses it or a new file lists both.
+If the file lists one of the two only as it was before, and a person knows that they are one, that line is another purchase's:
+they take it apart, as §5.2 says, and then merge the two.
 
 ### 5.2 When a file lists a purchase only as it was before
 
@@ -206,6 +213,11 @@ same direction. So nothing is said of a file exported in the middle of its last 
 exported by the day made, whose last lines cleared in the next month beside that month's own. A line that replaces a purchase
 on such a day is new, so it is told. What isn't told: a correction that also moved the day made, on a first or last day. A
 file that a person cut by hand is told like any other.
+
+**Outside the file's days it counts beside a line that the file adds,** made on the same day in the same direction and
+cleared at most 4 days from it. 45.00 `CAFE` cleared 30 Nov and became 54.00 `CAFE BAR`, cleared 29 Nov, the file's last day.
+Coffer can't tell that from two purchases of one day that cleared on both sides of a month's end, each in its month's file:
+those are told too.
 
 ## 6. Undo
 
@@ -305,7 +317,7 @@ A preview can also name a new account (`"into"` as in the import): `null` means 
 Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). **`to_check` in a preview** is how many lines would be added beside a purchase
 they may be, of an earlier statement or entered by hand. **In a receipt** it is how many of the purchases the import lists,
-those already there too, are flagged when it is read. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
+those already there too, are flagged when it is read: those its lines stand for (§5), so never an equal one it doesn't list. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
 a refusal.
 
 ```json

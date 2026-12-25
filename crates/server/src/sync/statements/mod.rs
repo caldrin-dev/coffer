@@ -27,8 +27,9 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use tokio::sync::Mutex;
 
-pub(crate) use self::standing::proven_apart;
+use self::resembling::around;
 use self::standing::{Lines, Standing, by_print};
+pub(crate) use self::standing::{Proof, proven_apart};
 pub use self::types::{
     Elsewhere, ImportError, ImportRequest, Imported, NotListed, Preview, Receipt, Target,
 };
@@ -154,14 +155,15 @@ async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found
     // What shows a line of the file shows one of its days.
     let records = tx.statement_records(feed.id, days).await?;
     let standing = Standing::of(&lines, &by_print(&records));
+    let around = around(days);
     let mut purchases = tx
-        .statement_purchases(import.account, feed.id, days)
+        .statement_purchases(import.account, feed.id, around)
         .await?;
     purchases.retain(|one| one.since < import.number);
     let added = listed.iter().filter(|one| one.added);
     let covered = Covered::by(
         listed.iter().map(|one| (one.made_on, one.cleared_on)),
-        added.map(|one| (one.made_on, one.amount_minor)),
+        added.map(|one| (one.made_on, one.cleared_on, one.amount_minor)),
     );
     let not_listed = covered.map(|days| days.not_listed(&purchases, &standing));
     Ok(Found {
@@ -190,7 +192,7 @@ async fn receipt(
         new: added,
         already_there,
         not_final,
-        to_check: tx.flagged_in_statement(import.id).await?,
+        to_check: tx.count_flagged(&found.standing.listed()).await?,
         merged_but_two: found.standing.merged_but_two(),
         listed_as_before: found.standing.listed_as_before(),
         not_listed: found.not_listed.clone(),
@@ -199,17 +201,15 @@ async fn receipt(
     })
 }
 
-/// Takes off the list of possible duplicates each two purchases of `account` that show a line of
-/// the file each: it proves that they are two. One that the file lists only as it was before
-/// stays asked about, since that line may be another purchase's.
+/// Takes off the list of possible duplicates each two purchases that show a line of the file
+/// each: it proves that they are two. One that the file lists only as it was before stays asked
+/// about, since that line may be another purchase's.
 async fn settle_proven(
     tx: &mut StoreTx,
     now: Timestamp,
-    account: AccountId,
     standing: &Standing,
 ) -> Result<(), ImportError> {
-    let mut proven = tx.open_questions(account).await?;
-    proven.retain(|(one, other)| standing.shows(*one) && standing.shows(*other));
+    let proven = tx.questions_among(&standing.shown()).await?;
     Ok(drop_candidates(tx, now, &sync_actor(), &proven).await?)
 }
 
@@ -390,7 +390,7 @@ impl StatementImports {
         };
         let import = carry_out(&mut tx, now, actor, &account, &listing, &worked, operation).await?;
         let found = found(&mut tx, &import).await?;
-        settle_proven(&mut tx, now, account.id, &found.standing).await?;
+        settle_proven(&mut tx, now, &found.standing).await?;
         let receipt = receipt(&mut tx, &import, &found).await?;
         tx.commit().await?;
         tracing::info!(

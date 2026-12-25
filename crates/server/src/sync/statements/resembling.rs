@@ -22,6 +22,14 @@ pub(super) fn later(day: Date, days: i32) -> Date {
     day.saturating_add(Span::new().days(days))
 }
 
+/// The days on which a purchase may have cleared that a line of a file of `days` corrects.
+pub(super) fn around(days: (Date, Date)) -> (Date, Date) {
+    (
+        later(days.0, -MOST_DAYS_APART),
+        later(days.1, MOST_DAYS_APART),
+    )
+}
+
 /// Two of the three that a line and a purchase agree on. The direction is in each.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Agreement {

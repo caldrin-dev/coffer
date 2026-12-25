@@ -27,6 +27,8 @@ pub(crate) mod side_by_side;
 
 use side_by_side::{Question, reported_as_two};
 
+use crate::sync::statements::{Proof, proven_apart};
+
 /// Who posted `sources`: the provider accounts of their posted records, leaving out
 /// `ignored` ones. Two of one connection are two ids the bank gave the account in turn, and
 /// each reports the same purchases.
@@ -152,8 +154,9 @@ pub(crate) async fn drop_stale_candidates(
     let mut has_a_bank = false;
     for by in posted {
         if tx.takes_statements(by).await? {
-            let apart = crate::sync::statements::proven_apart(tx, by, transaction, &others);
-            proven.extend(apart.await?);
+            // What blocks a merge isn't always an answer: a line of before may be another's.
+            let ends = Proof::EndsQuestion;
+            proven.extend(proven_apart(tx, by, transaction, &others, ends).await?);
         } else {
             has_a_bank = true;
         }

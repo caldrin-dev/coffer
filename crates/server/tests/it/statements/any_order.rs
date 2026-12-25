@@ -341,9 +341,59 @@ impl Story<'_> {
         its.corrected(&old, &new) && showing(all, &old) > its.told_of(&old)
     }
 
-    /// Merges two that are one, whichever way loses nothing. Only two that were both worked on
-    /// can't be.
+    /// Merges two that are one. Only two that were both worked on can't be. If a file lists the
+    /// one as it is and the other as it was before, that line is another purchase's: what coffer
+    /// says of the file names it, and once it is taken out nothing keeps the two apart (§5.1).
     async fn merge(&mut self, card: usize, one: &TransactionRecord, other: &TransactionRecord) {
+        let both = one.notes.is_some() && other.notes.is_some();
+        if self.merges(card, one, other).await || both {
+            return;
+        }
+        let world = self.world;
+        let mut taken = Vec::new();
+        for (it, beside) in [(one, other), (other, one)] {
+            for listed in self.cards[card].files.clone() {
+                let has = |look: &Says| listed.iter().any(|(_, line)| line == look);
+                let told = self.preview(card, &listed).await.listed_as_before;
+                if !has(&says(beside)) || !told.contains(&it.id) {
+                    continue;
+                }
+                for record in world.one(it.id).await.sources {
+                    let look = recorded(&record.fields);
+                    if look != says(it) && has(&look) {
+                        let ledger = &world.server.ledger;
+                        let parted = ledger.unmerge(&world.alice, it.id, record.id, None).await;
+                        taken.push(parted.unwrap().id);
+                    }
+                }
+            }
+        }
+        let (one, other) = (world.one(one.id).await, world.one(other.id).await);
+        let merged = self.merges(card, &one, &other).await;
+        assert!(merged, "two that are one can't be merged");
+        // The bank may have corrected the purchase of that line since: then it is that one.
+        for line in taken {
+            let (line, all) = (world.one(line).await, self.all(card).await);
+            let its = &self.cards[card];
+            if showing(&all, &says(&line)) <= its.told_of(&says(&line)) {
+                continue;
+            }
+            let now = all.values().find(|now| {
+                let others = [one.id, other.id, line.id];
+                !others.contains(&now.id) && its.corrected(&says(&line), &says(now))
+            });
+            let merged = self.merges(card, now.unwrap(), &line).await;
+            assert!(merged, "a line of before can't be merged with its own");
+        }
+    }
+
+    /// Merges the two, whichever way loses nothing. False if coffer refuses both.
+    async fn merges(
+        &mut self,
+        card: usize,
+        one: &TransactionRecord,
+        other: &TransactionRecord,
+    ) -> bool {
         let before = self.with_entered(card).await;
         let ledger = &self.world.server.ledger;
         for (kept, gone) in [(one, other), (other, one)] {
@@ -368,10 +418,9 @@ impl Story<'_> {
             let apart = self.apart.iter();
             self.apart = apart.map(|(a, b)| pair(now(*a), now(*b))).collect();
             self.happened.merged += 1;
-            return;
+            return true;
         }
-        let both = one.notes.is_some() && other.notes.is_some();
-        assert!(both, "two that are one can't be merged");
+        false
     }
 
     /// Goes through the list of possible duplicates, but for some: the lines that may be the

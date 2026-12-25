@@ -4,10 +4,14 @@
 //!
 //! A purchase that a person merged keeps the records of what it showed before. So a line stands
 //! first for a purchase that shows it, and only without one for a purchase that did.
+//!
+//! What a file of before proves goes by what each purchase showed when it came: the last of its
+//! lines there were by then. Of two equal purchases, a later correction of the one says nothing
+//! of the other.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use coffer_domain::ids::{ProviderAccountId, StatementImportId, TransactionId};
+use coffer_domain::ids::{ProviderAccountId, TransactionId};
 use coffer_store::{StatementRecord, StoreError, StoreTx};
 
 /// Statement records by their print, then by number.
@@ -37,18 +41,35 @@ struct Stands {
 pub(super) struct Standing(BTreeMap<TransactionId, Stands>);
 
 impl Standing {
-    /// `held` has every record of the prints in `lines`.
+    /// As things are now. `held` has every record of the prints in `lines`.
     pub(super) fn of(lines: &Lines, held: &Held<'_>) -> Self {
+        Self::by(lines, held, |record| Some(record.replaced.is_none()))
+    }
+
+    /// As things were once the import of `number`, whose lines these are, was made.
+    fn when(lines: &Lines, held: &Held<'_>, number: i64) -> Self {
+        Self::by(lines, held, |record| {
+            let shown = record.replaced.is_none_or(|by| by > number);
+            (record.came <= number).then_some(shown)
+        })
+    }
+
+    /// `shown` says whether its purchase shows a record, and `None` for one that isn't there.
+    fn by(
+        lines: &Lines,
+        held: &Held<'_>,
+        shown: impl Fn(&StatementRecord) -> Option<bool>,
+    ) -> Self {
         let mut standing: BTreeMap<TransactionId, Stands> = BTreeMap::new();
         for (print, count) in lines {
             let records = held.get(print.as_str()).into_iter();
-            let records = records.flat_map(BTreeMap::values).copied();
-            let (now, before): (Vec<&StatementRecord>, Vec<&StatementRecord>) =
-                records.partition(|record| record.shown);
-            for record in now.into_iter().chain(before).take(*count) {
-                let stands = standing.entry(record.transaction).or_default();
+            let records = records.flat_map(BTreeMap::values);
+            let there = records.filter_map(|record| Some((record.transaction, shown(record)?)));
+            let (now, before): (Vec<_>, Vec<_>) = there.partition(|(_, shown)| *shown);
+            for (purchase, shown) in now.into_iter().chain(before).take(*count) {
+                let stands = standing.entry(purchase).or_default();
                 stands.lines += 1;
-                stands.shown |= record.shown;
+                stands.shown |= shown;
             }
         }
         Self(standing)
@@ -73,6 +94,16 @@ impl Standing {
         self.0.get(&purchase).is_some_and(|stands| stands.shown)
     }
 
+    /// The purchases that the file lists, as they are or as they were before, in id order.
+    pub(super) fn listed(&self) -> Vec<TransactionId> {
+        self.those(|_| true)
+    }
+
+    /// The purchases of which the file lists what they show, in id order.
+    pub(super) fn shown(&self) -> Vec<TransactionId> {
+        self.those(|stands| stands.shown)
+    }
+
     /// The purchases that are several in the file, in id order.
     pub(super) fn merged_but_two(&self) -> Vec<TransactionId> {
         self.those(|stands| stands.lines > 1)
@@ -89,8 +120,18 @@ impl Standing {
     }
 }
 
+/// What a file has to list of two purchases to prove that they are two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proof {
+    /// Each, as it was when the file came or as it had been before: enough to refuse a merge.
+    AgainstMerging,
+    /// What each showed when the file came: enough to end the question whether they are one. A
+    /// line of what one had shown before may be another purchase's.
+    EndsQuestion,
+}
+
 /// Those of `others` that a file proves another purchase than `one`, all of the account that
-/// `feed` feeds: an import that isn't undone lists both.
+/// `feed` feeds: an import that isn't undone lists both, as `proof` asks.
 ///
 /// # Errors
 ///
@@ -100,22 +141,31 @@ pub(crate) async fn proven_apart(
     feed: ProviderAccountId,
     one: TransactionId,
     others: &[TransactionId],
+    proof: Proof,
 ) -> Result<HashSet<TransactionId>, StoreError> {
     let mut apart = HashSet::new();
     if others.is_empty() {
         return Ok(apart);
     }
-    let all: Vec<TransactionId> = others.iter().copied().chain([one]).collect();
-    let listings = tx.statement_listings(feed, &all).await?;
+    let listings = tx.statement_listings(feed, one, others).await?;
     let held = by_print(&listings.records);
-    let mut files: HashMap<StatementImportId, Lines> = HashMap::new();
-    for (import, print, lines) in listings.listed {
-        files.entry(import).or_default().insert(print, lines);
+    let mut files: HashMap<i64, Lines> = HashMap::new();
+    for (number, print, lines) in listings.listed {
+        files.entry(number).or_default().insert(print, lines);
     }
-    for lines in files.values() {
-        let standing = Standing::of(lines, &held);
-        if standing.lists(one) {
-            apart.extend(others.iter().filter(|other| standing.lists(**other)));
+    let others: HashSet<TransactionId> = others.iter().copied().collect();
+    for (number, lines) in &files {
+        let standing = Standing::when(lines, &held, *number);
+        let proves = match proof {
+            Proof::AgainstMerging => standing.lists(one),
+            Proof::EndsQuestion => standing.shows(one),
+        };
+        if proves {
+            let both = match proof {
+                Proof::AgainstMerging => standing.listed(),
+                Proof::EndsQuestion => standing.shown(),
+            };
+            apart.extend(both.into_iter().filter(|other| others.contains(other)));
         }
     }
     Ok(apart)
