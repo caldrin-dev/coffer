@@ -102,6 +102,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and a test fails for a new writer of `balance_snapshots` until it refreshes the table), and the one read
   transaction that gathers a forecast's (`forecast.rs`) or a report's (`plan_report.rs`) data,
   with `found.rs`, an existing database looked at and copied read-only, before anything migrates it,
+  `fresh.rs` (tests only), new databases copied from one migrated once,
   `write_line.rs`, the one fair line every write transaction waits in before it takes a connection,
   `busy.rs`, how many requests each credential has at once and how many wait in that line (the server's `http/busy.rs` says when one begins and ends, and logs it at `debug`),
   `open_tx.rs`, an open transaction, whose turn and connection stay together until it is committed or
@@ -525,6 +526,14 @@ Each crate's integration tests build as one test binary: `tests/it/main.rs`
 declares one module per area. Add a new test file as `tests/it/<area>.rs` plus
 a `mod <area>;` line, never directly under `tests/`, where cargo would build it
 as another binary.
+
+A test that needs a new, empty database gets it from `Store::open_fresh_for_tests` (`open()` in the
+store's `tests/it/fresh.rs`; `TestServer::new` and its variants use it), which copies one that
+was migrated once for that build of the test binary, then opens the copy with `Store::open`. What a
+migration writes that no two databases share, such as a random key, is made anew in each
+copy: add it to `RENEW` in the store's `src/fresh.rs`, where a test fails until it is there.
+A test about opening, migrating, an older database, the server key's file or file modes calls
+`Store::open` itself, or `TestServer::open_at`.
 
 `.config/nextest.toml` gives every test a time limit. A test that needs longer
 gets its own override there, based on its measured time; don't raise the

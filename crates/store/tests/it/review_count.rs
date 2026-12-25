@@ -17,16 +17,11 @@ use coffer_store::{
 };
 use jiff::Timestamp;
 use jiff::civil::date;
-use tempfile::TempDir;
+
+use crate::fresh::open;
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + seconds).unwrap()
-}
-
-async fn open() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
-    (dir, store)
 }
 
 async fn account(store: &Store, name: &str) -> AccountRecord {
