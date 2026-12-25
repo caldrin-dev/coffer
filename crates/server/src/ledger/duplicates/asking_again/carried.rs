@@ -155,8 +155,20 @@ struct Asked<'a> {
 }
 
 impl<'a> Asked<'a> {
-    fn open(with: TransactionId) -> Self {
-        Self { with, before: None }
+    /// Those open with each of `listing` first, and then the ones that a merge `ended`.
+    fn all(
+        listing: &HashSet<TransactionId>,
+        ended: &'a [EndedQuestion],
+        two: [TransactionId; 2],
+    ) -> Vec<Self> {
+        let open = listing.iter().map(|with| Self {
+            with: *with,
+            before: None,
+        });
+        let mut all: Vec<Self> = open.collect();
+        all.sort_unstable_by_key(|one| one.with);
+        all.extend(ended.iter().flat_map(|one| Self::before(one, two)));
+        all
     }
 
     /// `question` about each other purchase that it is about now. Its sides may be in one of the
@@ -186,6 +198,21 @@ impl<'a> Asked<'a> {
                 || (about(b, one, its) && about(a, other, others))
         })
     }
+}
+
+/// The open questions about `one`, as they are listed, and those that they are asked about with.
+async fn open_about(
+    tx: &mut StoreTx,
+    one: &TransactionRecord,
+) -> Result<(Vec<Pair>, HashSet<TransactionId>), StoreError> {
+    let mut others: HashSet<TransactionId> = one.duplicate_candidates.iter().copied().collect();
+    let its = one.duplicate_candidates.iter();
+    let mut open: Vec<Pair> = its.map(|other| (one.id, *other)).collect();
+    for other in tx.listed_as_candidate(one.id).await? {
+        open.push((other, one.id));
+        others.insert(other);
+    }
+    Ok((open, others))
 }
 
 /// What becomes of the questions about the purchase that a record left, each by the other
@@ -238,24 +265,9 @@ impl Looking {
         answers: &Answers,
     ) -> Result<Carried, StoreError> {
         let mut carried = Carried::default();
-        let mut open: Vec<Pair> = Vec::new();
-        for other in &left.duplicate_candidates {
-            open.push((left.id, *other));
-        }
-        for other in tx.listed_as_candidate(left.id).await? {
-            open.push((other, left.id));
-        }
-        let listing: HashSet<TransactionId> = open
-            .iter()
-            .map(|(one, other)| if *one == left.id { *other } else { *one })
-            .collect();
+        let (mut open, listing) = open_about(tx, left).await?;
         let ended = tx.ended_questions(&[left.id, taken.id]).await?;
-        // Those open come first, and the ones that a merge ended join them.
-        let mut asked: Vec<Asked<'_>> = listing.iter().map(|one| Asked::open(*one)).collect();
-        asked.sort_unstable_by_key(|one| one.with);
-        for question in &ended {
-            asked.extend(Asked::before(question, [left.id, taken.id]));
-        }
+        let asked = Asked::all(&listing, &ended, [left.id, taken.id]);
         if asked.is_empty() {
             return Ok(carried);
         }
