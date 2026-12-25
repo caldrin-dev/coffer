@@ -86,10 +86,19 @@ flags the two as possible duplicates instead.
 
 - A text read on a purchase, whole or as `site#id`, keeps its entry there even if the rules would refuse it now, such
   as an address of a shop listed since.
-- An agent that sends a whole address it knows learns whether the purchase holds exactly that one. Nothing is found piece by piece.
+- **Who decided a list is not who gave each order.** Each row says both: who gave the order and when, and who last
+  decided the list it is in and when. Giving, keeping, taking out or emptying decides the whole list that is left. A list
+  is a person's if a person decided on any of its rows, and `orders_by` is the latest decision, of a person's where one
+  decided. "Whose list" in the tables above is who decided it. A merge, an un-merge and a record that moves take each
+  row with both. The rows of before have the decision of who gave them.
+- Where a person decided, an agent's list with any whole https address is a 409 before anything is compared, the right
+  address too: it keeps one by its `site#id`. Where agents decided, one that sends a whole address learns whether the
+  purchase holds exactly that one, so a short path can be found by trying. Nothing is found piece by piece.
+- A purchase and its orders are read in one moment, so an answer and its `revision` never mix two.
 - "The same orders" ignores their order for an agent. A person's sent again by the same person changes nothing, unless a
   merge had noted records on them, which are then forgotten (`orders_kept` in the audit log).
-- The merge page compares the revisions it showed only when its box is ticked, for all that the box discards.
+- The merge page compares the revisions it showed only when its box is ticked, for all that the box discards, and
+  refuses a ticked form without them. It shows both lists as plain text, an unchecked address too.
 - `orders_stayed_on` is not in the API's answer yet: it comes with the page, in step 4.
 
 ## 3. Shops
@@ -149,6 +158,7 @@ A patch, alone or in the batch, takes `orders`, which replaces the list. One ref
 |---|---|
 | By anyone, without `expected_revision` | 422: a list replaced unread is lost |
 | By a token, a different list where a person decided | 409 `conflict`, saying so |
+| By a token, any whole https address where a person decided, the same one too | 409 `conflict`, before comparing |
 | The same orders | From a person, they become the person's. From a token, nothing changes |
 
 Reading gives each order's `order`, `site`, `link` (`order`, `history`, `none` or `not_checked`) and `url`, null

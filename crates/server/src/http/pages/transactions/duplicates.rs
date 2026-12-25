@@ -176,12 +176,30 @@ fn candidate_item(
                 details.item-detail {
                     summary { "Merge" }
                     p.fine { (MERGE_FINE) }
+                    @if transaction.orders_by.is_some() || candidate.orders_by.is_some() {
+                        p.fine { "Orders of this one: " (orders_of(transaction)) }
+                        p.fine { "Orders of that one: " (orders_of(candidate)) }
+                    }
                     (merge_form(transaction, candidate, "Keep this one, delete that one", csrf))
                     (merge_form(candidate, transaction, "Keep that one, delete this one", csrf))
                 }
             }
         }
     }
+}
+
+/// The orders of `one` and who gave them, which a merge may discard. An address stands as text,
+/// since coffer didn't check where it leads.
+fn orders_of(one: &TransactionView) -> String {
+    let Some(by) = &one.orders_by else {
+        return "none given".to_owned();
+    };
+    let whose = by.agent.map_or("a person", |_| "an agent");
+    if one.orders.is_empty() {
+        return format!("{whose} said it has none");
+    }
+    let orders: Vec<&str> = one.orders.iter().map(|one| one.order.as_str()).collect();
+    format!("{}, given by {whose}", orders.join(", "))
 }
 
 /// The form that merges `duplicate` into `target`, as the page shows the two.
@@ -211,6 +229,10 @@ const DISCARD_ORDERS: &str = "That includes the orders a person gave it, or thei
 /// Ticking the box agrees to lose what the page showed, not what someone changed since.
 const MERGE_STALE: &str = "One of the two changed since this page was opened, so nothing was \
     merged. Open it again, look at both and decide again.";
+
+/// The box ticked on a page opened before coffer sent the versions along.
+const MERGE_UNREAD: &str = "This form doesn't say what it showed of the two, so nothing was \
+    merged. Open the page again, look at both and decide again.";
 
 /// Unknown fields are refused: a forged form fails whole.
 #[derive(Deserialize)]
@@ -247,6 +269,12 @@ pub(super) async fn merge(
     };
     // Without the box nothing of anyone's is lost, so a change since doesn't matter.
     let expected = if discard {
+        if form.expected_revision.is_none() || form.expected_duplicate_revision.is_none() {
+            return Err(PageError(
+                Problem::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
+                    .with_detail(MERGE_UNREAD.to_owned()),
+            ));
+        }
         crate::ledger::duplicates::MergedRevisions {
             target: form.expected_revision,
             duplicate: form.expected_duplicate_revision,

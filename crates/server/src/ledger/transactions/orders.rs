@@ -113,20 +113,18 @@ pub(in crate::ledger) fn as_read(
         });
     }
     // A token's row in a person's list only repeats what the person said.
-    let theirs = list
-        .entries
-        .iter()
-        .filter(|entry| list.set_by == SetBy::Token || entry.row.by.agent.is_none());
-    let set_by = theirs.max_by_key(|entry| entry.row.at).map(|entry| {
+    let rows = list.entries.iter().map(|entry| &entry.row);
+    let theirs = rows.filter(|row| list.set_by == SetBy::Token || row.decided_by.agent.is_none());
+    let decided_by = theirs.max_by_key(|row| row.decided_at).map(|row| {
         AttributionView::new(&Attribution {
-            member: Some(entry.row.by.member),
-            agent: entry.row.by.agent,
+            member: Some(row.decided_by.member),
+            agent: row.decided_by.agent,
             system: None,
             rule: None,
-            at: entry.row.at,
+            at: row.decided_at,
         })
     });
-    (orders, set_by)
+    (orders, decided_by)
 }
 
 /// The order `text` is on a transaction that has `list`: one of its own as anybody reads it, or a
@@ -182,6 +180,21 @@ pub(super) async fn replace_orders(
     } else {
         None
     };
+    let by = SaidBy {
+        member: actor.member,
+        agent: match actor.via {
+            Via::Session(_) | Via::App(_) => None,
+            Via::Agent { token, .. } => Some(token),
+        },
+    };
+    let persons = had.as_ref().is_some_and(|had| had.set_by == SetBy::Person);
+    let closed = by.agent.is_some() && persons;
+    // Before anything is compared: told a right address from a wrong one, an agent would find a
+    // short path by trying. It keeps one by its mark.
+    let is_address = |SentOrder(text): &SentOrder| text.starts_with("https://");
+    if closed && sent.iter().any(is_address) {
+        return Err(LedgerError::Conflict(ProblemCode::Conflict, PERSON_DECIDED));
+    }
     let mut orders = Vec::new();
     for (index, SentOrder(text)) in sent.iter().enumerate() {
         let order = order_of(index, text, had.as_ref(), own_host)?;
@@ -192,17 +205,10 @@ pub(super) async fn replace_orders(
             return Err(LedgerError::Invalid(TOO_MANY));
         }
     }
-    let by = SaidBy {
-        member: actor.member,
-        agent: match actor.via {
-            Via::Session(_) | Via::App(_) => None,
-            Via::Agent { token, .. } => Some(token),
-        },
-    };
     let unchanged = if by.agent.is_some() {
         let same = had.as_ref().map_or_default(StoredOrders::orders)
             == orders.iter().collect::<HashSet<_>>();
-        if !same && had.as_ref().is_some_and(|had| had.set_by == SetBy::Person) {
+        if closed && !same {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, PERSON_DECIDED));
         }
         same
@@ -211,7 +217,7 @@ pub(super) async fn replace_orders(
         had.as_ref().is_some_and(|had| {
             let mut rows = had.entries.iter().map(|entry| &entry.row);
             let listed = had.entries.iter().filter_map(|entry| entry.order.as_ref());
-            rows.all(|row| row.by == by && row.source.is_none()) && listed.eq(&orders)
+            rows.all(|row| row.decided_by == by && row.source.is_none()) && listed.eq(&orders)
         })
     };
     if unchanged {

@@ -125,12 +125,24 @@ pub struct CompactTransaction {
     pub transfer_link: Option<TransferLinkRef>,
     /// The shop orders it paid for, as a patch takes them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[schema(required = false)]
-    pub orders: Vec<String>,
+    #[schema(required = false, value_type = Vec<String>)]
+    pub orders: Vec<OrderText>,
     /// A person decided its orders, or that it has none: an agent token leaves them as they are.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[schema(required = false)]
     pub orders_settled: bool,
+}
+
+/// An order as a patch takes it. A person is served an address whole, which no log may hold, so
+/// its `Debug` doesn't say it.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct OrderText(String);
+
+impl std::fmt::Debug for OrderText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OrderText(..)")
+    }
 }
 
 impl From<TransactionView> for CompactTransaction {
@@ -166,7 +178,7 @@ impl From<TransactionView> for CompactTransaction {
             updated_at: _,
         } = view;
         Self {
-            orders: orders.into_iter().map(|one| one.order).collect(),
+            orders: orders.into_iter().map(|one| OrderText(one.order)).collect(),
             orders_settled: orders_by.is_some_and(|by| by.agent.is_none()),
             id,
             revision,

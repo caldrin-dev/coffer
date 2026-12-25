@@ -6,6 +6,9 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod decided;
+mod reads;
+
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -13,6 +16,7 @@ use axum::body::Body;
 use axum::http::{Request, header};
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::{AgentTokenId, TransactionId};
+use coffer_domain::policy::TokenGrant;
 use coffer_server::http::router;
 use coffer_server::ledger::Ledger;
 use coffer_server::ledger::transactions::TransactionQueryInput;
@@ -49,24 +53,12 @@ async fn world() -> World {
         role: Role::Admin,
         via: Via::Session(session_of(member)),
     };
-    let new = coffer_server::auth::NewToken {
-        name: TokenName::parse("claude").unwrap(),
-        scope: Scope::Write,
-        lifetime: None,
-        grants: Vec::new(),
-        areas: unlimited_areas(Scope::Write),
-    };
-    let checked = coffer_server::auth::Check::AssumedForTests;
-    let (record, token) = server
-        .agent_tokens
-        .create(&alice, checked, new)
-        .await
-        .unwrap();
+    let (token_id, token) = new_token(&server, &alice, Vec::new()).await;
     let mut world = World {
         ledger: server.app_state().ledger,
         server,
         alice,
-        token_id: record.id,
+        token_id,
         token,
         account: String::new(),
     };
@@ -80,6 +72,25 @@ async fn world() -> World {
     world
 }
 
+/// A token of `owner` that writes: everywhere, or where `grants` say.
+async fn new_token(
+    server: &TestServer,
+    owner: &Actor,
+    grants: Vec<TokenGrant>,
+) -> (AgentTokenId, SecretToken) {
+    let new = coffer_server::auth::NewToken {
+        name: TokenName::parse("claude").unwrap(),
+        scope: Scope::Write,
+        lifetime: None,
+        grants,
+        areas: unlimited_areas(Scope::Write),
+    };
+    let checked = coffer_server::auth::Check::AssumedForTests;
+    let made = server.agent_tokens.create(owner, checked, new).await;
+    let (record, token) = made.unwrap();
+    (record.id, token)
+}
+
 fn uri(id: TransactionId) -> String {
     format!("/api/v1/transactions/{id}")
 }
@@ -87,7 +98,18 @@ fn uri(id: TransactionId) -> String {
 impl World {
     /// What the agent is answered.
     async fn api(&self, method: &str, uri: &str, body: Option<Value>) -> (u16, Value) {
-        let bearer = format!("Bearer {}", self.token.expose_secret());
+        self.api_with(&self.token, method, uri, body).await
+    }
+
+    /// What the agent holding `token` is answered.
+    async fn api_with(
+        &self,
+        token: &SecretToken,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let bearer = format!("Bearer {}", token.expose_secret());
         let request = Request::builder()
             .method(method)
             .uri(uri)
@@ -243,7 +265,9 @@ async fn an_agent_sending_the_same_orders_changes_nothing() {
             };
             give(&world.server, id, orders, by).await;
             let before = world.read(id).await;
-            let turned: Vec<&str> = orders.iter().rev().copied().collect();
+            // As it reads them: it keeps an address where a person decided by its mark alone.
+            let read = before["orders"].as_array().unwrap().iter().rev();
+            let turned: Vec<&str> = read.map(|one| one["order"].as_str().unwrap()).collect();
             let (status, after) = world.send(id, &turned).await;
             assert_eq!(status, 200, "{whose}");
             assert!(after == before, "{whose}: something changed");
@@ -556,12 +580,9 @@ async fn statements(work: impl AsyncFn()) -> usize {
     }
 }
 
-/// The numbers for purchases without orders were measured before anything read a list.
-#[tokio::test]
-async fn a_purchase_without_orders_costs_no_more_statements() {
-    let world = world().await;
-    let id = world.purchase().await;
-    let query = || TransactionQueryInput {
+/// Every transaction.
+fn query() -> TransactionQueryInput {
+    TransactionQueryInput {
         accounts: Vec::new(),
         from: None,
         to: None,
@@ -577,7 +598,14 @@ async fn a_purchase_without_orders_costs_no_more_statements() {
         max_minor: None,
         text: None,
         page: PageRequest::default(),
-    };
+    }
+}
+
+/// The numbers for purchases without orders were measured before anything read a list.
+#[tokio::test]
+async fn a_purchase_without_orders_costs_no_more_statements() {
+    let world = world().await;
+    let id = world.purchase().await;
     let one = async || {
         let read = world.ledger.get_transaction(&world.alice, id).await;
         read.unwrap();

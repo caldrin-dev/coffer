@@ -73,8 +73,8 @@ pub(super) struct Seen<'a> {
     access: &'a Reader,
     /// `None` when it sees every account, so there is nothing to leave out.
     named: Option<Named>,
-    /// The lists of those that have one.
-    orders: HashMap<TransactionId, StoredOrders>,
+    /// The lists of those that have one, as they were when the transactions were read.
+    orders: HashMap<TransactionId, &'a StoredOrders>,
 }
 
 /// Where the transactions and goals named are. One in neither is hidden, which fails closed.
@@ -83,7 +83,17 @@ struct Named {
     hints: HashMap<PlannedItemId, Option<AccountId>>,
 }
 
-impl Seen<'_> {
+impl<'a> Seen<'a> {
+    fn new(access: &'a Reader, named: Option<Named>, records: &'a [TransactionRecord]) -> Self {
+        let lists = records.iter();
+        let lists = lists.filter_map(|one| Some((one.id, one.order_list.as_ref()?)));
+        Self {
+            access,
+            named,
+            orders: lists.collect(),
+        }
+    }
+
     /// Whether it may see `transaction`, a duplicate candidate or the other leg of a link.
     pub(super) fn transaction(&self, transaction: TransactionId) -> bool {
         self.named.as_ref().is_none_or(|named| {
@@ -101,19 +111,14 @@ impl Seen<'_> {
             .is_none_or(|named| goal_visible(self.access, &named.hints, goal))
     }
 
-    /// The orders of `transaction` as it reads them, and who set them.
+    /// The orders of `transaction` as it reads them, and who decided them last.
     pub(super) fn orders(
         &self,
         transaction: TransactionId,
     ) -> (Vec<OrderView>, Option<AttributionView>) {
-        orders_as_read(self.orders.get(&transaction), self.access.is_person)
+        let list = self.orders.get(&transaction).copied();
+        orders_as_read(list, self.access.is_person)
     }
-}
-
-/// Those of `records` that have a list of orders, as few do: only theirs are read.
-fn with_orders(records: &[TransactionRecord]) -> Vec<TransactionId> {
-    let listed = records.iter().filter(|record| record.orders.is_some());
-    listed.map(|record| record.id).collect()
 }
 
 impl Ledger {
@@ -141,14 +146,8 @@ impl Ledger {
     async fn seen<'a>(
         &self,
         access: &'a Reader,
-        records: &[TransactionRecord],
+        records: &'a [TransactionRecord],
     ) -> Result<Seen<'a>, LedgerError> {
-        let listed = with_orders(records);
-        let orders = if listed.is_empty() {
-            HashMap::new()
-        } else {
-            self.store.orders_of(&listed).await?
-        };
         let named = if access.sees_every_account(AccountLevel::Transactions) {
             None
         } else {
@@ -161,18 +160,14 @@ impl Ledger {
                     .await?,
             })
         };
-        Ok(Seen {
-            access,
-            named,
-            orders,
-        })
+        Ok(Seen::new(access, named, records))
     }
 }
 
 async fn seen_in_tx<'a>(
     tx: &mut StoreTx,
     access: &'a Reader,
-    records: &[TransactionRecord],
+    records: &'a [TransactionRecord],
 ) -> Result<Seen<'a>, LedgerError> {
     let named = if access.sees_every_account(AccountLevel::Transactions) {
         None
@@ -182,17 +177,7 @@ async fn seen_in_tx<'a>(
             hints: tx.hints_of_planned_items(&goals_of(records)).await?,
         })
     };
-    let listed = with_orders(records);
-    let orders = if listed.is_empty() {
-        HashMap::new()
-    } else {
-        tx.orders_of(&listed).await?
-    };
-    Ok(Seen {
-        access,
-        named,
-        orders,
-    })
+    Ok(Seen::new(access, named, records))
 }
 
 /// `records` as `access` reads them, in their order, inside `tx`, so a write fails before its

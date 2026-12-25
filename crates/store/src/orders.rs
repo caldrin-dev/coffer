@@ -13,12 +13,12 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::convert::{corrupt, int, parsed, parsed_opt, text_opt, time};
-use crate::{SaidBy, Store, StoreError, StoreTx};
+use crate::{SaidBy, StoreError, StoreTx};
 
 macro_rules! columns {
     () => {
         "o.id, o.transaction_id, o.order_text, o.set_by_member, o.set_by_agent, o.set_at, \
-         o.source_id, o.mark"
+         o.decided_by_member, o.decided_by_agent, o.decided_at, o.source_id, o.mark"
     };
 }
 
@@ -26,16 +26,21 @@ macro_rules! columns {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRow {
     id: i64,
+    /// Who gave this order, and when.
     pub by: SaidBy,
     pub at: Timestamp,
+    /// Who last decided the list it is in, taking another order out of it included, and when. It
+    /// stays with the order, so that one that follows its record takes that decision along.
+    pub decided_by: SaidBy,
+    pub decided_at: Timestamp,
     /// The bank record it came with.
     pub source: Option<SourceRecordId>,
     /// `Some` exactly for an unchecked address.
     pub mark: Option<EntryMark>,
 }
 
-/// One purchase's list. It is a person's if any row is, as a row of a token's beside them only
-/// repeats what the person said.
+/// One purchase's list. It is a person's if one decided on any row, as a row of a token's beside
+/// them only repeats what the person said.
 pub type StoredOrders = OrderList<OrderRow>;
 
 /// The orders that came with a record, which just left a purchase for another.
@@ -101,6 +106,11 @@ fn from_row(row: &SqliteRow) -> Result<Entry<OrderRow>, StoreError> {
                 agent: parsed_opt(row, "set_by_agent")?,
             },
             at: time(row, "set_at")?,
+            decided_by: SaidBy {
+                member: parsed(row, "decided_by_member")?,
+                agent: parsed_opt(row, "decided_by_agent")?,
+            },
+            decided_at: time(row, "decided_at")?,
             source: parsed_opt(row, "source_id")?,
             mark,
         },
@@ -108,14 +118,16 @@ fn from_row(row: &SqliteRow) -> Result<Entry<OrderRow>, StoreError> {
 }
 
 fn list_of(entries: Vec<Entry<OrderRow>>) -> StoredOrders {
-    let person = entries.iter().any(|entry| entry.row.by.agent.is_none());
+    let mut rows = entries.iter().map(|entry| &entry.row);
+    let person = rows.any(|row| row.decided_by.agent.is_none());
     OrderList {
         set_by: if person { SetBy::Person } else { SetBy::Token },
         entries,
     }
 }
 
-async fn lists(
+/// The lists of those of `ids` that have one, as [`StoreTx::orders_of`].
+pub(crate) async fn lists(
     conn: &mut SqliteConnection,
     ids: &[TransactionId],
 ) -> Result<HashMap<TransactionId, StoredOrders>, StoreError> {
@@ -153,21 +165,6 @@ pub(crate) fn push_or_order_like(query: &mut QueryBuilder<Sqlite>, pattern: Stri
         )
         .push_bind(pattern)
         .push(" ESCAPE '\\')");
-}
-
-impl Store {
-    /// As [`StoreTx::orders_of`].
-    ///
-    /// # Errors
-    ///
-    /// As [`StoreTx::orders_of`].
-    pub async fn orders_of(
-        &self,
-        ids: &[TransactionId],
-    ) -> Result<HashMap<TransactionId, StoredOrders>, StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(StoreError::from_sqlx)?;
-        lists(&mut conn, ids).await
-    }
 }
 
 impl StoreTx {
@@ -218,6 +215,18 @@ impl StoreTx {
         };
         let (kept, gone): (Vec<_>, Vec<_>) = had.iter().partition(|entry| stays(entry));
         self.forget_orders(&gone).await?;
+        // Who leaves an order decides on it as well.
+        sqlx::query(
+            "UPDATE transaction_orders SET decided_by_member = ?, decided_by_agent = ?, \
+             decided_at = ? WHERE transaction_id = ?",
+        )
+        .bind(by.member.to_string())
+        .bind(by.agent.map(|agent| agent.to_string()))
+        .bind(at.as_millisecond())
+        .bind(transaction.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         let kept: HashSet<Option<&Order>> = kept.iter().map(|entry| entry.order.as_ref()).collect();
         let mut new: Vec<Option<&Order>> = orders.into_iter().map(Some).collect();
         if new.is_empty() && is_person {
@@ -228,8 +237,9 @@ impl StoreTx {
             let mark = was.and_then(|entry| entry.row.mark);
             sqlx::query(
                 "INSERT INTO transaction_orders (transaction_id, order_text, set_by_member, \
-                 set_by_agent, set_at, mark) \
-                 VALUES (?, ?, ?, ?, ?, CASE WHEN ? THEN coalesce(?, randomblob(6)) END)",
+                 set_by_agent, set_at, decided_by_member, decided_by_agent, decided_at, mark) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?4, ?5, \
+                 CASE WHEN ?6 THEN coalesce(?7, randomblob(6)) END)",
             )
             .bind(transaction.to_string())
             .bind(order.map(Order::stored_text))

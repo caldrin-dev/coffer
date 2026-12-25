@@ -510,7 +510,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   **`orders`** replaces the list of shop orders the purchase paid for: at most 10, `[]` for none. Each is
   `site:number`, such as `amazon.com:112-1234567-1234567`, or an https address without `?`, for a shop
   whose orders have no number. It needs `expected_revision` (422 without). Once a person sent a list, an
-  empty or unchanged one included, another one from an agent is a 409 `conflict`; the same orders change nothing.
+  empty or unchanged one included, another one from an agent is a 409 `conflict`, and so is any list with a whole https address: send `site#id` as read.
+  The same orders change nothing.
   Reading gives each order's `order`, `site`, `link` (`order`, `history`, `none` or `not_checked`) and `url`, and
   `orders_by`, who set the list: a person when its `agent` is `null`. An agent reads an address coffer didn't check as
   `site#id`, with a null `url`; sent back on the same transaction, that text keeps the entry. A text that

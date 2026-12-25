@@ -7,13 +7,15 @@
 )]
 
 use axum::http::StatusCode;
-use coffer_domain::identity::{Actor, Scope, Via};
+use coffer_domain::identity::{Actor, Scope, TokenName, Via};
 use coffer_domain::ids::TransactionId;
+use coffer_server::auth::{Check, NewToken};
 use coffer_server::ledger::LedgerError;
 use coffer_server::ledger::duplicates::MergedRevisions;
 use coffer_server::ledger::transactions::TransactionView;
 use coffer_server::testkit::unlimited_areas;
 use coffer_store::SaidBy;
+use jiff::SignedDuration;
 use serde_json::json;
 
 use super::entered_by_hand::enter;
@@ -582,6 +584,45 @@ async fn a_persons_list_is_discarded_only_at_both_revisions_as_they_are() {
         let merged = two.merge_as_read(true, &MergedRevisions::default()).await;
         assert!(merged.is_ok(), "{kept} and {gone}");
     }
+}
+
+/// The one gone was decided last by an agent that only took an order out of it. That goes where the
+/// orders go, and comes back with their record.
+#[tokio::test]
+async fn who_decided_a_list_last_goes_through_a_merge_and_back() {
+    let two = two().await;
+    let server = &two.world.server;
+    let new = NewToken {
+        name: TokenName::parse("other").unwrap(),
+        scope: Scope::Write,
+        lifetime: None,
+        grants: Vec::new(),
+        areas: unlimited_areas(Scope::Write),
+    };
+    let checked = Check::AssumedForTests;
+    let made = server.agent_tokens.create(&two.world.alice, checked, new);
+    let other = made.await.unwrap().0.id;
+    let minute = || server.clock.advance(SignedDuration::from_mins(1));
+    two.give(two.gone, "agent", &[X, Y]).await;
+    minute();
+    two.give(two.kept, "agent", &[Z]).await;
+    minute();
+    give(server, two.gone, &[X], agent(two.world.alice.member, other)).await;
+    let by = async |id| {
+        let by = two.seen(&two.world.alice, id).await.orders_by.unwrap();
+        (by.agent, by.at)
+    };
+    let (kepts, gones) = (by(two.kept).await, by(two.gone).await);
+    assert_eq!(gones.0, Some(other));
+
+    assert!(is(&two.merge("agent", false).await, MERGED));
+    assert_eq!(two.list(two.kept).await, of("agent", &[X, Z]));
+    assert_eq!(by(two.kept).await, gones, "the last of the two");
+
+    let (apart, _) = two.unmerge(1).await;
+    assert_eq!(two.list(apart).await, of("agent", &[X]));
+    assert_eq!(by(apart).await, gones, "the one moved out");
+    assert_eq!(by(two.kept).await, kepts, "the one kept");
 }
 
 /// Each purchase gave the address a mark of its own, and an agent may have read either.

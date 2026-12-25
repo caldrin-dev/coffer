@@ -84,8 +84,8 @@ impl One {
         let (purchase, member) = (self.purchase, self.person.member);
         let insert = format!(
             "INSERT INTO transaction_orders (transaction_id, order_text, set_by_member, \
-             set_by_agent, set_at, mark) \
-             VALUES ('{purchase}', {text}, '{member}', {agent}, 1, {mark})"
+             set_by_agent, set_at, decided_by_member, decided_by_agent, decided_at, mark) \
+             VALUES ('{purchase}', {text}, '{member}', {agent}, 1, '{member}', {agent}, 1, {mark})"
         );
         self.sql(&insert).await.is_ok()
     }
@@ -204,6 +204,42 @@ async fn a_persons_list_is_all_theirs() {
     let purchase = tx.get_transaction(one.purchase).await.unwrap();
     assert_eq!(purchase.orders, Some(SetBy::Person));
     assert!(purchase.is_someones(), "a sync may delete it");
+}
+
+/// Migration 0058 on the table as 0057 made it: each row of before was decided by who gave it, and
+/// keeps its mark, by which an agent may have read it.
+#[tokio::test]
+async fn the_orders_of_before_were_decided_by_who_gave_them() {
+    let one = one().await;
+    let before = include_str!("../../migrations/0057_transaction_orders.sql");
+    let (purchase, member) = (one.purchase, one.person.member);
+    let token = one.agent.agent.unwrap();
+    let older = format!(
+        "DROP TABLE transaction_orders; {before} \
+         INSERT INTO transaction_orders (transaction_id, order_text, set_by_member, set_by_agent, \
+             set_at, mark) VALUES \
+             ('{purchase}', '{X}', '{member}', '{token}', 1000, NULL), \
+             ('{purchase}', '{ADDRESS}', '{member}', NULL, 2000, x'010203040506'); \
+         DELETE FROM _sqlx_migrations WHERE version = 58;"
+    );
+    one.sql(&older).await.unwrap();
+
+    let store = Store::open(&one.dir.path().join("coffer.db"))
+        .await
+        .unwrap();
+
+    let mut tx = store.begin().await.unwrap();
+    let list = tx.orders_of(&[purchase]).await.unwrap().remove(&purchase);
+    let list = list.unwrap();
+    assert_eq!(list.set_by, SetBy::Person);
+    let rows = list.entries.iter().map(|entry| {
+        let row = &entry.row;
+        assert_eq!((row.decided_by, row.decided_at), (row.by, row.at));
+        (row.by, row.at.as_second(), row.mark.map(|mark| mark.0))
+    });
+    let rows: Vec<_> = rows.collect();
+    let mark = Some([1, 2, 3, 4, 5, 6]);
+    assert_eq!(rows, [(one.agent, 1, None), (one.person, 2, mark)]);
 }
 
 #[tokio::test]
