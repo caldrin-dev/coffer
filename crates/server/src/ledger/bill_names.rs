@@ -699,15 +699,15 @@ impl Ledger {
             return Err(LedgerError::Invalid(HOW_MANY));
         }
         let mut seen = BTreeSet::new();
-        let mut asked = Vec::with_capacity(operations.len());
-        for (index, one) in operations.into_iter().enumerate() {
+        let asked = operations.into_iter().enumerate().map(|(index, one)| {
             let one = if seen.insert(one.item) {
                 Asked::parse(one)
             } else {
                 Err(LedgerError::Invalid(SAME_BILL))
             };
-            asked.push(one.map_err(|error| LedgerError::operation(index, error))?);
-        }
+            one.map_err(|error| LedgerError::operation(index, error))
+        });
+        let asked = asked.collect::<Result<Vec<_>, _>>()?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let today = self.time.today_seen_by(&mut tx).await?;
