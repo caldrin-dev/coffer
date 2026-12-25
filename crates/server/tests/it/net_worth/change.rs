@@ -117,7 +117,7 @@ impl Story {
 
 /// Every part of `answer`'s change: those of `expected`, and zero for all the others.
 fn assert_parts(answer: &Value, expected: &[(&str, i64)]) {
-    let parts = answer["change"].as_object().expect("a change");
+    let parts = answer["change"].as_object().unwrap();
     assert_eq!(parts.len(), 9, "a part this test doesn't know");
     for (name, amount) in parts {
         let wanted = expected
@@ -135,7 +135,7 @@ fn investment(answer: &Value, holder: AccountId) -> &Value {
     accounts
         .iter()
         .find(|one| one["account"] == wanted.as_str())
-        .expect("the investment is listed")
+        .unwrap()
 }
 
 fn split(line: &Value) -> [&Value; 3] {
