@@ -41,6 +41,7 @@ mod view;
 pub(super) use orders::as_read as orders_as_read;
 pub use orders::{OrderLink, OrderView, SentOrder};
 pub(super) use view::check_revision;
+pub(crate) use view::revisions_for_a_person;
 pub use view::{
     AttributionView, Revision, SourceView, SplitView, TransactionView, TransferLinkRef,
 };

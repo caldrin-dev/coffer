@@ -8,6 +8,7 @@ use coffer_domain::ids::{
     RuleId, SourceRecordId, SplitId, TransactionId, TransferLinkId,
 };
 use coffer_domain::money::Money;
+use coffer_domain::policy::AccountAccess;
 use coffer_domain::transactions::{ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{Attribution, SourceRecord, StoreTx, TransactionRecord};
 use jiff::Timestamp;
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::orders::OrderView;
-use crate::ledger::unseen::{Reader, Seen, view_in_tx};
+use crate::ledger::unseen::{Reader, Seen, view_in_tx, views_in_tx};
 use crate::ledger::{LedgerError, digest_of};
 
 /// Who made a change: a member, possibly through one of their agent
@@ -133,6 +134,18 @@ pub(in crate::ledger) async fn check_revision(
     } else {
         Err(LedgerError::ChangedSince(current.id))
     }
+}
+
+/// The revision of each of `records` as a person with `access` would be served it now. It covers
+/// what no token reads, so none is served it.
+pub(crate) async fn revisions_for_a_person(
+    tx: &mut StoreTx,
+    access: &AccountAccess,
+    records: &[TransactionRecord],
+) -> Result<Vec<Revision>, LedgerError> {
+    let reader = Reader::a_person(access.clone());
+    let views = views_in_tx(tx, &reader, records).await?.into_iter();
+    Ok(views.map(|view| view.revision).collect())
 }
 
 /// A transaction.
