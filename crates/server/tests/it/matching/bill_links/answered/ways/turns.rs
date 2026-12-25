@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use coffer_domain::bills::BillSaid;
+use coffer_store::BillItemSaid;
 
 use super::*;
 
@@ -219,14 +220,21 @@ impl Household {
     /// as no other schedule came since, and that it is paid where coffer can't see.
     async fn words(&self) -> Words {
         let settled = self.rent.settlements().await.into_iter();
-        let item = self.rent.shown().await["plan_item"].clone();
-        let of_item = [&item["ended"], &item["paid_outside"]].into_iter();
-        let of_item = of_item.filter(|one| {
-            let stands = one["schedule_changed_since"] != true;
-            one.is_object() && one["said_by"]["agent"].is_null() && stands
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        let of_item = tx.bill_item_answers(id(&self.rent.item)).await.unwrap();
+        drop(tx);
+        let of_item = of_item.iter().filter(|one| {
+            let is_over = matches!(
+                one.said,
+                BillItemSaid::Ended {
+                    schedule_changed: true,
+                    ..
+                }
+            );
+            one.by.agent.is_none() && !is_over
         });
         Words {
-            of_item: of_item.map(ToString::to_string).collect(),
+            of_item: of_item.map(|one| format!("{one:?}")).collect(),
             of_bills: members_words(self.rent.stored().await),
             settled: settled.filter(|one| one.agent.is_none()).collect(),
         }
