@@ -84,7 +84,12 @@ async fn each_order_opens_what_its_shop_allows() {
     assert!(amazon.contains("Open order") && amazon.contains(OUTSIDE));
     let apple = link(&page, "https://reportaproblem.apple.com");
     assert!(apple.contains("Open purchase history") && apple.contains(OUTSIDE));
-    assert!(page.contains("D01-1234567-1234567") && page.contains("X-0001"));
+    for number in ["D01-1234567-1234567", "X-0001"] {
+        let (before, _) = page.split_once(&format!(">{number}</span>")).unwrap();
+        let id = before.rsplit_once("id=\"").unwrap().1.trim_end_matches('"');
+        let copies = format!("data-copy=\"{id}\" aria-describedby=\"{id}\">Copy number<");
+        assert!(page.contains(&copies), "{number}: its button names it");
+    }
     assert!(page.contains("Order at shop.example, not checked"));
     assert_eq!(page.matches("href=\"https://").count(), 2, "other links");
     assert!(page.contains("Set by Alice, through an agent."));
@@ -278,7 +283,7 @@ async fn a_text_that_is_no_order_is_refused_by_its_line() {
     for (typed, why) in [
         (
             "https://shop.example/a?key=xyzzy",
-            "Order 3: an address has no",
+            "Order 3: an address has no &quot;?&quot;. Nothing was saved.",
         ),
         ("https://www.amazon.com/xyzzy", "amazon.com:&lt;number&gt;"),
         ("javascript:xyzzy", "Order 3: a site has a dot"),

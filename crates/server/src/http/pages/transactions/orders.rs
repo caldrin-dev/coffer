@@ -172,7 +172,7 @@ fn order_item(
                     aria-label={ "Open order " (number) " at " (site) } { "Open order" },
                 (OrderLink::History, Some(url)) => a.btn href=(url) rel=(OUTSIDE)
                     aria-label={ "Open purchase history at " (site) } { "Open purchase history" },
-                _ => button.btn type="button" data-copy=(id)
+                _ => button.btn type="button" data-copy=(id) aria-describedby=(id)
                     { "Copy number" },
             }
         }
@@ -295,6 +295,8 @@ async fn change(
         }
         Err(LedgerError::Order { index, why }) => {
             let line = rows.get(index).map_or(index, |(line, _)| *line) + 1;
+            // The API marks what is typed with backticks, which a page would show as they are.
+            let why = why.to_string().replace('`', "\"");
             Err(PageError::invalid(&format!(
                 "Order {line}: {why}. Nothing was saved."
             )))
