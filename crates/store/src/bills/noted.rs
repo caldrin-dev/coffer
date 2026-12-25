@@ -101,6 +101,7 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         if is_touched {
+            self.note_reached().await?;
             matcher.match_touched(self).await?;
         }
         Ok(())
@@ -173,6 +174,7 @@ impl StoreTx {
         now: Timestamp,
         failing: &BTreeSet<String>,
     ) -> Result<(), StoreError> {
+        self.note_reached().await?;
         // What still fails goes back to waiting below, with since when.
         self.wake_waiting_bills().await?;
         self.note_failing(now, failing).await?;

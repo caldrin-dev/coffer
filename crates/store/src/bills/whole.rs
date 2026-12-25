@@ -2,11 +2,22 @@
 //! (bill matching design §6). [`Store::begin_for`](crate::Store::begin_for) has them read before an
 //! agent writes anything, and [`StoreTx::commit`] has them compared once its payments are matched.
 //! Whether a bill is paid is the matcher's to say, as only the domain's rules know.
+//!
+//! Most writes of an agent touch no bill, so two things keep them cheap. What the triggers of
+//! migration 0052 noted says which items a write reached, and only those are read again. And how
+//! the bills stand is kept in memory with the number of changes it was read at: every commit that
+//! changes a row moves that number, so while it stands, so do they.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use coffer_domain::bills::{BillId, BillSaid};
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::TransactionId;
+use coffer_domain::ids::{PlannedItemId, TransactionId};
+use jiff::civil::Date;
 
+use crate::changes::{read_changes, rows_changed};
+use crate::convert::parsed_opt;
 use crate::{StoreError, StoreTx};
 
 /// A bill of which a member said that what was paid was all of it.
@@ -35,11 +46,54 @@ impl OpenedBills {
     }
 }
 
+/// How every such bill stood at one moment.
+#[derive(Debug, Clone)]
+struct Known {
+    /// The household's number of changes then.
+    number: i64,
+    /// The household's day it was read for: a payment dated later pays nothing yet.
+    day: Date,
+    bills: Arc<[WholeBill]>,
+}
+
+/// What was read last, shared by every clone of a [`Store`](crate::Store).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LastKnown(Arc<Mutex<Option<Known>>>);
+
+impl LastKnown {
+    fn at(&self, number: i64, day: Date) -> Option<Known> {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = known.as_ref();
+        known
+            .filter(|one| one.number == number && one.day == day)
+            .cloned()
+    }
+
+    fn keep(&self, known: Known) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(known);
+    }
+}
+
 /// The agent a transaction is for, and the bills members had closed as it began.
 #[derive(Debug)]
 pub(crate) struct BeforeAgent {
     actor: Actor,
-    bills: Vec<WholeBill>,
+    known: Known,
+    last: LastKnown,
+    /// The items and the payments that the transaction touched so far, the matching included.
+    items: BTreeSet<PlannedItemId>,
+    payments: BTreeSet<TransactionId>,
+}
+
+/// How the bills stand once a transaction is committed, if it left them all alone.
+#[derive(Debug)]
+pub(crate) struct Unmoved(Known, LastKnown);
+
+impl Unmoved {
+    /// Only for a transaction that is committed: until then its number is nobody's.
+    pub(crate) fn keep(self) {
+        self.1.keep(self.0);
+    }
 }
 
 impl StoreTx {
@@ -64,26 +118,140 @@ impl StoreTx {
             .collect())
     }
 
+    /// `items`, those that one of `payments` is linked to, and those that share a payment with one
+    /// of `items`: what a payment pays of one bill rests on its other links.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn items_beside(
+        &mut self,
+        items: &BTreeSet<PlannedItemId>,
+        payments: &BTreeSet<TransactionId>,
+    ) -> Result<BTreeSet<PlannedItemId>, StoreError> {
+        let rows = sqlx::query(
+            "WITH paying AS (SELECT value AS id FROM json_each(?2) UNION \
+             SELECT transaction_id FROM bill_payments \
+             WHERE item_id IN (SELECT value FROM json_each(?1))) \
+             SELECT DISTINCT item_id FROM bill_payments \
+             WHERE transaction_id IN (SELECT id FROM paying)",
+        )
+        .bind(list(items))
+        .bind(list(payments))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let mut beside = items.clone();
+        for row in &rows {
+            beside.extend(parsed_opt::<PlannedItemId>(row, "item_id").ok().flatten());
+        }
+        Ok(beside)
+    }
+
     /// Notes how the bills that members closed stand before `actor`, an agent, writes anything.
-    pub(crate) async fn note_whole_bills(&mut self, actor: Actor) -> Result<(), StoreError> {
+    pub(crate) async fn note_whole_bills(
+        &mut self,
+        actor: Actor,
+        last: LastKnown,
+    ) -> Result<(), StoreError> {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
-        let bills = matcher.whole_bills(self).await?;
-        if bills.iter().any(|one| !one.paid_by.is_empty()) {
-            self.before_agent = Some(BeforeAgent { actor, bills });
+        let changes = read_changes(&mut *self.tx).await?;
+        let (number, day) = (changes.number, matcher.day(changes.timezone.as_ref()));
+        let known = if let Some(known) = last.at(number, day) {
+            known
+        } else {
+            let bills = matcher.whole_bills(self, day).await?.into();
+            let known = Known { number, day, bills };
+            last.keep(known.clone());
+            known
+        };
+        self.before_agent = Some(BeforeAgent {
+            actor,
+            known,
+            last,
+            items: BTreeSet::new(),
+            payments: BTreeSet::new(),
+        });
+        Ok(())
+    }
+
+    /// Notes for [`Self::check_whole_bills`] what is to be matched now, before the matching takes it
+    /// off its own note. Asked again once it wrote its links, which are noted as any other.
+    pub(super) async fn note_reached(&mut self) -> Result<(), StoreError> {
+        let Some(before) = &mut self.before_agent else {
+            return Ok(());
+        };
+        if before.known.bills.is_empty() {
+            return Ok(());
+        }
+        let rows =
+            sqlx::query("SELECT item_id, transaction_id FROM bills_to_match WHERE waits = 0")
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            // What has an id that can't be read is matched with nothing.
+            let item = parsed_opt::<PlannedItemId>(row, "item_id");
+            before.items.extend(item.ok().flatten());
+            let payment = parsed_opt::<TransactionId>(row, "transaction_id");
+            before.payments.extend(payment.ok().flatten());
         }
         Ok(())
     }
 
-    /// Refuses an agent's write that opens a bill a member closed.
-    pub(crate) async fn check_whole_bills(&mut self) -> Result<(), StoreError> {
-        let Some(before) = self.before_agent.take() else {
-            return Ok(());
+    /// Refuses an agent's write that opens a bill a member closed. Asked once nothing more is
+    /// written but the number of changes.
+    pub(crate) async fn check_whole_bills(&mut self) -> Result<Option<Unmoved>, StoreError> {
+        let Some(mut before) = self.before_agent.take() else {
+            return Ok(None);
         };
         let Some(matcher) = self.matcher.get().cloned() else {
-            return Ok(());
+            return Ok(None);
         };
-        matcher.keep_whole(self, &before.actor, &before.bills).await
+        if !before.known.bills.is_empty() {
+            let gone = self.items_gone(&before.known).await?;
+            before.items.extend(gone);
+            let items = self.items_beside(&before.items, &before.payments).await?;
+            if !items.is_empty() {
+                let bills = before.known.bills.iter();
+                let bills = bills.filter(|one| items.contains(&one.bill.item));
+                let bills: Vec<WholeBill> = bills.cloned().collect();
+                if bills.iter().any(|one| !one.paid_by.is_empty()) {
+                    let day = before.known.day;
+                    let kept = matcher.keep_whole(self, &before.actor, day, &bills);
+                    kept.await?;
+                }
+                // They may stand otherwise now, so the next one reads them.
+                return Ok(None);
+            }
+        }
+        let is_changed = rows_changed(&mut self.tx).await? != self.changed_before;
+        before.known.number += i64::from(is_changed);
+        Ok(Some(Unmoved(before.known, before.last)))
     }
+
+    /// The items of the bills `known` that are deleted. The answers and links go with an item, and
+    /// nothing is noted of it.
+    async fn items_gone(&mut self, known: &Known) -> Result<Vec<PlannedItemId>, StoreError> {
+        let items: BTreeSet<_> = known.bills.iter().map(|one| one.bill.item).collect();
+        let rows = sqlx::query(
+            "SELECT value AS id FROM json_each(?) \
+             WHERE NOT EXISTS (SELECT 1 FROM planned_items WHERE planned_items.id = value)",
+        )
+        .bind(list(&items))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let ids = rows.iter().map(|row| parsed_opt(row, "id"));
+        let ids: Vec<Option<PlannedItemId>> = ids.collect::<Result<_, _>>()?;
+        Ok(ids.into_iter().flatten().collect())
+    }
+}
+
+/// `ids` as the JSON that `json_each` reads. An id is a UUID, which needs no escaping.
+fn list<T: std::fmt::Display>(ids: &BTreeSet<T>) -> String {
+    let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
+    format!("[{}]", ids.join(","))
 }

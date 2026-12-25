@@ -51,9 +51,24 @@ pub(super) async fn read_items(
         // Some row doesn't parse: which item's is found one by one.
         Err(_) => {}
     }
-    let mut read = Vec::new();
     let ids = tx.bill_item_ids().await?;
-    for item in ids.rows {
+    let read = read_each(tx, ids.rows, month, known).await?;
+    Ok((read, ids.unreadable))
+}
+
+/// These `items`, one by one, as [`read_items`] reads each.
+///
+/// # Errors
+///
+/// As [`read_items`].
+pub(super) async fn read_each(
+    tx: &mut StoreTx,
+    items: impl IntoIterator<Item = PlannedItemId, IntoIter: Send>,
+    month: CalendarMonth,
+    known: &coffer_store::BillsTouched,
+) -> Result<Vec<ReadItem>, StoreError> {
+    let mut read = Vec::new();
+    for item in items {
         read.push(match tx.item_bills(item, month).await {
             Ok(bills) => ReadItem::Whole(Box::new(bills)),
             Err(error) if error.is_database_fault() => return Err(error),
@@ -78,7 +93,7 @@ pub(super) async fn read_items(
             }
         });
     }
-    Ok((read, ids.unreadable))
+    Ok(read)
 }
 
 /// The confirmed ones of `names`, a member's first: they decide, so a link rests on one of them.

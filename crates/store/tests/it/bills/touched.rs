@@ -6,9 +6,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use coffer_domain::bills::BillId;
+use coffer_domain::identity::Actor;
 use coffer_domain::money::{Currency, Money};
-use coffer_store::{BillAmountRecord, BillMatcher, Store, StoreError, StoreTx};
-use jiff::civil::date;
+use coffer_domain::time::IanaZone;
+use coffer_store::{BillAmountRecord, BillMatcher, Store, StoreError, StoreTx, WholeBill};
+use jiff::civil::{Date, date};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -142,6 +144,28 @@ impl BillMatcher for HalfDone {
         tx: &'t mut StoreTx,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
         Box::pin(self.go(tx))
+    }
+
+    fn day(&self, _zone: Option<&IanaZone>) -> Date {
+        date(2026, 10, 15)
+    }
+
+    fn whole_bills<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _day: Date,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
+        unreachable!("no agent writes here")
+    }
+
+    fn keep_whole<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _agent: &'t Actor,
+        _day: Date,
+        _before: &'t [WholeBill],
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        unreachable!("no agent writes here")
     }
 }
 

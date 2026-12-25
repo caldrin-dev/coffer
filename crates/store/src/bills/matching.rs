@@ -12,6 +12,7 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
+use coffer_domain::time::IanaZone;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -46,20 +47,23 @@ pub trait BillMatcher: Debug + Send + Sync {
         tx: &'t mut StoreTx,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 
-    /// The bills of [`StoreTx::bills_said_whole`], in that order, with what pays each now. Asked
-    /// before an agent writes anything.
+    /// The household's day now, in the `zone` it chose.
+    fn day(&self, zone: Option<&IanaZone>) -> Date;
+
+    /// The bills of [`StoreTx::bills_said_whole`], in that order, with what pays each on `day`.
+    /// Asked before an agent writes anything.
     ///
     /// # Errors
     ///
     /// Backend failures.
     fn whole_bills<'t>(
         &'t self,
-        _tx: &'t mut StoreTx,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
+        tx: &'t mut StoreTx,
+        day: Date,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>>;
 
-    /// Asked once what `agent` wrote is matched, with the bills as they were `before`.
+    /// Asked once what `agent` wrote is matched, with the bills as they were `before` on `day`: all
+    /// those of each item that the write reached.
     ///
     /// # Errors
     ///
@@ -67,12 +71,11 @@ pub trait BillMatcher: Debug + Send + Sync {
     /// committed. Backend failures.
     fn keep_whole<'t>(
         &'t self,
-        _tx: &'t mut StoreTx,
-        _agent: &'t Actor,
-        _before: &'t [WholeBill],
-    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(async { Ok(()) })
-    }
+        tx: &'t mut StoreTx,
+        agent: &'t Actor,
+        day: Date,
+        before: &'t [WholeBill],
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 }
 
 /// Which payments to read.

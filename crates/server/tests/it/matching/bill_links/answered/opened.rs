@@ -325,6 +325,38 @@ async fn an_agent_may_change_what_pays_a_members_bill_while_it_stays_paid() {
     assert_eq!(rent.status(NOVEMBER).await, "paid");
 }
 
+/// How the bill stood is remembered from one write of an agent's to the next, and is read again once
+/// anybody else wrote. Her bill is open when the agent writes a note, a bank's payment then pays it, and
+/// the agent writes another note before it files that payment.
+#[tokio::test]
+async fn a_bill_paid_between_two_writes_of_an_agents_is_kept_too() {
+    let rent = rent().await;
+    let savings = rent.world.funded("Savings", 1_000).await;
+    let clothes = rent.world.expense("Clothes").await;
+    let first = rent.pay("2026-11-06", 920).await;
+    let mut whole = paid_by(NOVEMBER, first);
+    whole["answers"] = answer(NOVEMBER, "paid_in_full")["answers"].clone();
+    rent.says(&rent.world.alice, whole).await.unwrap();
+    rent.mark_transfer(first, savings, 920).await;
+    let uri = format!("/api/v1/transactions/{first}");
+    let note = json!({"notes": "To savings"});
+    rent.world.admin_send(Method::PATCH, &uri, &note).await;
+    assert_eq!(rent.status(NOVEMBER).await, "open");
+
+    let later = rent.pay("2026-11-08", 1_000).await;
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+    let note = json!({"notes": "To the savings account"});
+    rent.world.admin_send(Method::PATCH, &uri, &note).await;
+    let filed = json!({"splits": [{"category": clothes, "minor_units": -1_000}]});
+    let uri = format!("/api/v1/transactions/{later}");
+    let token = &rent.world.admin;
+    let refused = rent.world.send(Method::PATCH, &uri, token, Some(&filed));
+    let (status, text) = refused.await;
+
+    detail_of(&(status, serde_json::from_str(&text).unwrap()), "filed");
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
+}
+
 /// A token for one account can't read the plan, so the refusal doesn't say which bill it is about.
 #[tokio::test]
 async fn a_token_for_one_account_is_not_told_which_bill() {

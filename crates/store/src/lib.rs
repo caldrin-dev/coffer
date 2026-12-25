@@ -179,6 +179,8 @@ pub struct Store {
     rebuild_claim: Arc<Path>,
     /// Who matches payments with bills before each commit.
     matcher: Matcher,
+    /// How the bills that members closed stood last, for the next write of an agent.
+    whole_bills: bills::whole::LastKnown,
 }
 
 /// Shared by every clone of a [`Store`], and set once.
@@ -263,6 +265,7 @@ impl Store {
             write_line: WriteLine::new(),
             rebuild_claim: Path::new(&rebuild_claim).into(),
             matcher: Matcher::default(),
+            whole_bills: bills::whole::LastKnown::default(),
         })
     }
 

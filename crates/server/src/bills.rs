@@ -32,7 +32,7 @@ use coffer_domain::bills::{
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
-use coffer_domain::time::Clock;
+use coffer_domain::time::{Clock, IanaZone};
 use coffer_store::{
     BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
     PaymentRow, Store, StoreError, StoreTx, WholeBill, WhyJudged,
@@ -82,20 +82,27 @@ impl BillMatcher for Matcher {
         Box::pin(self.match_or_note(tx))
     }
 
+    fn day(&self, zone: Option<&IanaZone>) -> Date {
+        let zone = zone.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
+        self.clock.now().to_zoned_datetime(zone).date()
+    }
+
     fn whole_bills<'t>(
         &'t self,
         tx: &'t mut StoreTx,
+        day: Date,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
-        Box::pin(self.read_whole(tx))
+        Box::pin(Self::read_whole(tx, day, None))
     }
 
     fn keep_whole<'t>(
         &'t self,
         tx: &'t mut StoreTx,
         agent: &'t Actor,
+        day: Date,
         before: &'t [WholeBill],
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(self.still_whole(tx, agent, before))
+        Box::pin(Self::still_whole(tx, agent, day, before))
     }
 }
 

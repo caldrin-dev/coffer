@@ -95,7 +95,8 @@ impl Store {
             return Err(StoreError::NoLongerAdmin);
         }
         if actor.agent().is_some() {
-            tx.note_whole_bills(*actor).await?;
+            // Boxed, as every write's future holds this one.
+            Box::pin(tx.note_whole_bills(*actor, self.whole_bills.clone())).await?;
         }
         Ok(tx)
     }

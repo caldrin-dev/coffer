@@ -7,29 +7,43 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::bills::BillState;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_domain::plan::CalendarMonth;
 use coffer_domain::policy::AccountLevel;
 use coffer_store::{BillPaymentScope, OpenedBills, StoreError, StoreTx, WholeBill};
+use jiff::civil::Date;
 
 use super::super::Matcher;
 use super::super::input::{self, ReadItem};
 use super::{Payments, Plan};
 use crate::auth::{AccessResolver, AuthError};
 
+/// Up to how many items are read one by one. For more, every item at once is as fast.
+const ONE_BY_ONE: usize = 12;
+
 impl Matcher {
-    /// Every bill that a member closed so, with what pays it now. Costs one small read while there
-    /// is none. A pause is read as if it weren't there: it frees nothing for good, so what pays the
-    /// bill meanwhile matters as before.
+    /// Every bill that a member closed so, or only those of the items `among`, with what pays it on
+    /// `day`. Costs one small read while there is none. A pause is read as if it weren't there: it
+    /// frees nothing for good, so what pays the bill meanwhile matters as before.
     pub(in crate::bills) async fn read_whole(
-        &self,
         tx: &mut StoreTx,
+        day: Date,
+        among: Option<&BTreeSet<PlannedItemId>>,
     ) -> Result<Vec<WholeBill>, StoreError> {
-        let said = tx.bills_said_whole().await?;
+        let mut said = tx.bills_said_whole().await?;
+        said.retain(|bill| among.is_none_or(|items| items.contains(&bill.item)));
         if said.is_empty() {
             return Ok(Vec::new());
         }
-        let (day, month) = self.today(tx, self.clock.now()).await?;
+        let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
         let touched = tx.bills_touched().await?;
-        let (mut read, _) = input::read_items(tx, month, &touched).await?;
+        let of: BTreeSet<_> = said.iter().map(|bill| bill.item).collect();
+        let mut read = if of.len() <= ONE_BY_ONE {
+            // What a payment pays of these bills rests on what else it is linked to.
+            let beside = tx.items_beside(&of, &BTreeSet::new()).await?;
+            input::read_each(tx, beside, month, &touched).await?
+        } else {
+            input::read_items(tx, month, &touched).await?.0
+        };
         let bills: BTreeSet<_> = said.iter().copied().collect();
         let links = || read.iter().flat_map(links);
         let paying = links().filter(|link| bills.contains(&link.bill));
@@ -70,12 +84,13 @@ impl Matcher {
     ///
     /// [`StoreError::OpensBill`] with each such bill; storage failures.
     pub(in crate::bills) async fn still_whole(
-        &self,
         tx: &mut StoreTx,
         agent: &Actor,
+        day: Date,
         before: &[WholeBill],
     ) -> Result<(), StoreError> {
-        let after = self.read_whole(tx).await?;
+        let items = before.iter().map(|one| one.bill.item).collect();
+        let after = Self::read_whole(tx, day, Some(&items)).await?;
         let bills = opened(before, &after);
         if bills.is_empty() {
             return Ok(());
