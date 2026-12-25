@@ -558,7 +558,7 @@ async fn an_answer_isnt_dropped_for_another_in_the_same_words() {
         turn(links, true),
         turn(begins_a_week_later, true),
     ];
-    members_words_stand(true, turns).await;
+    members_words_stand(true, false, turns).await;
 }
 
 /// Alice skips the last bill of November, and an agent the one before it. The agent has the weeks
@@ -577,7 +577,7 @@ async fn an_answer_never_stands_for_the_bill_that_comes_to_its_day() {
         turn(skips, 2, true),
         turn(begins_a_week_later, 0, true),
     ];
-    members_words_stand(true, turns).await;
+    members_words_stand(true, false, turns).await;
 }
 
 // A member and an agent take turns in every way there is to say something of a bill or to change
