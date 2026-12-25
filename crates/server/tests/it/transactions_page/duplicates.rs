@@ -258,6 +258,45 @@ async fn the_orders_a_merge_may_discard_are_on_the_page() {
     assert!(!page.contains(&format!("href=\"{PATH}")), "a link");
 }
 
+/// A person's orders given since the merge stay when a record moves out, and the page of the new
+/// purchase says where. Only then: an address made up by hand says nothing.
+#[tokio::test]
+async fn moving_a_record_out_says_that_the_orders_stayed() {
+    const STAYED: &str = "The orders stayed on";
+    let mut world = world().await;
+    let (pending, posted) = flagged_pair(&mut world).await;
+    let form = [("duplicate", pending.to_string())];
+    let form = form.each_ref().map(|(name, value)| (*name, value.as_str()));
+    let path = format!("{}/merge", detail(posted));
+    assert_redirect(&world.post(&path, &form).await, &detail(posted));
+    let without = format!("{}?orders_stayed_on={posted}", detail(posted));
+    assert!(!world.page(&without).await.body.contains(STAYED), "none");
+    give(&world.server, posted, &[X], person(world.alice.member)).await;
+    let source = world.read(posted).await["sources"][0]["id"].clone();
+    let form = [("source", source.as_str().unwrap())];
+
+    let reply = world
+        .post(&format!("{}/unmerge", detail(posted)), &form)
+        .await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let to = reply.header(axum::http::header::LOCATION).to_owned();
+    let page = world.page(&to).await.body;
+    let (_, said) = page.split_once(STAYED).unwrap();
+    assert!(said.contains(&format!("href=\"{}\"", detail(posted))));
+    assert_eq!(list(&world.server, posted).await, of("person", &[X]));
+    let plain = to.split_once('?').unwrap().0;
+    assert!(!world.page(plain).await.body.contains(STAYED));
+    let unknown = format!("{plain}?orders_stayed_on={}", TransactionId::new());
+    assert!(!world.page(&unknown).await.body.contains(STAYED));
+    let reply = world
+        .browser
+        .get(&format!("{plain}?orders_stayed_on=xyzzy"))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert!(!reply.body.contains("xyzzy"));
+}
+
 /// The form sends back the versions the page showed, so ticking the box gives up what the person
 /// saw and nothing said since.
 #[tokio::test]

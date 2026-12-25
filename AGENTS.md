@@ -147,7 +147,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   its review queue (`list.rs`, `filters.rs`, under how many wait to be checked) and one transaction's
   page (`detail.rs`), with the forms that review, file, split (`splits.rs`) and edit one or mark
   several reviewed (`edit.rs`), confirm the guesses rules made on the list's page (`guesses.rs`), link it
-  with its other leg (`links.rs`), merge or dismiss its possible duplicates (`duplicates.rs`) and enter or
+  with its other leg (`links.rs`), merge or dismiss its possible duplicates (`duplicates.rs`), give, change and keep its orders and warn
+  before an address coffer didn't check (`orders.rs`, the only page that links to one) and enter or
   delete one by hand (`manual.rs`), each through the ledger call its API operation makes, and whose `rules/` is the rules page (the list and
   the add form in `mod.rs` and `form.rs`; in `detail.rs` a rule's page, with what running it would
   change and the forms that run it, take back what it filled, change and delete it; `change.rs`

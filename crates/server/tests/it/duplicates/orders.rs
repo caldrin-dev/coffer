@@ -521,6 +521,40 @@ async fn an_un_merge_that_fails_leaves_the_orders_where_they_were() {
     assert_eq!(two.list(two.kept).await, of("agent", &[X]));
 }
 
+/// The answer of the API says where orders stayed, `null` when they went along or there are none,
+/// and a retry with the same key says the same.
+#[tokio::test]
+async fn the_answer_to_an_un_merge_says_where_orders_stayed() {
+    for (given_since, orders) in [(true, &[X][..]), (false, &[X]), (false, &[])] {
+        let two = two().await;
+        if !orders.is_empty() {
+            two.give(two.gone, "agent", orders).await;
+        }
+        assert!(is(&two.merge("agent", false).await, MERGED));
+        if given_since {
+            two.give(two.kept, "person", orders).await;
+        }
+        let kept = get(&two.world, two.kept).await;
+        let mut sources = kept.sources.iter();
+        let connection = two.links[1].connection;
+        let source = sources.find(|one| one.connection == connection).unwrap().id;
+
+        let expected = if given_since {
+            json!(two.kept)
+        } else {
+            json!(null)
+        };
+        for time in ["first", "again"] {
+            let done = super::unmerge(&two.world, two.kept, source, Some("apart")).await;
+            let (status, answer) = done;
+            assert_eq!(status, StatusCode::CREATED, "{time}");
+            let said = answer.get("orders_stayed_on");
+            assert_eq!(said, Some(&expected), "{time}, given since: {given_since}");
+            assert_eq!(answer["sources"][0]["id"], json!(source), "{time}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn deleting_a_purchase_takes_its_orders_but_an_agent_leaves_a_persons() {
     let two = two().await;

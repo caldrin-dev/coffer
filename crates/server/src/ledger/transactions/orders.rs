@@ -7,16 +7,20 @@ use std::fmt;
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::{Actor, Via};
-use coffer_domain::orders::{Link, MAX_ORDERS, Order, SetBy};
+use coffer_domain::orders::{EntryMark, Link, MAX_ORDERS, Order, SetBy};
+use coffer_domain::policy::AccountLevel;
 use coffer_store::{Attribution, SaidBy, StoreTx, StoredOrders, TransactionRecord};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::AttributionView;
+use super::{AttributionView, TransactionView};
 use crate::canonical::orders::list_changed;
 use crate::http::problem::ProblemCode;
-use crate::ledger::LedgerError;
+use crate::ledger::{Ledger, LedgerError};
+
+/// The most other purchases [`Ledger::others_with_orders`] names.
+pub const MAX_OTHERS: usize = 20;
 
 const NEEDS_REVISION: &str = "orders replaces the whole list, and one replaced unread is lost: \
      read the transaction and send its revision as expected_revision";
@@ -53,6 +57,72 @@ pub struct OrderView {
     /// What `link` opens; `null` for `none`, and for an agent token reading `not_checked`.
     #[schema(required)]
     pub url: Option<String>,
+    /// What coffer's own pages name an unchecked address by. It is in no answer.
+    #[serde(skip)]
+    pub mark: Option<EntryMark>,
+}
+
+/// Another purchase that holds an order of one, and which: two shipments, or a refund.
+#[derive(Debug)]
+pub struct OtherWithOrder {
+    /// The order's text, `site:number`.
+    pub order: String,
+    pub transaction: TransactionView,
+}
+
+/// The other purchases with the orders of one.
+#[derive(Debug, Default)]
+pub struct OthersWithOrders {
+    /// The latest posted first, at most [`MAX_OTHERS`].
+    pub items: Vec<OtherWithOrder>,
+    /// Whether there are others still.
+    pub more: bool,
+}
+
+impl Ledger {
+    /// The other purchases the actor can read that hold an order of `transaction` by its number.
+    /// An unchecked address finds none. It is for a page, and in no answer or revision: that
+    /// another account holds the order could be read there.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub async fn others_with_orders(
+        &self,
+        actor: &Actor,
+        transaction: &TransactionView,
+    ) -> Result<OthersWithOrders, LedgerError> {
+        let orders = transaction.orders.iter();
+        let numbered = orders.filter(|one| one.link != OrderLink::NotChecked);
+        let texts: Vec<&str> = numbered.map(|one| one.order.as_str()).collect();
+        let mut others = OthersWithOrders::default();
+        if texts.is_empty() {
+            return Ok(others);
+        }
+        let access = self.access.resolve(actor).await?;
+        let scope = access.scope(AccountLevel::Transactions);
+        let limit = u32::try_from(MAX_OTHERS + 1).unwrap_or(u32::MAX);
+        let found = self
+            .store
+            .purchases_with_orders(&scope, transaction.id, &texts, limit)
+            .await?;
+        others.more = found.len() > MAX_OTHERS;
+        for (order, id) in found.into_iter().take(MAX_OTHERS) {
+            match self.get_transaction(actor, id).await {
+                Ok(transaction) => others.items.push(OtherWithOrder { order, transaction }),
+                // Merged or deleted since.
+                Err(LedgerError::NotFound) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(others)
+    }
+}
+
+impl From<String> for SentOrder {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
 }
 
 /// Without what a person alone may read, so that no log holds it.
@@ -110,6 +180,7 @@ pub(in crate::ledger) fn as_read(
             site: order.site().to_owned(),
             link,
             url,
+            mark: entry.row.mark,
         });
     }
     // A token's row in a person's list only repeats what the person said.

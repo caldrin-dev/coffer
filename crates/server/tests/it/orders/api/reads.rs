@@ -2,12 +2,15 @@
 
 use std::num::NonZeroUsize;
 
-use coffer_server::testkit::hold_after_statements;
+use coffer_domain::identity::{Actor, Scope, Via};
+use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
+use coffer_server::ledger::transactions::MAX_OTHERS;
+use coffer_server::testkit::{hold_after_statements, unlimited_areas};
 use serde_json::{Value, json};
 use tracing::Instrument as _;
 
 use super::super::{X, Y};
-use super::{World, query, uri, world};
+use super::{World, new_token, query, uri, world};
 use coffer_domain::ids::TransactionId;
 
 /// How a person reads a purchase.
@@ -78,6 +81,53 @@ async fn a_purchase_is_read_with_the_orders_it_had_then() {
             changed > 2,
             "{how:?}: nothing was changed between two reads"
         );
+    }
+}
+
+/// The other purchases with an order are those of accounts the reader reads, and their count says
+/// nothing of the rest.
+#[tokio::test]
+async fn the_others_with_an_order_leave_out_a_hidden_account() {
+    let mut world = world().await;
+    let (here, beside) = (world.purchase().await, world.purchase().await);
+    let own = world.account.parse().unwrap();
+    let hidden = json!({"name": "Hidden", "kind": "checking", "currency": "USD"});
+    let (_, hidden) = world.api("POST", "/api/v1/accounts", Some(hidden)).await;
+    hidden["id"]
+        .as_str()
+        .unwrap()
+        .clone_into(&mut world.account);
+    let mut unseen = Vec::new();
+    for _ in 0..=MAX_OTHERS {
+        unseen.push(world.purchase().await);
+    }
+    for id in unseen.iter().chain([&here, &beside]) {
+        assert_eq!(world.send(*id, &[X]).await.0, 200);
+    }
+    let grant = TokenGrant {
+        target: GrantTarget::Account(own),
+        level: AccountLevel::Transactions,
+    };
+    let (token, _) = new_token(&world.server, &world.alice, vec![grant]).await;
+    let agent = Actor {
+        via: Via::Agent {
+            token,
+            scope: Scope::Write,
+            areas: unlimited_areas(Scope::Write),
+        },
+        ..world.alice
+    };
+    for (reader, seen, more) in [(&agent, 1, false), (&world.alice, MAX_OTHERS, true)] {
+        let read = world.ledger.get_transaction(reader, here).await.unwrap();
+        let others = world
+            .ledger
+            .others_with_orders(reader, &read)
+            .await
+            .unwrap();
+        assert_eq!((others.items.len(), others.more), (seen, more));
+        if reader.member == agent.member && seen == 1 {
+            assert_eq!(others.items[0].transaction.id, beside);
+        }
     }
 }
 

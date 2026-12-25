@@ -72,7 +72,8 @@ const PAGES: &[(&str, &str)] = &[
          GET /rules/{id}/ran
          GET /rules/{id}/taken-back
          GET /transactions
-         GET /transactions/{id}",
+         GET /transactions/{id}
+         GET /transactions/{id}/orders/{mark}",
     ),
     (
         "report",
@@ -144,6 +145,9 @@ const PAGES: &[(&str, &str)] = &[
          POST /transactions/{id}/details
          POST /transactions/{id}/link
          POST /transactions/{id}/merge
+         POST /transactions/{id}/orders
+         POST /transactions/{id}/orders/keep
+         POST /transactions/{id}/orders/{mark}/remove
          POST /transactions/{id}/review
          POST /transactions/{id}/splits
          POST /transactions/{id}/unlink

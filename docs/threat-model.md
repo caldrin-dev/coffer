@@ -572,6 +572,13 @@
       along the orders that came with its record, a person's too. An agent's order that this leaves beside a
       person's who never decided it goes, and the audit entry names it. The audit log never holds the path of an
       address coffer doesn't check, only its site and a random mark.
+      On a purchase's page such an address is only its site, "not checked", and leads to a page of coffer's that warns,
+      every time, and alone links to it. That page's address holds the purchase and the entry's random mark, so no
+      request can make it show another address, and no answer of coffer's redirects outside: there is no open redirect.
+      A listed shop's order opens without a warning, at an address coffer builds from its own table and a number of
+      the shop's shape, always on the shop's host: a planted number opens at worst another order's page there. Every link
+      out carries `noopener noreferrer`. The page names other purchases with the same number, only of accounts the reader
+      reads, and no API answer or revision tells of them.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts

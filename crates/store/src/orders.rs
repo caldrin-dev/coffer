@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::orders::{Entry, EntryMark, MAX_ORDERS, Merged, Order, OrderList, SetBy, merge};
+use coffer_domain::policy::AccountScope;
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::convert::{corrupt, int, parsed, parsed_opt, text_opt, time};
-use crate::{SaidBy, StoreError, StoreTx};
+use crate::convert::{corrupt, int, parsed, parsed_opt, text, text_opt, time};
+use crate::transactions::push_in;
+use crate::{SaidBy, Store, StoreError, StoreTx};
 
 macro_rules! columns {
     () => {
@@ -193,6 +195,41 @@ pub(crate) fn push_or_order_like(query: &mut QueryBuilder<Sqlite>, pattern: Stri
         )
         .push_bind(pattern)
         .push(" ESCAPE '\\')");
+}
+
+impl Store {
+    /// The purchases of `scope` other than `except` that hold one of `orders`, stored texts, each
+    /// beside the text it holds: the latest posted first, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a stored id that no longer parses.
+    pub async fn purchases_with_orders(
+        &self,
+        scope: &AccountScope,
+        except: TransactionId,
+        orders: &[&str],
+        limit: u32,
+    ) -> Result<Vec<(String, TransactionId)>, StoreError> {
+        let mut query = QueryBuilder::<Sqlite>::new(
+            "SELECT DISTINCT o.order_text, o.transaction_id, t.posted_on \
+             FROM transaction_orders o CROSS JOIN transactions t ON t.id = o.transaction_id \
+             WHERE o.transaction_id <> ",
+        );
+        query.push_bind(except.to_string());
+        push_in(&mut query, "o.order_text", orders);
+        if let AccountScope::Only(ids) = scope {
+            push_in(&mut query, "t.account_id", ids);
+        }
+        query
+            .push(" ORDER BY t.posted_on DESC, o.transaction_id DESC, o.order_text LIMIT ")
+            .push_bind(limit);
+        let rows = query.build().fetch_all(&self.pool).await;
+        let rows = rows.map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| Ok((text(row, "order_text")?, parsed(row, "transaction_id")?)))
+            .collect()
+    }
 }
 
 impl StoreTx {
