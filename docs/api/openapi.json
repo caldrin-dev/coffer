@@ -11735,6 +11735,182 @@
         ]
       }
     },
+    "/api/v1/reports/net-worth-change": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Why net worth moved.",
+        "description": "Why net worth moved between the ends of two days, and what was paid into investments against what they earned. `opening` and `closing` are what `getNetWorth` answers for those days, and `change` is in the display currency: its parts add up to `total` exactly.\n\n`saved` is income less spending as filed, without what sits on investments, loans, homes and the like, less what was sent to loans by a transfer link, plus what reached investments filed as a transfer with no link, such as a contribution taken from pay. It isn't the monthly saving of `getFuture`, which averages 12 whole months and can count loan payments as saved: here they are `paid_down`, how much less loans and mortgages owe. `earned` is what investments changed by less what was paid in and what isn't filed, an estimate. `revalued` is homes, vehicles and the like. `exchange_rates` is what rates did to the opening balances and to money moved between currencies, with the rounding: every other part is converted at the last day's rate. `added_or_closed` is accounts arriving, which nobody earned, or closing. `on_its_way` left one account and reaches the other outside these days, or the reverse. `not_explained` is the rest, never spread over the others: `unexplained` lists it by account and `reason`. `by_currency` is the same with no rate, where `exchanged` is what came from or went to other currencies.\n\nEach account is compared between its latest balances by the two days, so a transaction counts from the balance that shows it: one dated after the last balance is in no part yet, and `balance_behind` says so. Pending transactions and those a provider took back don't count.\n\nIn `investments`, `paid_in` is the net of what crossed that account's own border: transactions linked to any other account, and those filed as a transfer with no link. In `total` a move between two investments cancels out. `earned` keeps dividends and fees inside the account. `not_filed` could be either, and makes the split `provisional`. `paid_in` is `null` for an account with balances and no transactions, whose change is then in `not_split` and `not_explained`.\n\n`status` is `unavailable` when `change` is `null`: `blockers`, or the `cautions` of `opening` or `closing`, say why. It is `provisional` with anything `unexplained` or a caution. An account's flags, its class and whose money it is apply as they stand now to both days, and money that isn't the household's isn't here.\n\nNeeds `read`. **A token with account grants gets the change of the accounts it sees at `balances`, and nothing marks it as partial.** Of one it doesn't see at `transactions`, only balances are read (`transactions_not_visible`), and a transfer link with a side it can't see is as if it weren't there. Amounts are integer minor units. It writes nothing.",
+        "operationId": "getNetWorthChange",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The day whose end the change starts from, written exactly `YYYY-MM-DD`, in the years\n1970 to 2200: by default one year before `to` or today, whichever is earlier. For a\nwhole month, name the last day of the month before. A `from` after today, or after\n`to`, is refused with 422.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The day whose end the change goes to, written exactly `YYYY-MM-DD`, in the years 1970\nto 2200: by default the household's today. A later day is answered as today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Only for the phone app: the `ETag` of the answer it kept. While it holds, the answer is a `304` without a body. Ignored from an agent token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change and its parts.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for the phone app, never for an agent token. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetWorthChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/reports/plan-vs-actual": {
       "get": {
         "tags": [
@@ -20574,6 +20750,51 @@
         "description": "An active ISO 4217 currency code; its exponent gives the minor unit (USD 2, JPY 0).",
         "pattern": "^[A-Z]{3}$"
       },
+      "CurrencyChange": {
+        "type": "object",
+        "description": "The change in one currency and the parts that add up to it exactly, each as in `change`.",
+        "required": [
+          "total",
+          "saved",
+          "paid_down",
+          "earned",
+          "revalued",
+          "exchanged",
+          "added_or_closed",
+          "on_its_way",
+          "not_explained"
+        ],
+        "properties": {
+          "added_or_closed": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "earned": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "exchanged": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What came from accounts in another currency, less what went to them, by links."
+          },
+          "not_explained": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "on_its_way": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "paid_down": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "revalued": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "saved": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "CurrencyComparison": {
         "type": "object",
         "description": "One currency's answer.",
@@ -22611,6 +22832,172 @@
           "years"
         ]
       },
+      "InvestmentChange": {
+        "type": "object",
+        "description": "One investment account, in its own currency.",
+        "required": [
+          "account",
+          "name",
+          "status",
+          "opening",
+          "closing",
+          "change",
+          "paid_in",
+          "earned",
+          "not_filed",
+          "not_filed_count",
+          "added_or_closed"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId"
+          },
+          "added_or_closed": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What it already held when it was added, or still held when it closed, negative."
+          },
+          "change": {
+            "$ref": "#/components/schemas/Money",
+            "description": "`closing` less `opening`: with a split, `paid_in`, `earned`, `not_filed` and\n`added_or_closed` add up to it."
+          },
+          "closing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What it counted for on the last day; `null` when it no longer counted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "earned": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The rest of the change: gains, losses, dividends and fees. An estimate."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_filed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "Transactions with no category and no link, which could be paid in or earned."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "not_filed_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many transactions `not_filed` is the net of.",
+            "minimum": 0
+          },
+          "opening": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What it counted for on the first day; `null` when it didn't count yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paid_in": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "The net of what crossed this account's own border: its transactions linked to any other\naccount, and those filed as a transfer without a link. `null` when its transactions\naren't known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/NetWorthStatus",
+            "description": "`firm`, `provisional` (`not_filed` or `cautions` say why) or, with no split,\n`unavailable`."
+          }
+        }
+      },
+      "InvestmentsChange": {
+        "type": "object",
+        "description": "What was paid into investments against what they earned.",
+        "required": [
+          "status",
+          "total",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvestmentChange"
+            },
+            "description": "Every counted investment with a value in the period."
+          },
+          "status": {
+            "$ref": "#/components/schemas/NetWorthStatus",
+            "description": "`provisional` when an account's split is, or it has none; `unavailable` when `total` is\n`null`."
+          },
+          "total": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InvestmentsTotal",
+                "description": "Over every account of `accounts`, in the display currency at the last day's rates;\n`null` when `change` is, or with no such account."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "InvestmentsTotal": {
+        "type": "object",
+        "description": "All investments together: `change` is the sum of the other amounts.",
+        "required": [
+          "change",
+          "paid_in",
+          "earned",
+          "not_filed",
+          "not_split",
+          "added_or_closed"
+        ],
+        "properties": {
+          "added_or_closed": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "change": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Without what rates did to the opening balances."
+          },
+          "earned": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "not_filed": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "not_split": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The change of accounts whose `paid_in` is `null`: paid in or earned, nobody can say."
+          },
+          "paid_in": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The sum of the accounts', so what moved between two of them cancels out."
+          }
+        }
+      },
       "ItemBillsView": {
         "type": "object",
         "description": "One planned item and the bills that a request was about, each as the list of bills shows it.",
@@ -24185,6 +24572,269 @@
           }
         ],
         "description": "Something that keeps the numbers but stops them being firm."
+      },
+      "NetWorthChange": {
+        "type": "object",
+        "description": "Why net worth moved between the ends of two days.",
+        "required": [
+          "display_currency",
+          "through",
+          "status",
+          "opening",
+          "closing",
+          "change",
+          "by_currency",
+          "unexplained",
+          "investments",
+          "blockers",
+          "cautions"
+        ],
+        "properties": {
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetWorthBlocker"
+            },
+            "description": "Why there is no number at all."
+          },
+          "by_currency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyChange"
+            },
+            "description": "The same in each currency, with no rate involved, sorted by currency. Empty only when\nthe values of a day are missing."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetWorthChangeCaution"
+            },
+            "description": "What keeps the numbers but stops them being firm."
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NetWorthChangeParts",
+                "description": "The change and its parts in the display currency; `null`, never a partial sum, when a\nday has no total, and `blockers` or that day's `cautions` say why."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closing": {
+            "$ref": "#/components/schemas/NetWorthDay",
+            "description": "Net worth at the end of `to`, or of the last day with values."
+          },
+          "display_currency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Currency",
+                "description": "What `change` is in; `null` until an admin sets it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "investments": {
+            "$ref": "#/components/schemas/InvestmentsChange"
+          },
+          "opening": {
+            "$ref": "#/components/schemas/NetWorthDay",
+            "description": "Net worth at the end of `from`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/NetWorthStatus",
+            "description": "`unavailable` when `change` is `null`; `provisional` with anything in `unexplained`,\n`cautions` or a day's `cautions`; otherwise `firm`."
+          },
+          "through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day with values; `null` while they are being rebuilt."
+          },
+          "unexplained": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnexplainedAmount"
+            },
+            "description": "What makes up `not_explained`, exactly: by account, each in its own currency."
+          }
+        }
+      },
+      "NetWorthChangeCaution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The account's transactions begin on `first_on`, after the first day: what moved before\nis known only from its balances.",
+            "required": [
+              "account",
+              "first_on",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "first_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transactions_begin_late"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The account's latest balance is of `balance_on` and transactions posted since: they are\nin no part, as the balance doesn't show them either.",
+            "required": [
+              "account",
+              "balance_on",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "$ref": "#/components/schemas/AccountId"
+              },
+              "balance_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "balance_behind"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The last day has no rate for this currency, so `change` is `null`.",
+            "required": [
+              "currency",
+              "reason",
+              "kind"
+            ],
+            "properties": {
+              "currency": {
+                "$ref": "#/components/schemas/Currency"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "rate_missing"
+                ]
+              },
+              "reason": {
+                "$ref": "#/components/schemas/RateMissingReason"
+              }
+            }
+          }
+        ],
+        "description": "Something that keeps the numbers but stops them being firm."
+      },
+      "NetWorthChangeParts": {
+        "type": "object",
+        "description": "The change and the parts that add up to it exactly. Each part is converted at the last\nday's rate.",
+        "required": [
+          "total",
+          "saved",
+          "paid_down",
+          "earned",
+          "revalued",
+          "exchange_rates",
+          "added_or_closed",
+          "on_its_way",
+          "not_explained"
+        ],
+        "properties": {
+          "added_or_closed": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Accounts whose first balance falls in the period, less those that closed in it."
+          },
+          "earned": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What investments changed by, less what was paid in and what isn't filed."
+          },
+          "exchange_rates": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What the change of rates did to the opening balances, what moving money between\ncurrencies gained or lost against the last day's rates, and the rounding of each\nconversion. Zero when every account is in the display currency."
+          },
+          "not_explained": {
+            "$ref": "#/components/schemas/Money",
+            "description": "The rest, which `unexplained` lists."
+          },
+          "on_its_way": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Moved between two accounts while only one of them shows it by the last day: negative\nwhen it left and hasn't arrived, positive when it had left before."
+          },
+          "paid_down": {
+            "$ref": "#/components/schemas/Money",
+            "description": "How much less loans and mortgages owe; negative when they owe more."
+          },
+          "revalued": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What homes, vehicles and the like changed by, less what was moved in by a link."
+          },
+          "saved": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Income less spending outside investments, loans, homes and the like, less what was sent\nto loans, plus what reached investments without passing through another account."
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What the parts below add up to: the closing total less the opening one."
+          }
+        }
+      },
+      "NetWorthDay": {
+        "type": "object",
+        "description": "Net worth at the end of one day, as `getNetWorth` answers it.",
+        "required": [
+          "on",
+          "total",
+          "nothing_counted",
+          "manual_rate",
+          "cautions"
+        ],
+        "properties": {
+          "cautions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetWorthCaution"
+            }
+          },
+          "manual_rate": {
+            "type": "boolean",
+            "description": "An amount was converted with a rate an admin entered."
+          },
+          "nothing_counted": {
+            "type": "boolean",
+            "description": "Nothing counted that day, so the change starts from, or ends at, nothing."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "total": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "`null` when a counted account has no amount, or nothing counted that day."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "NetWorthInterval": {
         "type": "string",
@@ -28524,6 +29174,41 @@
             "$ref": "#/components/schemas/Money"
           }
         }
+      },
+      "UnexplainedAmount": {
+        "type": "object",
+        "description": "An amount no part can claim, and why.",
+        "required": [
+          "account",
+          "reason",
+          "amount"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "In the account's own currency. It can be zero for amounts that cancel out."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnexplainedReason"
+          }
+        }
+      },
+      "UnexplainedReason": {
+        "type": "string",
+        "description": "Why an amount is in no other part.",
+        "enum": [
+          "not_filed",
+          "transfer_not_linked",
+          "moved_outside",
+          "linked_sides_differ",
+          "exchange_not_checked",
+          "balance_differs",
+          "balances_only",
+          "transactions_not_visible"
+        ]
       },
       "UnmergeRequest": {
         "type": "object",

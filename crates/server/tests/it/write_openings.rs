@@ -129,6 +129,7 @@ fn every_transaction_the_store_opens_itself_is_known() {
             ("members.rs", 4),
             // Reads of one moment.
             ("needs_a_look.rs", 1),
+            ("net_worth/change.rs", 1),
             ("net_worth/reads.rs", 1),
             // The rebuild of the daily net worth table, the server's own.
             ("net_worth/runner.rs", 3),

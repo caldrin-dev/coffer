@@ -59,6 +59,15 @@ pub fn is_house(liquidity: LiquidityClass, kind: AccountKind) -> bool {
         || matches!(kind, AccountKind::Property | AccountKind::Mortgage)
 }
 
+/// Whether an account is a loan, whose payments lower what is owed.
+pub(crate) fn is_loan(liquidity: LiquidityClass, kind: AccountKind) -> bool {
+    liquidity == LiquidityClass::LongTermLiability
+        || matches!(
+            kind,
+            AccountKind::Loan | AccountKind::Mortgage | AccountKind::OtherLiability
+        )
+}
+
 /// `numerator ÷ denominator` to the nearest whole number, halves away from zero. The
 /// denominator is positive.
 fn div_half_away(numerator: i128, denominator: i128) -> i128 {

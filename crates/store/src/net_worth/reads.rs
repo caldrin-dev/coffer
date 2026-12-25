@@ -70,7 +70,7 @@ fn daily_value_from_row(row: &SqliteRow) -> Result<DailyValue, StoreError> {
 }
 
 /// Pushes `(?, ?, …)` for `values`, which must not be empty.
-fn push_list<T: ToString>(query: &mut QueryBuilder<Sqlite>, values: &[T]) {
+pub(super) fn push_list<T: ToString>(query: &mut QueryBuilder<Sqlite>, values: &[T]) {
     query.push(" (");
     let mut separated = query.separated(", ");
     for value in values {
@@ -189,6 +189,25 @@ pub(crate) async fn fetch_net_worth(
     to: Date,
     interval: NetWorthInterval,
 ) -> Result<NetWorthData, StoreError> {
+    let days_by = |through: Date| {
+        let end = to.min(through);
+        if from > end {
+            return Ok(Vec::new());
+        }
+        let periods = period_ends(from, end, interval)
+            .map_err(|_| StoreError::Invalid("a range a report refuses"))?;
+        Ok(periods.iter().map(|period| period.on).collect())
+    };
+    fetch_on_days(conn, scope, days_by).await
+}
+
+/// As [`fetch_net_worth`], with the rows of the days that `days_by` names once it is told the
+/// last day filled.
+pub(super) async fn fetch_on_days(
+    conn: &mut SqliteConnection,
+    scope: &AccountScope,
+    days_by: impl FnOnce(Date) -> Result<Vec<Date>, StoreError>,
+) -> Result<NetWorthData, StoreError> {
     let state = fetch_state(&mut *conn).await?;
     let display = fetch_display_currency(&mut *conn).await?;
     let stale_after_days = fetch_forecast_settings(&mut *conn).await?.stale_after_days;
@@ -201,16 +220,7 @@ pub(crate) async fn fetch_net_worth(
                 .map(|one| one.id)
                 .collect();
             let every: Vec<AccountId> = accounts.iter().map(|one| one.id).collect();
-            let end = to.min(through);
-            let dates: Vec<Date> = if from <= end {
-                period_ends(from, end, interval)
-                    .map_err(|_| StoreError::Invalid("a range a report refuses"))?
-                    .iter()
-                    .map(|period| period.on)
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let dates = days_by(through)?;
             (
                 fetch_rows(&mut *conn, &included, &dates, display).await?,
                 fetch_firsts(&mut *conn, &every, through).await?,

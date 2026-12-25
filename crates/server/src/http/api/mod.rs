@@ -157,6 +157,7 @@ fn routes() -> ApiRouter {
         .op(Write, routes!(future::update_settings))
         .op(Report, routes!(reports::plan_vs_actual))
         .op(Report, routes!(reports::net_worth))
+        .op(Report, routes!(reports::net_worth_change))
         .op(Report, routes!(spending::get))
         .op(Report, routes!(spending_comparison::get))
         .op(Read, routes!(fx::coverage))

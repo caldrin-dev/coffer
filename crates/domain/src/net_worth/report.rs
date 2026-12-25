@@ -388,7 +388,7 @@ fn sum_of<'a, 'b: 'a>(
     money(sum, currency).map(Some)
 }
 
-fn money(minor: i128, currency: Currency) -> Result<Money, NetWorthError> {
+pub(super) fn money(minor: i128, currency: Currency) -> Result<Money, NetWorthError> {
     Ok(Money {
         minor_units: i64::try_from(minor).map_err(|_| NetWorthError::OutOfRange)?,
         currency,
@@ -648,7 +648,7 @@ fn leg_currencies(leg: RateLeg, held: Currency, display: Currency) -> Vec<Curren
 
 /// Why `currency` has no rate: what its coverage says or, when that is nothing,
 /// that it has rates and none that early.
-fn missing_reason(currency: Currency, input: &NetWorthInput) -> RateMissingReason {
+pub(super) fn missing_reason(currency: Currency, input: &NetWorthInput) -> RateMissingReason {
     input
         .coverage
         .iter()

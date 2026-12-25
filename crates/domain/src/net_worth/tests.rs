@@ -14,6 +14,7 @@ use crate::ids::AccountId;
 use crate::money::{Currency, Money};
 
 mod buckets;
+mod change;
 mod daily;
 mod golden;
 mod periods;

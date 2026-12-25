@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use coffer_domain::net_worth::NetWorthReport;
+use coffer_domain::net_worth::{NetWorthChange, NetWorthReport};
 use coffer_domain::plan_report::PlanReport;
 
 use super::extract::TypedQuery;
@@ -10,7 +10,7 @@ use super::openapi::tags;
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
 use crate::http::problem::{CommonProblems, Problem};
-use crate::ledger::net_worth::NetWorthQuery;
+use crate::ledger::net_worth::{NetWorthChangeQuery, NetWorthQuery};
 use crate::ledger::plan_report::PlanReportQuery;
 
 /// Plan versus actual.
@@ -167,4 +167,64 @@ pub(super) async fn net_worth(
     TypedQuery(query): TypedQuery<NetWorthQuery>,
 ) -> Result<Json<NetWorthReport>, Problem> {
     Ok(Json(state.ledger.net_worth(&actor, query).await?))
+}
+
+/// Why net worth moved.
+#[utoipa::path(
+    get,
+    path = "/api/v1/reports/net-worth-change",
+    operation_id = "getNetWorthChange",
+    tag = tags::REPORTS,
+    description = "Why net worth moved between the ends of two days, and what was paid into \
+                   investments against what they earned. `opening` and `closing` are what \
+                   `getNetWorth` answers for those days, and `change` is in the display currency: \
+                   its parts add up to `total` exactly.\n\n\
+                   `saved` is income less spending as filed, without what sits on investments, \
+                   loans, homes and the like, less what was sent to loans by a transfer link, plus \
+                   what reached investments filed as a transfer with no link, such as a \
+                   contribution taken from pay. It isn't the monthly saving of `getFuture`, which \
+                   averages 12 whole months and can count loan payments as saved: here they are \
+                   `paid_down`, how much less loans and mortgages owe. `earned` is what \
+                   investments changed by less what was paid in and what isn't filed, an estimate. \
+                   `revalued` is homes, vehicles and the like. `exchange_rates` is what rates did \
+                   to the opening balances and to money moved between currencies, with the rounding: \
+                   every other part is converted at the last day's rate. `added_or_closed` is \
+                   accounts arriving, which nobody earned, or closing. `on_its_way` left one account \
+                   and reaches the other outside these days, or the reverse. `not_explained` is the \
+                   rest, never spread over the others: `unexplained` lists it by account and \
+                   `reason`. `by_currency` is the same with no rate, where `exchanged` is what came \
+                   from or went to other currencies.\n\n\
+                   Each account is compared between its latest balances by the two days, so a \
+                   transaction counts from the balance that shows it: one dated after the last \
+                   balance is in no part yet, and `balance_behind` says so. Pending transactions \
+                   and those a provider took back don't count.\n\n\
+                   In `investments`, `paid_in` is the net of what crossed that account's own border: \
+                   transactions linked to any other account, and those filed as a transfer with no \
+                   link. In `total` a move between two investments cancels out. `earned` keeps \
+                   dividends and fees inside the account. `not_filed` could be either, and makes \
+                   the split `provisional`. `paid_in` is `null` for an account with balances and no \
+                   transactions, whose change is then in `not_split` and `not_explained`.\n\n\
+                   `status` is `unavailable` when `change` is `null`: `blockers`, or the `cautions` \
+                   of `opening` or `closing`, say why. It is `provisional` with anything \
+                   `unexplained` or a caution. An account's flags, its class and whose money it is \
+                   apply as they stand now to both days, and money that isn't the household's isn't \
+                   here.\n\n\
+                   Needs `read`. **A token with account grants gets the change of the accounts it \
+                   sees at `balances`, and nothing marks it as partial.** Of one it doesn't see at \
+                   `transactions`, only balances are read (`transactions_not_visible`), and a \
+                   transfer link with a side it can't see is as if it weren't there. Amounts are \
+                   integer minor units. It writes nothing.",
+    security(("bearer" = [])),
+    params(NetWorthChangeQuery),
+    responses(
+        (status = 200, description = "The change and its parts.", body = NetWorthChange),
+        CommonProblems,
+    ),
+)]
+pub(super) async fn net_worth_change(
+    State(state): State<AppState>,
+    ApiActor(actor): ApiActor,
+    TypedQuery(query): TypedQuery<NetWorthChangeQuery>,
+) -> Result<Json<NetWorthChange>, Problem> {
+    Ok(Json(state.ledger.net_worth_change(&actor, query).await?))
 }

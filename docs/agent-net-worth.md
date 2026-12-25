@@ -378,6 +378,43 @@ How to read it:
   with no date for when it happened, so a difference between two reports asked before
   and after such a change is not money moving.
 
+### Why it moved
+
+`GET /api/v1/reports/net-worth-change?from=2026-09-30&to=2026-10-31` (`read`) says why net worth
+moved between the ends of two days. No MCP tool answers it. For October, name the last day of
+September: the change starts from the end of `from`. By default it covers the last year.
+
+`change` holds `total` and the parts that add up to it exactly, in the display currency:
+
+| Part | What it is |
+|---|---|
+| `saved` | Income less spending as filed, less what was sent to loans by a transfer link, plus contributions that reached investments from outside |
+| `paid_down` | How much less loans and mortgages owe |
+| `earned` | What investments changed by, less what was paid in and what isn't filed. An estimate |
+| `revalued` | Homes, vehicles and the like |
+| `exchange_rates` | What rates did to the opening balances and to money moved between currencies, and the rounding |
+| `added_or_closed` | Accounts whose first balance falls in the period, less those that closed in it |
+| `on_its_way` | Linked moves of which only one side shows by the last day, or showed by the first |
+| `not_explained` | The rest, listed in `unexplained` by account and `reason` |
+
+- `saved` isn't the monthly saving of `GET /api/v1/future`, which can count loan payments as saved.
+- `unexplained` says what would settle each amount. `not_filed`: give the transaction a category or
+  a link. `transfer_not_linked`: link it; until then, if it went to an investment that counts it as
+  paid in, `saved` is too high by as much. `moved_outside`: it went to, or came from, an account
+  that isn't counted. `linked_sides_differ` and `exchange_not_checked`: check the link.
+  `balance_differs`: a transaction is missing, or too many. `balances_only`: the account has no
+  transactions. `transactions_not_visible`: this token reads only its balances.
+- `investments` gives `paid_in` against `earned` for each account and over all. `paid_in` is the net
+  of what crossed that account's own border, so a move between two investments cancels out in
+  `total`. An unfiled transaction is in neither, and makes the split `provisional`. **Don't call it a
+  gain.** An account with no transactions has `paid_in: null`.
+- An account's transactions count between its two balances. `balance_behind` names one with
+  transactions after its last balance: they are in no part until a newer balance shows them.
+  `transactions_begin_late` names one whose transactions start after `from`.
+- `by_currency` has the same parts with no rate, so it answers when `change` is `null`.
+- A token with account grants gets the change of the accounts it sees at `balances`, unmarked, and a
+  link with a side it can't see is as if it weren't there.
+
 ### Buckets: money that isn't the household's
 
 `buckets` holds the accounts whose `belongs_to` isn't `household` (see

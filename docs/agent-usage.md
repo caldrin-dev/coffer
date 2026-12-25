@@ -80,7 +80,7 @@ session, never with another token.
 
 | Scope | Allows |
 |---|---|
-| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, the cash projection, what needs a look (`GET /api/v1/needs-a-look`), where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
+| `read` | Read household data: `me`, `members`, `audit`, accounts, categories, transactions, connections, provider accounts and sync runs, and the plan: planned items, the household's forecast settings, the forecast, free money, the cash projection, what needs a look (`GET /api/v1/needs-a-look`), where net worth is heading (`GET /api/v1/future`), plan versus actual, and `POST /api/v1/forecast/what-if`, which is a `POST` but persists nothing, so `read` may call it, and net worth: `GET /api/v1/reports/net-worth`, `GET /api/v1/reports/net-worth-change`, `GET /api/v1/fx/coverage`, `GET /api/v1/fx/rates` and `GET /api/v1/fx/manual-rates`. |
 | `write` | Everything in `read`, plus changes to household data, as far as the token's [areas](#areas) allow: accounts (creating, changing, recording balances), transactions (creating, reviewing, categorizing, assigning, merging, deleting), categories, rules, connections (connecting, reconnecting, removing, binding provider accounts), sync (requesting one) and planned items (creating, changing, deleting). Removing or reconnecting another member's connection also needs the `admin` role. |
 | `admin` | Everything in `write`, plus household administration, such as changing the forecast settings or entering an exchange rate by hand, which needs the `everything` area. Only admins can create `admin` tokens. |
 
@@ -195,8 +195,8 @@ token's access.
   read the same for every token. A patch naming `display_currency` also needs `all` at
   `balances`, whatever it names, even with `admin`: a 403 whose detail is "this
   action needs balances access to every account". A patch of other settings doesn't.
-- `GET /api/v1/reports/net-worth` needs only `read`, and sums the accounts the token
-  sees at `balances`. **Nothing marks that sum as partial**, so don't report it as the
+- `GET /api/v1/reports/net-worth`, and `GET /api/v1/reports/net-worth-change` with it, needs only
+  `read`, and sums the accounts the token sees at `balances`. **Nothing marks that sum as partial**, so don't report it as the
   whole household's. Each of its `buckets` is made the same way, from what the token
   sees at `balances`: a token holding one of a child's two accounts gets a bucket of
   one, unmarked, and a bucket none of whose accounts it sees isn't there.
@@ -1065,6 +1065,9 @@ to do about each. In short:
   `provisional` or `unavailable`), `points` with a `total` (`null` when a rate
   is missing, never a partial sum), `blockers` and `cautions`. **Never report a
   `provisional` number without its cautions.**
+- `GET /api/v1/reports/net-worth-change?from=&to=` (`read`, no MCP tool) says why it moved between
+  the ends of two days, in parts that add up exactly, and what was paid into investments
+  against what they earned: see [Why it moved](agent-net-worth.md#why-it-moved).
 - `GET /api/v1/fx/coverage` and `GET /api/v1/fx/rates` show the exchange rates
   held (units of a currency per euro, from the ECB or, marked `manual`, entered by an
   admin). They need `all` at `balances`.
