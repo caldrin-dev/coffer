@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use coffer_domain::bills::{BillSaid, BillState, Weight};
+use coffer_domain::bills::{BillFact, BillSaid, BillState, Weight};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::plan::CalendarMonth;
@@ -37,6 +37,8 @@ pub(crate) enum About {
     Ended(Date),
     /// The day from which the item is paid where coffer can't see.
     PaidOutside(Date),
+    /// Whether the item is on autopay or what pays it, from a day on, or for a one-off's only bill.
+    Way(BillFact, Option<Date>),
     /// Something of the item that can't be read, so nobody can tell whose it is.
     Unreadable,
 }
@@ -69,6 +71,16 @@ pub(crate) fn members_open_bill(
 impl fmt::Display for About {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Way(fact, from) => {
+                let what = match fact {
+                    BillFact::Autopay => "whether this item is on autopay (`autopay`)",
+                    BillFact::PaidFrom => "what pays this item (`paid_from`)",
+                };
+                match from {
+                    Some(from) => write!(to, "{what} from {from} on"),
+                    None => write!(to, "{what}"),
+                }
+            }
             Self::Ended(on) => write!(to, "the end of this item on {on}"),
             Self::PaidOutside(from) => {
                 write!(to, "how this item is paid from {from} on")

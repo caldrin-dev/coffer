@@ -168,22 +168,24 @@ async fn one_edit_after_five_years_of_100_bills() {
     println!("a planned amount: {:.1?}", median(plans));
 }
 
-/// The first page of 100 bills after five years and 20,000 purchases that nobody filed: with each
-/// bill paid, with 10 of them never paid, and with none paid, when each of 6,000 dates may have been
-/// paid by any purchase since. And free money beside it, which today's rules answer.
+/// The first page of 60 and of 100 bills after five years and 20,000 purchases that nobody filed:
+/// with each bill paid, with a tenth of them never paid, and with none paid, when each of thousands
+/// of dates may have been paid by any purchase since. And free money beside it, which today's rules
+/// answer.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn the_bills_after_five_years() {
-    for paid in [100, 90, 0] {
+    let households = [60, 100].map(|bills| [bills, bills * 9 / 10, 0].map(|paid| (bills, paid)));
+    for (bills, paid) in households.into_iter().flatten() {
         let world = world().await;
         let checking = account(&world).await;
         let category = super::category(&world, "Bills").await;
-        plan(&world, category, 100, false, date(2021, 11, 10)).await;
+        plan(&world, category, bills, false, date(2021, 11, 10)).await;
         history_of(60, &world, checking.id, paid, 20_000 / 60 + 1).await;
         let all = BillFilter::default();
         let (mut lists, mut forecasts, mut listed) = (Vec::new(), Vec::new(), 0);
-        for _ in 0..5 {
+        for _ in 0..21 {
             let started = Instant::now();
             let page = world.ledger.list_bills(&world.alice, &all);
             listed = page.await.unwrap().items.len();
@@ -193,7 +195,7 @@ async fn the_bills_after_five_years() {
             forecasts.push(started.elapsed());
         }
         println!(
-            "{paid} of 100 bills paid, {listed} listed: {:.1?}, free money: {:.1?}",
+            "{paid} of {bills} bills paid, {listed} listed: {:.1?}, free money: {:.1?}",
             median(lists),
             median(forecasts)
         );

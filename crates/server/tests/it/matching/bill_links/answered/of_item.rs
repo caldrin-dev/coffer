@@ -4,6 +4,7 @@
 
 mod amounts;
 mod ends;
+mod how_paid;
 
 use super::*;
 use coffer_domain::plan::SettlementKind;

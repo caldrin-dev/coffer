@@ -23,6 +23,7 @@ mod need;
 mod plain;
 mod properties;
 mod speed;
+mod ways;
 mod words;
 
 fn usd(minor_units: i64) -> Money {

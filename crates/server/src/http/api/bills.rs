@@ -5,7 +5,7 @@ mod compact;
 
 use axum::Json;
 use axum::extract::State;
-use coffer_domain::ids::PlannedItemId;
+use coffer_domain::ids::{AccountId, PlannedItemId};
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -33,6 +33,9 @@ pub struct BillListQuery {
     pub from: Option<Date>,
     /// Only bills due before this day (ISO 8601).
     pub to: Option<Date>,
+    /// Only the planned items that this account pays, today or by a word that waits: all their
+    /// bills, and those with none to list.
+    pub paid_from: Option<AccountId>,
     /// The `next` cursor of the previous page.
     pub after: Option<String>,
     /// The most bills to return, clamped to 1 to 200; 50 by default.
@@ -91,6 +94,7 @@ pub(super) async fn list(
     TypedQuery(query): TypedQuery<BillListQuery>,
 ) -> Result<Json<ViewedBills>, Problem> {
     let filter = BillFilter {
+        paid_from: query.paid_from,
         state: query.state,
         item: query.item,
         from: query.from,

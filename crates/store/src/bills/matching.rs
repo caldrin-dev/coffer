@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart};
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
+use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::IanaZone;
@@ -158,6 +158,8 @@ pub struct ReadableBills {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaymentRow {
     pub transaction: TransactionId,
+    /// The account the money left. The rules never read it.
+    pub account: AccountId,
     pub posted_on: Date,
     /// What was paid, above 0.
     pub amount: Money,
@@ -217,7 +219,7 @@ impl ItemBills {
 /// The payments posted and not taken back by their bank.
 macro_rules! payments {
     () => {
-        "SELECT t.id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
+        "SELECT t.id, t.account_id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
          t.raw_description, t.origin = 'manual' AS is_typed, t.flag_possible_duplicate, \
          s.category_id, s.minor_units, s.goal_id \
          FROM transactions t JOIN accounts a ON a.id = t.account_id \
@@ -245,6 +247,7 @@ fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
     let part: Option<i64> = row.try_get("minor_units").map_err(StoreError::from_sqlx)?;
     Ok(PaymentRow {
         transaction: parsed(row, "id")?,
+        account: parsed(row, "account_id")?,
         posted_on: parsed(row, "posted_on")?,
         amount: Money {
             minor_units: paid,

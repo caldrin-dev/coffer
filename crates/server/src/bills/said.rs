@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::Weight;
+use coffer_domain::bills::{BillFact, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
     BillMarkRecord, BillMarkState, BillNameState, BillPaymentRecord, BillRecords,
@@ -15,6 +15,7 @@ use coffer_store::{
 use jiff::civil::Date;
 
 use super::whose::About;
+use crate::ledger::bills::ways::{audit_field, audit_list};
 
 /// The links and refusals of one transaction that a member or an agent made.
 #[derive(Debug, Clone, Default)]
@@ -300,11 +301,14 @@ struct Said {
     refused: Vec<RefusedBillName>,
     /// What was said of the item as a whole.
     of_item: Vec<coffer_store::BillItemAnswer>,
+    /// How its bills are paid.
+    ways: Vec<coffer_store::BillWayRecord>,
 }
 
 impl Said {
     async fn read(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
         Ok(Self {
+            ways: tx.bill_ways_of(item).await?,
             of_item: tx.bill_item_answers(item).await?,
             records: tx.bill_records_of_item(item).await?,
             marks: tx.bill_marks_of(item).await?,
@@ -354,7 +358,11 @@ impl ItemSaid {
             .chain(names)
             .chain(marks)
             .chain(refused)
-            .chain(all.of_item.iter().map(|one| (one.by.weight(), one.into())));
+            .chain(all.of_item.iter().map(|one| (one.by.weight(), one.into())))
+            .chain(all.ways.iter().map(|one| {
+                let about = About::Way(one.way.fact(), one.from);
+                (one.by.weight(), about)
+            }));
         let (_, about) = words.find(|(by, _)| *by == Weight::Member)?;
         Some(about)
     }
@@ -364,6 +372,13 @@ impl ItemSaid {
         let Some(all) = &self.0 else {
             return changes.set("bills_unreadable", true);
         };
+        for fact in [BillFact::Autopay, BillFact::PaidFrom] {
+            let ways = all.ways.iter().filter(|one| one.way.fact() == fact);
+            let ways: Vec<_> = ways.cloned().collect();
+            if !ways.is_empty() {
+                changes = changes.unset(audit_field(fact), audit_list(&ways));
+            }
+        }
         let of_item = all.of_item.iter();
         let of_item = of_item.map(|one| format!("{} {}", one.said.as_str(), one.from));
         let of_item: Vec<String> = of_item.collect();
