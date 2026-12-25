@@ -71,8 +71,19 @@ fn what_the_tools_say_and_review() {
 fn every_write() {
     passes_but(
         "grants::areas::",
-        &["tool_lists::", "areas::state::", "areas::pairs::"],
+        &[
+            "tool_lists::",
+            "areas::state::",
+            "areas::pairs::",
+            "areas::a_write_",
+        ],
     );
+}
+
+/// Every write again, with its area, without it and with a token revoked meanwhile.
+#[test]
+fn every_write_by_its_area() {
+    passes("grants::areas::a_write_");
 }
 
 /// Merging duplicates and linking transfers with tokens that see only one side.
@@ -91,7 +102,25 @@ fn the_state_of_every_write_and_read() {
 /// with each token: [`every_tool`] and [`every_write`] make those calls.
 #[test]
 fn listing_the_tools() {
-    passes_but("grants::areas::tool_lists::", &["is_shown_what_answers_it"]);
+    passes_but(
+        "grants::areas::tool_lists::",
+        &[
+            "is_shown_what_answers_it",
+            "tool_lists::a_token_",
+            "tool_lists::only_an_",
+        ],
+    );
+}
+
+/// The lists of a token that may do everything, of one with a single account to change and of
+/// those with none.
+#[test]
+fn listing_the_tools_by_reach() {
+    passes_but(
+        "grants::areas::tool_lists::a_token_",
+        &["is_shown_what_answers_it"],
+    );
+    passes("grants::areas::tool_lists::only_an_");
 }
 
 // The reads no tool stands for, each with the tests that ask for it, and the operations on
