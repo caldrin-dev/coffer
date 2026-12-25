@@ -8,16 +8,47 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use coffer_domain::identity::{Actor, Via};
+use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::IanaZone;
 use coffer_domain::transactions::CategoryGroupName;
 use coffer_store::{
-    BillMatcher, NewCategoryGroup, OpenedBills, Quiet, Store, StoreError, StoreTx, WholeBill,
+    BillMatcher, BillPauseRecord, NewCategoryGroup, OpenedBills, Quiet, Store, StoreError, StoreTx,
+    WholeBill,
 };
 
 use super::*;
 
 /// Today, and yesterday for a household that chose any zone.
 const TODAY: Date = date(2027, 3, 20);
+
+/// Since when an item fails to be matched stays as it was first noted. A time that can't be read
+/// stops nobody, and the next failure writes when that was.
+#[tokio::test]
+async fn a_failure_of_no_known_time_began_at_the_next_one() {
+    let world = world().await;
+    let item = world.insert(world.new_item(one_off())).await;
+    let pool = world.pool().await;
+    let next = at(9);
+    for (since, then) in [(5, 5), (i64::MAX, next.as_millisecond())] {
+        let noted = "INSERT INTO bills_to_match (item_id, failing_since, waits) VALUES (?, ?, 1) \
+             ON CONFLICT (item_id) DO UPDATE SET failing_since = excluded.failing_since";
+        let noted = sqlx::query(noted).bind(item.to_string()).bind(since);
+        noted.execute(&pool).await.unwrap();
+
+        let mut tx = world.store.begin().await.unwrap();
+        let touched = tx.bills_touched().await.unwrap();
+        assert!(touched.failing.contains(&item), "it counts as failing");
+        let failing = BTreeSet::from([item.to_string()]);
+        tx.bills_fail(next, &failing).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let now: i64 = sqlx::query_scalar("SELECT failing_since FROM bills_to_match")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(now, then);
+    }
+}
 
 #[derive(Debug)]
 struct Counting {
@@ -293,10 +324,11 @@ async fn what_is_matched_first_is_known_to_others_once_it_is_committed() {
     assert_eq!(closed.reads_for_a_write().await, 0, "it was committed");
 }
 
-/// The pauses are taken away to try out a matching, and what that writes is taken back with them.
-/// None of it moves the number of changes, and a real change beside it does.
+/// A paused item is taken up again to try out a matching, by the pause it then has, and what that
+/// writes is taken back with it. None of it moves the number of changes, and a real change beside it
+/// does.
 #[tokio::test]
-async fn what_is_tried_out_without_the_pauses_is_no_change() {
+async fn what_is_tried_out_with_an_item_taken_up_is_no_change() {
     let world = world().await;
     let paused = world
         .insert(NewPlannedItem {
@@ -313,13 +345,20 @@ async fn what_is_tried_out_without_the_pauses_is_no_change() {
     let mut tx = store.begin().await.unwrap();
     let at_first = tx.bill_records().await.unwrap().pauses;
     assert_eq!(at_first.len(), 1);
-    let none = tx.without_pauses(&BTreeSet::from([active])).await.unwrap();
+    let month = CalendarMonth::of(TODAY).unwrap();
+    let (active, paused) = (BTreeSet::from([active]), BTreeSet::from([paused]));
+    let none = tx.take_up_to_try(&active, month, at(9)).await.unwrap();
     assert!(none.is_none(), "it isn't paused");
     for _ in 0..2 {
-        let without = tx.without_pauses(&BTreeSet::from([paused])).await.unwrap();
-        assert_eq!(tx.bill_records().await.unwrap().pauses.len(), 0);
+        let taken_up = tx.take_up_to_try(&paused, month, at(9)).await.unwrap();
+        let pauses = tx.bill_records().await.unwrap().pauses;
+        let ended = BillPauseRecord {
+            resumed_in: Some(month),
+            ..at_first[0]
+        };
+        assert_eq!(pauses, [ended]);
         add_group(&mut tx).await;
-        tx.put_pauses_back(without.unwrap()).await.unwrap();
+        tx.put_pauses_back(taken_up.unwrap()).await.unwrap();
     }
     assert_eq!(tx.bill_records().await.unwrap().pauses, at_first);
     tx.commit().await.unwrap();
@@ -328,9 +367,9 @@ async fn what_is_tried_out_without_the_pauses_is_no_change() {
 
     let mut tx = store.begin().await.unwrap();
     add_group(&mut tx).await;
-    let without = tx.without_pauses(&BTreeSet::from([paused])).await.unwrap();
+    let taken_up = tx.take_up_to_try(&paused, month, at(9)).await.unwrap();
     add_group(&mut tx).await;
-    tx.put_pauses_back(without.unwrap()).await.unwrap();
+    tx.put_pauses_back(taken_up.unwrap()).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(number().await, before + 1, "the change beside it");
     assert_eq!(groups().await, had + 1);

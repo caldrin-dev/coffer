@@ -35,7 +35,7 @@ pub use matching::{
 };
 pub use naming::{BillMarkRecord, BillMarkState, LATEST_REFUSED, RefusedBillName};
 pub use noted::BillsTouched;
-pub use pauses::{BillPauseRecord, WithoutPauses};
+pub use pauses::{BillPauseRecord, TakenUpToTry};
 
 const PROPOSED: &str = "proposed";
 const CONFIRMED: &str = "confirmed";

@@ -3,6 +3,8 @@
 //! link rests on, the bill she closed stays closed. The same writes open a bill that only an agent
 //! closed, so each of them is a way to open one.
 
+mod taken_up;
+
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use coffer_server::http::problem::Problem;
 use coffer_server::ledger::LedgerError;
@@ -413,6 +415,37 @@ async fn an_agents_write_ends_when_its_payments_cannot_be_matched() {
         store.execute_unchecked_for_tests(mended, "").await.unwrap();
         detail_of(&hers.go(Way::Files).await, &case);
     }
+}
+
+/// Another item fails to be matched, and since when can't be read. That says nothing of Alice's bill,
+/// so an agent's writes go on, and what would open her bill is refused as before.
+#[tokio::test]
+async fn a_failure_of_no_known_time_ends_no_write_of_an_agents() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let rent = &hers.rent;
+    let other = rent.type_in("2026-11-09", 100).await;
+    let water = outflow("Water", 3_000, hers.clothes, &monthly("2026-11-07"));
+    rent.world.item(&water).await;
+    let store = &rent.world.server.store;
+    for damage in [
+        "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
+         SELECT id, '2026-11-07', 3000, '???' FROM planned_items WHERE name = 'Water'",
+        "INSERT INTO bills_to_match (item_id, failing_since, waits) \
+         SELECT id, 9223372036854775807, 1 FROM planned_items WHERE name = 'Water' \
+         ON CONFLICT (item_id) DO UPDATE SET waits = 1, failing_since = excluded.failing_since",
+    ] {
+        store.execute_unchecked_for_tests(damage, "").await.unwrap();
+    }
+
+    let note = json!({"notes": "Socks"});
+    let uri = format!("/api/v1/transactions/{other}");
+    let noted = hers.agent_sends(Method::PATCH, &uri, &note).await;
+
+    assert_eq!(noted.0, 200);
+    detail_of(&hers.go(Way::Files).await, "a time that can't be read");
+    coffer_server::bills::look_again(store).await.unwrap();
+    let mut tx = store.begin_read().await.unwrap();
+    assert_eq!(tx.bills_touched().await.unwrap().failing.len(), 1);
 }
 
 /// Alice files the payment herself while the item is paused. Her bill opens as the item is taken up,

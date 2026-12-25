@@ -22,9 +22,10 @@ const ONE_BY_ONE: usize = 12;
 
 impl Matcher {
     /// Every bill that a member closed so, or only those of the items `among`, with what pays it on
-    /// `day`. Costs one small read while there is none. A pause is read as if it weren't there: it
-    /// frees nothing for good, so what pays the bill meanwhile matters as before. Nothing judges the
-    /// links of a paused item until it is taken up, so that is tried out and taken back.
+    /// `day`. Costs one small read while there is none. The bills of a paused item are as they would
+    /// be if it were taken up again that day: a pause frees them for good only of the months between,
+    /// so what pays the others meanwhile matters as before. Nothing judges the links of a paused item
+    /// until then, so that is tried out and taken back. All that are paused are taken up together.
     pub(in crate::bills) async fn read_whole(
         &self,
         tx: &mut StoreTx,
@@ -37,13 +38,14 @@ impl Matcher {
             return Ok(Vec::new());
         }
         let of: BTreeSet<_> = said.iter().map(|bill| bill.item).collect();
-        let without_pauses = tx.without_pauses(&of).await?;
-        if without_pauses.is_some() {
+        let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
+        let taken_up = tx.take_up_to_try(&of, month, self.clock.now()).await?;
+        if taken_up.is_some() {
             self.match_or_note(tx).await?;
         }
-        let whole = Self::read_those(tx, day, said, of).await?;
-        if let Some(without_pauses) = without_pauses {
-            tx.put_pauses_back(without_pauses).await?;
+        let whole = Self::read_those(tx, (day, month), said, of).await?;
+        if let Some(taken_up) = taken_up {
+            tx.put_pauses_back(taken_up).await?;
         }
         Ok(whole)
     }
@@ -51,11 +53,10 @@ impl Matcher {
     /// The bills `said` to be whole, those of the items `of`, with what pays each as it is stored.
     async fn read_those(
         tx: &mut StoreTx,
-        day: Date,
+        (day, month): (Date, CalendarMonth),
         said: Vec<BillId>,
         of: BTreeSet<PlannedItemId>,
     ) -> Result<Vec<WholeBill>, StoreError> {
-        let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
         let touched = tx.bills_touched().await?;
         let mut read = if of.len() <= ONE_BY_ONE {
             // What a payment pays of these bills rests on what else it is linked to.
@@ -73,12 +74,6 @@ impl Matcher {
         let mut items: BTreeSet<PlannedItemId> = paid.map(|link| link.bill.item).collect();
         items.extend(said.iter().map(|bill| bill.item));
         read.retain(|one| items.contains(&item(one)));
-        for one in &mut read {
-            if let ReadItem::Whole(bills) = one {
-                bills.item.active = true;
-                bills.records.pauses.clear();
-            }
-        }
 
         let mut plan = Plan::new(read, day, BTreeSet::new());
         plan.links.retain(|link| paying.contains(&link.transaction));

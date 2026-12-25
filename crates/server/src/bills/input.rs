@@ -73,7 +73,7 @@ pub(super) async fn read_each(
             Ok(bills) => ReadItem::Whole(Box::new(bills)),
             Err(error) if error.is_database_fault() => return Err(error),
             Err(error) => {
-                if !known.failing.contains_key(&item) {
+                if !known.failing.contains(&item) {
                     tracing::error!(%item, ?error, "the bills of an item can't be matched");
                 }
                 let left = tx.readable_bills_of(item).await?;

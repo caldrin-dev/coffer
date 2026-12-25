@@ -120,6 +120,27 @@ pub(in crate::ledger) async fn change_in(
     })
 }
 
+/// Takes `item` up again as a patch asks for it, in a transaction that a test opened.
+///
+/// # Errors
+///
+/// Those of [`change_in`].
+#[cfg(feature = "testkit")]
+pub(crate) async fn take_up_for_tests(
+    tx: &mut StoreTx,
+    actor: &Actor,
+    (now, today): (Timestamp, Date),
+    item: PlannedItemId,
+) -> Result<(), LedgerError> {
+    let patch = super::PlannedItemPatch {
+        active: Some(true),
+        ..super::PlannedItemPatch::default()
+    };
+    let patch = CheckedPatch::new(patch)?;
+    change_in(tx, actor, (now, today), item, patch).await?;
+    Ok(())
+}
+
 /// Refuses an agent another schedule while the one there is says what a member said: that the item
 /// ended.
 async fn keep_the_end(

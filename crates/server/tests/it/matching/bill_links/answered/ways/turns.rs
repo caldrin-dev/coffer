@@ -580,6 +580,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let is_failure =
             |error: &LedgerError| matches!(error, LedgerError::Internal(_) | LedgerError::Store(_));
         assert!(!done.as_ref().is_err_and(is_failure), "a turn failed");
+        home.rent.taking_up_is_as_tried().await;
         if one.kind == DELETES && done.is_ok() {
             let is_nobodys = before.on_days(Some).is_empty();
             assert!(!one.by_agent || is_nobodys, "a member's word is gone");

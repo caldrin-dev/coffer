@@ -44,6 +44,8 @@ mod patch;
 mod pauses;
 mod progress;
 
+#[cfg(feature = "testkit")]
+pub(crate) use self::changing::take_up_for_tests;
 pub(super) use self::changing::{Changed, change_in};
 pub(super) use self::patch::CheckedPatch;
 pub use self::progress::GoalProgress;

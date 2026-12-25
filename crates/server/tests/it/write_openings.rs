@@ -217,14 +217,12 @@ fn every_write_that_may_be_left_out_is_known() {
     assert_eq!(calls_of(STORE, ".write_turn_within("), known(&[]));
 }
 
-/// What this opens isn't held to the bills that members closed, so it is for nothing but a key.
+/// What this opens isn't held to the bills that members closed. Nothing outside its file can call it,
+/// and there only `begin_for`, which looks at the bills next, and the reserving of a key.
 #[test]
 fn only_a_reserved_key_opens_without_the_bills() {
-    let reserving = known(&[("http/idempotency.rs", 1)]);
-    assert_eq!(calls_of(SERVER, "begin_for_a_key("), reserving);
-    // Its definition, and `begin_for`, which looks at the bills next.
     let shared = known(&[("writer.rs", 2)]);
-    assert_eq!(calls_of(STORE, "begin_for_a_key("), shared);
+    assert_eq!(calls_of(STORE, ".begin_checked("), shared);
 }
 
 /// Only what proves who a member is, or ends the session that asks, may record a member whose

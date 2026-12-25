@@ -155,7 +155,7 @@ impl Matcher {
                 return Err(error);
             }
             tx.undo_bill_matching().await?;
-            if !tx.bills_touched().await?.failing.contains_key(&item) {
+            if !tx.bills_touched().await?.failing.contains(&item) {
                 tracing::error!(%item, ?error, "the first matching of an item failed; trying again at the next start");
             }
             tx.bills_fail(now, &BTreeSet::from([item.to_string()]))
@@ -175,7 +175,7 @@ impl Matcher {
         let known = tx.bills_touched().await?;
         let (read, _) = input::read_items(tx, month, &known).await?;
         // Noted here, so that the commit's own matching doesn't say it a second time.
-        let failing = input::failing(&read).filter(|one| !known.failing.contains_key(one));
+        let failing = input::failing(&read).filter(|one| !known.failing.contains(one));
         let failing: BTreeSet<String> = failing.map(|one| one.to_string()).collect();
         if !failing.is_empty() {
             tx.bills_fail(now, &failing).await?;

@@ -2,13 +2,13 @@
 //! triggers of migration 0052 note in `bills_to_match` what each write touched. A note `waits` once
 //! it was looked at and can't be worked off yet, and a job looks at those again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use coffer_domain::ids::PlannedItemId;
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use crate::convert::{int, text, text_opt, time_opt};
+use crate::convert::{int, text, text_opt};
 use crate::{BillItemSaid, Store, StoreError, StoreTx};
 
 /// What is noted of the items, and of what couldn't be read.
@@ -18,8 +18,8 @@ pub struct BillsTouched {
     pub items: BTreeSet<PlannedItemId>,
     /// Those that a write touched since the last matching, or that the job looks at again.
     pub awake: BTreeSet<PlannedItemId>,
-    /// Since when matching each item fails, of those it does for.
-    pub failing: BTreeMap<PlannedItemId, Timestamp>,
+    /// Those that matching fails for, whether or not it can be read since when.
+    pub failing: BTreeSet<PlannedItemId>,
     /// The ids, as they are stored, of the payments that couldn't be read, and of the items whose
     /// id itself can't be.
     pub unreadable: BTreeSet<String>,
@@ -135,18 +135,18 @@ impl StoreTx {
     /// Backend failures.
     pub async fn bills_touched(&mut self) -> Result<BillsTouched, StoreError> {
         let rows = sqlx::query(
-            "SELECT item_id, coalesce(item_id, transaction_id) AS id, failing_since, waits \
-             FROM bills_to_match WHERE item_id NOTNULL OR failing_since NOTNULL",
+            "SELECT item_id, coalesce(item_id, transaction_id) AS id, \
+             failing_since NOTNULL AS is_failing, waits FROM bills_to_match WHERE item_id NOTNULL OR failing_since NOTNULL",
         )
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
         let mut touched = BillsTouched::default();
         for row in &rows {
-            let since = time_opt(row, "failing_since")?;
+            let is_failing = int(row, "is_failing")? != 0;
             let item = text_opt(row, "item_id")?.and_then(|item| item.parse().ok());
             let Some(item) = item else {
-                if since.is_some() {
+                if is_failing {
                     touched.unreadable.insert(text(row, "id")?);
                 }
                 continue;
@@ -155,8 +155,8 @@ impl StoreTx {
             if int(row, "waits")? == 0 {
                 touched.awake.insert(item);
             }
-            if let Some(since) = since {
-                touched.failing.insert(item, since);
+            if is_failing {
+                touched.failing.insert(item);
             }
         }
         Ok(touched)
@@ -253,20 +253,25 @@ impl StoreTx {
         failing: &BTreeSet<String>,
     ) -> Result<(), StoreError> {
         for id in failing {
-            // An id is an item's or a transaction's, and nothing else has it.
+            // An id is an item's or a transaction's, and nothing else has it. A time that can't be
+            // read says nothing of when it began, so that is now.
             for sql in [
                 "INSERT INTO bills_to_match (item_id, failing_since, waits) \
                  SELECT id, ?2, 1 FROM planned_items WHERE id = ?1 \
                  ON CONFLICT (item_id) DO UPDATE SET waits = 1, \
-                 failing_since = coalesce(failing_since, excluded.failing_since)",
+                 failing_since = iif(failing_since BETWEEN ?3 AND ?4, \
+                 failing_since, excluded.failing_since)",
                 "INSERT INTO bills_to_match (transaction_id, failing_since, waits) \
                  SELECT id, ?2, 1 FROM transactions WHERE id = ?1 \
                  ON CONFLICT (transaction_id) DO UPDATE SET waits = 1, \
-                 failing_since = coalesce(failing_since, excluded.failing_since)",
+                 failing_since = iif(failing_since BETWEEN ?3 AND ?4, \
+                 failing_since, excluded.failing_since)",
             ] {
                 sqlx::query(sql)
                     .bind(id)
                     .bind(now.as_millisecond())
+                    .bind(Timestamp::MIN.as_millisecond())
+                    .bind(Timestamp::MAX.as_millisecond())
                     .execute(&mut *self.tx)
                     .await
                     .map_err(StoreError::from_sqlx)?;

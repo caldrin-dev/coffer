@@ -90,7 +90,7 @@ impl StoredBills {
     ) -> Result<Self, LedgerError> {
         let touched = tx.bills_touched().await?;
         let (read, _) = input::read_items(tx, month, &touched).await?;
-        let plan = Plan::new(read, day, touched.failing.into_keys().collect());
+        let plan = Plan::new(read, day, touched.failing);
 
         let linked = plan.links.iter().map(|link| link.transaction);
         let linked = linked.filter(|one| !payments.rows.contains_key(one));

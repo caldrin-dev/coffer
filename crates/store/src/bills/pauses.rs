@@ -6,13 +6,14 @@ use std::collections::BTreeSet;
 
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::CalendarMonth;
+use jiff::Timestamp;
 use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
 use super::whole::list;
 use crate::changes::rows_changed;
 use crate::convert::{parsed, parsed_opt};
-use crate::{StoreError, StoreTx};
+use crate::{PlannedItemChanges, StoreError, StoreTx};
 
 /// One time an item was paused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,66 +41,71 @@ impl BillPauseRecord {
     }
 }
 
-/// That pauses are taken away for the time being, until [`StoreTx::put_pauses_back`].
+/// That paused items are taken up again for the time being, until [`StoreTx::put_pauses_back`].
 #[must_use]
 #[derive(Debug)]
-pub struct WithoutPauses {
+pub struct TakenUpToTry {
     /// What [`rows_changed`] said before.
     changed: i64,
 }
 
 impl StoreTx {
-    /// Takes away the pauses of those of `items` that are paused now, as if they never had been,
-    /// to see what a matching then makes of them. `None`, with nothing written, when none is.
+    /// Takes those of `items` that are paused now up again in `month`, the household's current one,
+    /// by the same writes as whoever does it for good, to see what a matching then makes of them:
+    /// the months of this pause and of those before aren't owed. `None`, with nothing written, when
+    /// none is paused.
+    ///
+    /// One whose pause can't be read stays paused, as nobody could take it up.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn without_pauses(
+    pub async fn take_up_to_try(
         &mut self,
         items: &BTreeSet<PlannedItemId>,
-    ) -> Result<Option<WithoutPauses>, StoreError> {
-        let items = list(items);
-        let is_any_paused: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM json_each(?) AS one \
-             JOIN planned_items AS item ON item.id = one.value WHERE item.active = 0)",
+        month: CalendarMonth,
+        now: Timestamp,
+    ) -> Result<Option<TakenUpToTry>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT item.id FROM json_each(?) AS one \
+             JOIN planned_items AS item ON item.id = one.value WHERE item.active = 0",
         )
-        .bind(&items)
-        .fetch_one(&mut *self.tx)
+        .bind(list(items))
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        if !is_any_paused {
+        if rows.is_empty() {
             return Ok(None);
         }
         let changed = rows_changed(&mut self.tx).await?;
-        self.savepoint("SAVEPOINT without_pauses").await?;
-        for sql in [
-            "DELETE FROM planned_item_pauses WHERE item_id IN (SELECT item.id \
-             FROM json_each(?) AS one JOIN planned_items AS item ON item.id = one.value \
-             WHERE item.active = 0)",
-            "UPDATE planned_items SET active = 1 \
-             WHERE active = 0 AND id IN (SELECT value FROM json_each(?))",
-        ] {
-            sqlx::query(sql)
-                .bind(&items)
-                .execute(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
+        self.savepoint("SAVEPOINT taken_up").await?;
+        for row in &rows {
+            let item: PlannedItemId = parsed(row, "id")?;
+            match self.end_bill_pause(item, month).await {
+                Ok(_) => {}
+                Err(error) if error.is_database_fault() => return Err(error),
+                Err(_) => continue,
+            }
+            let active = PlannedItemChanges {
+                active: Some(true),
+                ..PlannedItemChanges::default()
+            };
+            self.update_planned_item(item, active, now).await?;
         }
-        Ok(Some(WithoutPauses { changed }))
+        Ok(Some(TakenUpToTry { changed }))
     }
 
-    /// Takes back all that was written since the pauses were taken away, with that itself. None of
-    /// it counts as a change of this transaction's.
+    /// Pauses them again as they were, and takes back all that was written since. None of it counts
+    /// as a change of this transaction's.
     ///
     /// # Errors
     ///
     /// Backend failures. Nothing may then be committed.
-    pub async fn put_pauses_back(&mut self, without: WithoutPauses) -> Result<(), StoreError> {
-        self.savepoint("ROLLBACK TO without_pauses").await?;
-        self.savepoint("RELEASE without_pauses").await?;
+    pub async fn put_pauses_back(&mut self, taken_up: TakenUpToTry) -> Result<(), StoreError> {
+        self.savepoint("ROLLBACK TO taken_up").await?;
+        self.savepoint("RELEASE taken_up").await?;
         // SQLite goes on counting the rows of what is rolled back.
-        self.changed_before += rows_changed(&mut self.tx).await? - without.changed;
+        self.changed_before += rows_changed(&mut self.tx).await? - taken_up.changed;
         Ok(())
     }
 }

@@ -511,13 +511,13 @@ fn every_quiet_transaction_is_known() {
         ("auth/agent_tokens.rs", 1),
         ("auth/app_sessions.rs", 1),
         ("auth/sessions.rs", 1),
-        // An idempotency key reserved, and released.
-        ("http/idempotency.rs", 2),
+        // An idempotency key released.
+        ("http/idempotency.rs", 1),
     ];
     let known = known.map(|(file, count)| (file.to_owned(), count)).to_vec();
     assert_eq!(calls_of("src", "commit_quietly("), known);
-    // Its definition.
-    let store = [("changes.rs".to_owned(), 1)].to_vec();
+    // Its definition, and an idempotency key reserved.
+    let store = [("changes.rs".to_owned(), 1), ("writer.rs".to_owned(), 1)].to_vec();
     assert_eq!(calls_of("../store/src", "commit_quietly("), store);
     // What it ends with is the one way around it, which a read that wrote nothing takes too.
     let around: Vec<_> = calls_of("../store/src", "self.tx.commit()");

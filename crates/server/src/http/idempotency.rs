@@ -258,15 +258,8 @@ pub async fn reserve(
     let reserving = async move {
         let now = clock.now();
         let owner = owner(&actor);
-        let reservation = async {
-            let mut tx = store.begin_for_a_key(&actor, now).await?;
-            let reservation = tx.reserve_idempotency(owner, &key, hash, now).await?;
-            tx.commit_quietly(coffer_store::Quiet::IdempotencyKey)
-                .await?;
-            Ok::<_, coffer_store::StoreError>(reservation)
-        }
-        .await
-        .map_err(|err| Problem::from(AuthError::from(err)))?;
+        let reservation = store.reserve_key(&actor, owner, (&key, hash), now).await;
+        let reservation = reservation.map_err(|err| Problem::from(AuthError::from(err)))?;
         // Made only for a key that is this request's: dropping it releases the key.
         let held = || HeldKey {
             store,

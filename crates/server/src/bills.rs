@@ -254,7 +254,7 @@ impl Household {
         // nothing.
         let all = is_linked_one
             || !failing.is_disjoint(&touched.awake)
-            || touched.failing.keys().any(|item| !failing.contains(item));
+            || !touched.failing.is_subset(&failing);
         let of = whole(&self.read).filter(|one| all || touched.awake.contains(&one.item.id));
         let first = of.map(|bills| bills.item.owed_from).min();
         Ok(first.map(|day| day.saturating_sub(Span::new().days(SAME_AMOUNT_DAYS))))
