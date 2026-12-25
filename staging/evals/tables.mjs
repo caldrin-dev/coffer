@@ -13,6 +13,7 @@ const execFile = promisify(execFileCallback);
 // What coffer writes down for itself, with why it isn't a change to the household.
 const BOOKKEEPING = {
   audit_events: 'the audit log itself, which is judged event by event',
+  household_changes: 'a count of the writes, which moves with any other row here and says nothing of its own',
 };
 const BOOKKEEPING_COLUMNS = {
   // Every request moves it, a read included.

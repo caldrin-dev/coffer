@@ -68,7 +68,13 @@ fn what_the_tools_say_and_review() {
 /// Every operation that isn't a `GET`: a new one is in the table these tests walk.
 #[test]
 fn every_write() {
-    passes_but("grants::areas::", &["tool_lists::"]);
+    passes_but("grants::areas::", &["tool_lists::", "areas::state::"]);
+}
+
+/// The phone app's state against every operation: each write moves it, and every read is asked.
+#[test]
+fn the_state_of_every_write_and_read() {
+    passes("grants::areas::state::");
 }
 
 /// Listing the tools for each kind of token. Left out are the tests that then call every tool

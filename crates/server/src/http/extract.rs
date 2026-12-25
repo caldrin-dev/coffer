@@ -7,14 +7,16 @@
 //! check it themselves only where it didn't.
 
 use axum::extract::FromRequestParts;
-use axum::http::HeaderMap;
 use axum::http::header::{AUTHORIZATION, COOKIE};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, Method};
 use coffer_domain::identity::Actor;
 
 use super::AppState;
+use super::api::TagSlot;
 use super::problem::Problem;
 use crate::auth::COOKIE_NAME;
+use crate::household_state::Moment;
 use crate::secrets::is_app_token;
 
 /// The member behind an `Authorization: Bearer coffer_…` header.
@@ -40,12 +42,48 @@ impl FromRequestParts<AppState> for ApiActor {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        match parts.extensions.get::<CheckedToken>() {
-            Some(CheckedToken(checked)) => checked.clone(),
-            None => token_actor(&parts.headers, state).await,
+        let actor = if let Some(CheckedToken(checked)) = parts.extensions.get() {
+            checked.clone()
+        } else {
+            if let Some(before) = state_before(&parts.method, &parts.headers, state).await {
+                parts.extensions.insert(before);
+            }
+            token_actor(&parts.headers, state).await
+        }?;
+        let slot = parts.extensions.get::<TagSlot>();
+        if let (Some(slot), Some(StateBefore(moment))) = (slot, parts.extensions.get()) {
+            slot.fill(&state.household_state, &actor, moment.clone());
         }
-        .map(Self)
+        Ok(Self(actor))
     }
+}
+
+/// The household's state from before the request's token was looked up, among its extensions.
+#[derive(Debug, Clone)]
+pub(super) struct StateBefore(Moment);
+
+/// The household's state now, for the phone app's `GET` or `HEAD`: whoever looks the token up
+/// asks for it first. An answer made with a role that changes meanwhile, or that waited for its
+/// places, must not get the state from after the change.
+pub(super) async fn state_before(
+    method: &Method,
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Option<StateBefore> {
+    if !matches!(*method, Method::GET | Method::HEAD) || !from_the_app(headers) {
+        return None;
+    }
+    let moment = state.household_state.moment().await;
+    let moment = moment.inspect_err(|error| {
+        tracing::warn!(error = ?error, "an answer goes without its state");
+    });
+    moment.ok().map(StateBefore)
+}
+
+/// Whether a request with `headers` comes from the phone app, by how its token is written: a
+/// token that ended or was never given counts too.
+pub(super) fn from_the_app(headers: &HeaderMap) -> bool {
+    bearer_token(headers).is_some_and(is_app_token)
 }
 
 impl FromRequestParts<AppState> for PageActor {

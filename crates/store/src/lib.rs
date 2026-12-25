@@ -9,6 +9,7 @@ mod balances;
 mod bills;
 mod busy;
 mod categories;
+mod changes;
 mod connections;
 mod convert;
 mod covers;
@@ -84,6 +85,7 @@ pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,
 };
+pub use changes::{HouseholdChanges, Quiet};
 pub use connections::{
     ConnectionRecord, ConnectionStatus, ConnectionStatusChange, NewConnection,
     UnknownConnectionStatus,
@@ -185,6 +187,8 @@ pub struct StoreTx {
     pub(crate) tx: OpenTx,
     writer: Writer,
     matcher: Matcher,
+    /// What [`changes::rows_changed`] said when it began.
+    changed_before: i64,
 }
 
 impl Store {
@@ -310,12 +314,7 @@ impl Store {
         let tx = OpenTx::new(connection, Some(turn))
             .begin_with("BEGIN IMMEDIATE")
             .await?;
-        let matcher = Arc::clone(&self.matcher);
-        Ok(StoreTx {
-            tx,
-            writer,
-            matcher,
-        })
+        StoreTx::begun(tx, writer, Arc::clone(&self.matcher)).await
     }
 
     /// Run the fixed statement `sql` with one bound text value while CHECK constraints are
@@ -654,19 +653,6 @@ impl Store {
         .await
         .map_err(StoreError::from_sqlx)?;
         Ok(())
-    }
-}
-
-impl StoreTx {
-    /// Commit the transaction, once the bills and payments it touched are matched
-    /// ([`Store::match_bills_with`]).
-    ///
-    /// # Errors
-    ///
-    /// Fails if the database rejects the commit, or half a matching can't be taken back.
-    pub async fn commit(mut self) -> Result<(), StoreError> {
-        self.match_bills().await?;
-        self.tx.commit().await
     }
 }
 

@@ -67,7 +67,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
-  transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
+  the number that moves with every write and the commits that move it (`changes.rs`: `StoreTx::commit` counts
+  by itself, `commit_quietly` says why not), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
@@ -106,7 +107,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   credential and so many reports for all; `http/places.rs` takes them by the route's class, before the handler, and work
   that starts a task takes them along); `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
-  (the household's zone and day, read from its settings at each asking); `auth` (passkey
+  (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the phone app's answers are
+  tagged with: the number of changes, the household's day, who asks and a key made at each start); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
   username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
   a passkey approving the phone app, with the one address its code goes to),
@@ -123,7 +125,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
-  arguments read from the OpenAPI document), `api/explain.rs` (why a request was refused, from the
+  arguments read from the OpenAPI document), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
@@ -361,7 +363,7 @@ a throwaway server and seed. What holds it together:
 ## Conventions
 
 - Ids are UUIDv7 newtypes from `coffer_domain::ids`.
-- Time comes from a `Clock`; never call `Timestamp::now()` outside `SystemClock`. A `Clock` hands out whole milliseconds, what the store keeps, so a save never answers with a time a later read shows differently; don't read back to round.
+- Time comes from a `Clock`; never call `Timestamp::now()` outside `SystemClock`. Its `times_back` tells the app's tags that the clock was put right while an answer was made. A `Clock` hands out whole milliseconds, what the store keeps, so a save never answers with a time a later read shows differently; don't read back to round.
 - A day is the household's day, from `household_time::HouseholdTime`, read when it is
   asked for. Never keep the zone or read `Config::default_timezone` for one: an admin
   can change it while the server runs (spec §8.7). A writer whose change depends on the
@@ -410,6 +412,13 @@ a throwaway server and seed. What holds it together:
   provider text passes through `sanitize_provider_message` before it is
   stored or shown. Provider credentials exist in clear only in memory, and
   never in the database, a log, an error, the audit log or a response.
+- **Every write moves the household's state, and the phone app shows what it kept while the state stands.**
+  `StoreTx::commit` does it by itself. `commit_quietly` is only for what no tagged answer shows, and
+  `tests/it/grants/state.rs` lists each. Only the app's answers are tagged, never an agent's, whose headers must
+  not tell that something is hidden from it; `getChanges` answers a token only if it sees every account at `transactions`. A `GET` added with `ApiRouter::op` carries the state, so its answer depends
+  only on what is stored, the configuration and the household's day. One that follows the time of day, shows a last
+  use, reads something kept in memory or refuses the app is added with `op_untagged`. `tests/it/grants/areas/state.rs` walks both,
+  but can't see what is only in memory.
 - Every route says its class, what kind of request it takes (`http/routes.rs`, the request
   limits design §7): pages with `get` and `post` there, one class for each method, the API with
   one `op` for each operation; a tool has its operation's. A clippy lint (`clippy.toml`,

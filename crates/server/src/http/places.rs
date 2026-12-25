@@ -17,7 +17,7 @@ use coffer_domain::identity::{Actor, Via};
 use http_body::{Frame, SizeHint};
 use tokio::time::Instant;
 
-use super::extract::{CheckedSession, CheckedToken, session_actor, token_actor};
+use super::extract::{CheckedSession, CheckedToken, session_actor, state_before, token_actor};
 use super::late_body::Lateness;
 use super::pages::{PageError, in_api};
 use super::problem::{Outcome, Problem, ProblemCode};
@@ -55,6 +55,10 @@ pub(super) async fn take(
     }
     let by_token = in_api(request.uri());
     let checked = if by_token {
+        // First, so that nothing that changes from here on is missing from it.
+        if let Some(before) = state_before(request.method(), request.headers(), &state).await {
+            request.extensions_mut().insert(before);
+        }
         token_actor(request.headers(), &state).await
     } else {
         session_actor(request.headers(), &state).await
