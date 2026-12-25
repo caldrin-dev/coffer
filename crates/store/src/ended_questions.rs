@@ -56,6 +56,16 @@ pub struct EndedQuestion {
 }
 
 impl EndedQuestion {
+    /// Whether the two hold the very records that they held when it was open.
+    #[must_use]
+    pub fn is_as_it_was(&self, one: &TransactionRecord, other: &TransactionRecord) -> bool {
+        let holds = |side: &EndedSide, of: &TransactionRecord| {
+            side.records == of.sources.iter().map(|its| its.id).collect()
+        };
+        let [a, b] = &self.sides;
+        (holds(a, one) && holds(b, other)) || (holds(a, other) && holds(b, one))
+    }
+
     /// Whether all that it was about is in these two now, each side in one of them: an answer
     /// about the two answers it.
     fn is_between(&self, one: TransactionId, other: TransactionId) -> bool {

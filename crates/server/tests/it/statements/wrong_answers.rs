@@ -147,6 +147,36 @@ async fn an_older_file_shared_last_shows_its_line_until_it_is_undone() {
     assert_eq!(world.spent(account).await, 1_440);
 }
 
+/// The same purchases, and a bakery's line that comes and goes in between: the question that the
+/// person can answer once the 12.00 is out is still there.
+#[tokio::test]
+async fn a_question_that_waits_for_a_line_to_leave_outlives_a_wrong_merge() {
+    let bakery = "2026-11-20,2026-11-21,BAKERY,,Bought,30.00,Ada";
+    let world = world().await;
+    let (_, account) = world.first(&[STORE, THIRTEEN]).await;
+    let twelve = world.only(account, 1_200).await;
+    let thirteen = world.only(account, 1_320).await;
+    world.land(&[FOURTEEN], account).await;
+    let fourteen = world.only(account, 1_400).await;
+    world.merge(thirteen, fourteen).await;
+    world.land(&[TIPPED], account).await;
+    world.merge(twelve, world.only(account, 1_440).await).await;
+    world.land(&[FOURTEEN, bakery], account).await;
+    assert!(world.asks(twelve, thirteen).await, "before");
+    world.two_by_a_file(twelve, thirteen).await;
+
+    world.merge(twelve, world.only(account, 3_000).await).await;
+    assert!(!world.asks(twelve, thirteen).await, "one file lists both");
+    let held = world.one(twelve).await;
+    let mut lines = held.sources.iter();
+    let line = lines.find(|line| line.fields.amount_minor == -3_000);
+    world.part(twelve, line.unwrap().id).await;
+
+    assert!(world.asks(twelve, thirteen).await, "nobody answered it");
+    world.take_out_twelve(account, twelve).await;
+    world.merge(thirteen, twelve).await;
+}
+
 /// 12.00 and 13.20 came in one file. 13.20 became 14.00, and then 14.40, which the person merges
 /// with the 12.00. Coffer goes on asking whether 14.00 and 14.40 are one. They are, but the first
 /// file lists both as they were before, so a merge waits until the 12.00 is taken out.

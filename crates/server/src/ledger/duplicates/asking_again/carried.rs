@@ -323,10 +323,13 @@ impl Looking {
             if let Some(before) = question.before
                 && (is_open || goes)
             {
-                // Who answers that the two are one has to be able to merge them.
+                // Who answers that the two are one has to be able to merge them, but one that was
+                // open although they couldn't is open again if both are as they were.
                 let about = if is_open { left } else { taken };
                 let (its, others) = (&about.sources, &other.sources);
-                if reported_as_two(tx, its, others, &[], Question::Asked).await? {
+                if !before.is_as_it_was(about, other)
+                    && reported_as_two(tx, its, others, &[], Question::Asked).await?
+                {
                     continue;
                 }
                 carried.again.push(before.id);
