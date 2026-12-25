@@ -1,0 +1,35 @@
+//! Who bought, and whose an account is.
+
+use super::Row;
+
+pub(super) const WORDS: &[Row] = &[
+    ("set_buyer", "Who a bank's name is.", ""),
+    (
+        "set_buyer.candidate",
+        "The `id` of a name, as `listBuyers` or `getNeedsALook` gave it. It says which name, and \
+         whether the answer is for one account or for the household.",
+        "The `id` of one of the name's `candidates`.",
+    ),
+    (
+        "set_account_holders",
+        "Whose an account is: `members`, or `periods`.",
+        "Send `members`, or `periods`.",
+    ),
+    (
+        "set_account_holders.account_id",
+        "The account's id. UUIDv7",
+        "",
+    ),
+    (
+        "set_account_holders.from",
+        "The first day it is theirs (ISO 8601), which leaves every earlier day as it was. Left \
+         out, it always was theirs, whatever was said before.",
+        "The first day it is theirs, which leaves every earlier day as it was. Left out, it \
+         always was theirs, whatever was said before.",
+    ),
+    (
+        "set_account_holders.was",
+        "The account's `holders` as you read them.",
+        "The account's `holders`, as `get_account` has them.",
+    ),
+];

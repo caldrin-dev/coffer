@@ -653,7 +653,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 Some banks name who bought: a card statement may say "ADA B". `GET /api/v1/needs-a-look` lists each
 name nobody has said anything of as a `buyer_unknown`, and `GET /api/v1/buyers` lists every name on
 the purchases the token reads at `transactions`, with what was said of it (`unlinked=true` and
-`by=agents` narrow it). MCP has no tool for the answers yet: they are API calls.
+`by=agents` narrow it). Over MCP, `get_needs_a_look` has the names nobody
+answered, `set_buyer` answers one, and `set_account_holders` says whose an account is. No tool lists the names
+that have an answer: that is `GET /api/v1/buyers` alone.
 
 An answer is for one place, a **candidate**: one account, or with `account` `null` the household.
 It holds for past and later purchases, and an account's own answer comes before the household's.
@@ -1345,8 +1347,8 @@ text. Its
 description is its own, shorter than the operation's. It has no output schema: what each field means is in `GET /api/v1/openapi.json`. Everything
 above about money, `status`, cautions and blockers applies word for word.
 
-**Three tools answer a short view unless asked otherwise.** `list_transactions`,
-`list_review_queue` and `review_transactions` answer `view=compact`; give `view: "full"` for all of
+**Four tools answer a short view unless asked otherwise.** `list_transactions`,
+`list_review_queue`, `review_transactions` and [`list_bills`](#what-became-of-each-bill) answer `view=compact`; give `view: "full"` for all of
 it. `GET /api/v1/transactions` and `POST /api/v1/transactions/batch` take the same `view` as a
 query parameter, `full` when left out. A compact page leaves out what filing a transaction doesn't
 need, and any field that is false, `null` or empty; it has the texts of `orders` alone, and
@@ -1390,6 +1392,10 @@ Ask for about 100 rows at most: a client may cut a longer answer before the mode
 | `create_category_group`, `update_category_group` | `POST /api/v1/category-groups`, `PATCH /api/v1/category-groups/{group_id}` | `write`, `all` at `write` for a token with grants, and the `categories` area |
 | `create_plan_item`, `update_plan_item` | `POST /api/v1/plan-items`, `PATCH /api/v1/plan-items/{item_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `list_bills` | `GET /api/v1/bills` | `read`, and `all` at `transactions` |
+| `answer_bills`, `undo_bill_answer` | `PUT /api/v1/plan-items/{item_id}/bills`, `DELETE /api/v1/plan-items/{item_id}/bills/{due_on}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `set_buyer` | `PUT /api/v1/buyers` | `write` on the account, or for the household `all` at `write`, and the `buyers` area |
+| `set_account_holders` | `PUT /api/v1/accounts/{account_id}/holders` | `write` on the account, and the `buyers` area |
 | `create_cover`, `remove_cover` | `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_future_settings` | `PATCH /api/v1/future/settings` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `set_account_balance`, `remove_account_balance` | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` | `write` on the account, and the `balances` area |
@@ -1451,7 +1457,8 @@ that others have words counted: try again after `retry_after` seconds.
 
 `GET /api/v1/bills` lists each date of each bill with its `state` (`to_come`, `open`, `paid` or `skipped`), what is `left`, the
 `payments` linked to it and the last word somebody gave on it. `?state=open` is what still waits for a payment or an answer; `item`, `from` and `to`
-narrow it further. There is no tool for it yet, only the API.
+narrow it further. Over MCP it is `list_bills`. `view=compact`, the tool's default, answers the same bills without what is false,
+`null`, 0 or empty, and without `category` and who linked each payment: `left_out` says so.
 
 - `may_be_paid_by` has up to 5 payments that may be an open bill's, each with `why` coffer didn't link it, such as `no_name` or
   `amount_differs`. `left` is what of its `amount` is linked to no bill. Their texts are what banks and shops wrote, or what somebody typed when
@@ -1468,6 +1475,11 @@ The forecast still goes by its own reading of the payments and by the months set
 other way round. Don't settle a month only to make the two agree.
 
 #### Saying what became of a bill
+
+**Which tool.** `answer_bills` links the payment that paid a bill, says that one isn't the item's, answers for one date, and says that the item ended,
+is paid elsewhere or costs another amount. `settle_plan_item` marks a whole month `paid` or `skipped`, and until the forecast reads these answers it is
+the one that frees the money of a bill coffer can't see paid. It gives the month's bills that same answer here, and `unsettle_plan_item` takes both
+back. `undo_bill_answer` takes back what agents said of one date, and leaves the month settled. `still_owed` takes the settlement back too.
 
 `PUT /api/v1/plan-items/{item_id}/bills` says what became of one item's bills, all that you send or none of it. Send the item's `revision` from
 `GET /api/v1/bills?item=<item>`:
@@ -1548,7 +1560,7 @@ nothing is created.
 scope, [areas](#areas) or [account grants](#account-grants) would refuse its every call: a
 `read` token sees no writing tool, and one limited to some accounts sees neither the forecast nor
 the other tools that need `all`. A tool that would answer with less, or with an empty list, is
-shown. So are the `review` and `balances` tools that change one account's data, to a token that
+shown. So are the `review`, `balances` and `buyers` tools that change one account's data, to a token that
 holds the area but can write no account yet. Linking and unlinking a transfer write both its
 accounts, so those two tools need `write` on two. Leaving a tool out protects nothing: calling it anyway is refused as the
 API refuses it, and arguments that can't be read get that refusal too, since the agent never saw
@@ -1636,6 +1648,33 @@ The plan (the `plan` area). A planned amount is positive, and `direction` says w
     "amount": {"minor_units": 100, "currency": "USD"}, "idempotency_key": "cover-games"}},
   {"name": "remove_cover", "arguments": {"cover_id": "<cover id>"}},
   {"name": "set_future_settings", "arguments": {"growth_bp": 400, "include_house": true}}
+]
+```
+
+What became of a bill (the `plan` area too). The payment paid it, and a part was all of it. The
+`revision` is the item's in `list_bills`, and the second call takes back what the first said:
+
+```json
+[
+  {"name": "answer_bills", "arguments": {
+    "item_id": "<item of the bill>", "revision": "<the item's revision>",
+    "paid_by": [{"due_on": "2027-01-20", "transaction": "<transaction id>"}],
+    "answers": [{"due_on": "2027-01-20", "said": "paid_in_full"}]}},
+  {"name": "undo_bill_answer", "arguments": {
+    "item_id": "<item of the bill>", "due_on": "2027-01-20"}}
+]
+```
+
+Who bought (the `buyers` area). `candidate` is the `id` of one of a `buyer_unknown`'s `candidates` in
+`get_needs_a_look`, and `was` is what you read, `null` or `[]` when nobody said anything:
+
+```json
+[
+  {"name": "set_buyer", "arguments": {
+    "candidate": "<the name's candidate>", "is": {"member": "<member id>"}, "was": null}},
+  {"name": "set_account_holders", "arguments": {
+    "account_id": "<the card's id>", "members": ["<member id>"], "from": "2026-10-01",
+    "was": []}}
 ]
 ```
 

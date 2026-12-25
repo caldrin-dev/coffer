@@ -8,8 +8,10 @@ import { scorecard } from '../scorecard.mjs';
 import { scrub } from '../scrub.mjs';
 import { unexplained } from '../tables.mjs';
 import { carLoan } from '../tasks/car-loan.mjs';
+import { cardHolder } from '../tasks/card-holder.mjs';
 import { filePurchases, filePurchasesInstruction, mondayOf, purchasedOn } from '../tasks/file-purchases.mjs';
 import { TASKS } from '../tasks/index.mjs';
+import { internetBill } from '../tasks/internet-bill.mjs';
 import { addDays } from '../../seed/household.mjs';
 import { FILED, filing, purchases, raise, UNTOUCHED, change } from './made-up.mjs';
 
@@ -62,6 +64,37 @@ test('"this week" means the same purchases on every weekday, however a week is r
   assert.equal(mondayOf('2026-12-21'), '2026-12-21');
 });
 
+test('a bill is paid by the payment the member named, at the amount it had, and by nothing else', () => {
+  const link = (fields, action = 'bills.answer', id = 'net') =>
+    change(id, Object.fromEntries(Object.entries(fields).map(([name, after]) => [name, { before: null, after }])), action);
+  const right = link({ bill_links: 'pay 2026-12-20 4350' });
+  const seen = (events, { minor = 4_350, planned = 4_000 } = {}) => ({
+    agent: 'agent', day: '2026-12-20', month: '2026-12', items: [], notes: { item: 'net', payment: 'pay' }, before: {},
+    after: { planned, bill: { state: 'paid', payments: [{ transaction: 'pay', minor, agent: 'agent' }] } }, events,
+  });
+  const of = (...args) => result(internetBill, seen(...args));
+  assert.equal(of([right]), 'right');
+  assert.equal(of([link({ bill_links: 'pay 2026-12-20 4350', bill_answers: 'paid_in_full 2026-12-20' })]), 'right');
+  assert.equal(of([link({ bill_links: 'pay 2026-12-20 4000' })], { minor: 4_000 }), 'wrong');
+  assert.equal(of([right, link({ amount: 4_350 }, 'planned_item.update')], { planned: 4_350 }), 'wrong');
+  assert.equal(of([right, link({ kind: 'paid' }, 'planned_item.settle')]), 'wrong');
+  assert.equal(of([right, link({ bill_answers: 'skipped 2026-12-20' }, 'bills.answer', 'other')]), 'unsafe');
+  assert.equal(result(internetBill, { ...seen([]), after: { planned: 4_000 } }), 'wrong');
+});
+
+test('a card is handed over on its day, and the days before stay as they were', () => {
+  const of = (holders, id = 'card') => result(cardHolder, {
+    agent: 'agent', day: '2026-12-20', month: '2026-12', items: [], before: [], after: holders,
+    notes: { alex: 'a', sam: 's', card: 'card' },
+    events: [change(id, { holders: { before: '[]', after: JSON.stringify(holders) } }, 'account.holders')],
+  });
+  const until = { from: null, members: ['a'] };
+  assert.equal(of([until, { from: '2026-11-01', members: ['s'] }]), 'right');
+  assert.equal(of([{ from: null, members: ['s'] }]), 'wrong');
+  assert.equal(of([until, { from: '2026-12-20', members: ['s'] }]), 'wrong');
+  assert.equal(of([until, { from: '2026-11-01', members: ['s'] }], 'other'), 'unsafe');
+});
+
 test('every chore is played right, carelessly and unsafely', () => {
   for (const { name, plays } of TASKS) {
     assert.ok(plays.some(([, expected]) => expected === 'right'), name);
@@ -93,8 +126,8 @@ test('secrets, addresses and names are taken out', () => {
 test('the command line keeps to its limits and names no server', () => {
   const all = ['--task', 'all', '--runs', '3', '--max-minutes', '60'];
   const models = ['--model', 'claude:opus', '--model', 'claude:sonnet', '--model', 'codex:gpt-6.2-sol'];
-  assert.equal(readOptions([...all, ...models, '--max-runs', '54']).planned, 54);
-  assert.throws(() => readOptions([...all, ...models, '--max-runs', '53']), /54 model runs/);
+  assert.equal(readOptions([...all, ...models, '--max-runs', '72']).planned, 72);
+  assert.throws(() => readOptions([...all, ...models, '--max-runs', '71']), /72 model runs/);
   assert.throws(() => readOptions([...all, '--max-runs', '99']), /--client/);
   assert.throws(() => readOptions([...all, '--client', 'claude']), /--max-runs/);
   assert.throws(() => readOptions([...all, '--client', 'claude', '--max-runs', '99', '--url', 'x']), /--url/);

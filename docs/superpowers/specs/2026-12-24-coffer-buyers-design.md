@@ -222,7 +222,8 @@ and unassigned characters. An agent always asks about a name with one. A letter 
 Names never reach a log, an error or a URL. Each change is audited, before and after: `buyer.set`, `account.holders`.
 
 **Tools:** two new ones, `set_buyer` and `set_account_holders`. Their 1,500 characters (estimated) are taken out of
-existing descriptions, so the limit of 95,000 stays.
+existing descriptions, so the limit of 95,000 stays. Built. A name's `id` comes from
+`get_needs_a_look`, and an account's `holders` from `get_account`. No tool lists the names that have an answer already.
 
 **App and pages:** a purchase says "Bought by Ada" and why; its choice offers "Automatic (Ada)", "Nobody" and each
 member. An unknown name asks "Who is ADA B?", with the members, "Someone else" and "Not now". An account asks "Whose is

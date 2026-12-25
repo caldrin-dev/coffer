@@ -2,6 +2,7 @@
 //! `schemas.rs`, what reviewing through them does in `review.rs`, what a wrong call is told
 //! in `mistakes.rs`, and the words a model works from in `guide.rs`.
 
+mod bills;
 mod covers;
 mod guide;
 mod mistakes;
@@ -590,6 +591,7 @@ async fn every_tool_answers_as_its_operation_does() {
     let mut cases = cases(&household);
     cases.extend(covers::cover_cases(&household).await);
     cases.extend(pairs::pair_cases(&household).await);
+    cases.extend(bills::bill_cases(&household).await);
     let covered: BTreeSet<String> = cases.iter().map(|case| case.tool.to_owned()).collect();
     assert_eq!(
         covered,
@@ -619,6 +621,10 @@ async fn every_tool_answers_as_its_operation_does() {
             }
             let mut over_the_api = as_answer(status, body);
             let mut answer = answer;
+            if bills::ANSWER_WITH_PLACES.contains(&case.tool) {
+                over_the_api = bills::without_places(over_the_api);
+                answer = bills::without_places(answer);
+            }
             if case.tool.starts_with("create_") || case.tool == "request_sync" {
                 over_the_api = without_identity(over_the_api);
                 answer = without_identity(answer);

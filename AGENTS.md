@@ -131,9 +131,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   class, request extractors, problem bodies, `outcome.rs`, what a failed request says became of its change
   (`not_started` only by name, `unknown` on every other 5xx of a write), idempotency keys, `late_body.rs`, the time a request's body has to
   arrive, `api/` JSON v1 (`transactions/compact.rs`, the short
-  `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
+  `view` of a page of transactions and of a batch, and `bills/compact.rs`, that of the bills, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
-  then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
+  then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs`, `plan.rs`, `bills.rs` (what became of bills, the listing too) and `buyers.rs`, with what creates share in
   `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document, which `schema/shorter.rs` writes in fewer characters without changing what it
@@ -171,7 +171,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
   `buyers` (says which member a bank's name for a buyer is and whose an account is, and alone whose word stands there: a member's
   over an agent's, and one for the household in every account; its `listed.rs` lists the names, with their opaque ids; the API
-  calls it, no page or tool yet),
+  and two tools call it, no page yet),
   `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its `changing.rs` the one way a plan changes, by a patch or by what is said of bills, its
   `pauses.rs` writes the pause a change of `active` begins or ends),

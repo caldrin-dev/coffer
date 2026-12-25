@@ -157,7 +157,10 @@ async fn buyer_writes(
     let name = Some("CLEO");
     world.imported_by(connection, account, "Cards", name).await;
     let (_, listed) = world.get("/api/v1/buyers", full).await;
-    let candidate = &listed["items"][0]["id"];
+    // The account's own place: an answer for the household takes every account.
+    let mut places = listed["items"].as_array().unwrap().iter();
+    let place = places.find(|place| place["account"] == json!(account));
+    let candidate = &place.unwrap()["id"];
     let is_none = json!({"candidate": candidate, "is": "not_a_member", "was": null});
     let holders = json!({"members": [world.alice.member], "was": []});
     vec![
