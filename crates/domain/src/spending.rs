@@ -17,11 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::forecast::{ForecastError, money};
 use crate::fx::RateBook;
-use crate::ids::{CategoryGroupId, CategoryId, MemberId, TransactionId};
+use crate::ids::{BuyerLinkId, CategoryGroupId, CategoryId, MemberId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::CalendarMonth;
 use crate::plan_report::{ReportCaution, rate_cautions};
-use crate::transactions::CategoryKind;
+use crate::transactions::{Buyer, CategoryKind};
 use crate::transfer_rate::CrossCurrencyLink;
 
 /// What a line stands for.
@@ -79,7 +79,8 @@ pub struct SpendingSplit {
     /// The payee members see.
     pub payee: Option<String>,
     pub description: String,
-    pub assignee: Option<(MemberId, String)>,
+    /// The person shown (`docs/superpowers/specs/2026-12-24-coffer-buyers-design.md` §2).
+    pub person: SpendingPerson,
     /// Linked to a goal.
     pub for_goal: bool,
     /// What counts of the split, negative for money out.
@@ -91,6 +92,17 @@ pub struct SpendingSplit {
     /// The magnitude by which a possible duplicate, such as a refund, lowers what `net_minor`
     /// comes to for its kind.
     pub possible_duplicate_lowering_minor: i64,
+}
+
+/// Whose spending a split is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpendingPerson {
+    Nobody,
+    /// A member and their name.
+    Member(MemberId, String),
+    /// Somebody said that the bank's name for the buyer is no member's: what they said, and the
+    /// name. Each such answer has a line of its own.
+    NotAMember(BuyerLinkId, Buyer),
 }
 
 /// Posted splits in `expense` and `income` categories, linked to no goal, on accounts that
@@ -211,10 +223,13 @@ pub enum SpendingTextFrom {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SpendingLine {
     /// The category, group or member id, or the payee's text in lower case; `null` for what
-    /// is assigned to nobody.
+    /// shows nobody.
     pub key: Option<String>,
-    /// `null` for what is assigned to nobody. A payee's is its most recent spelling.
+    /// `null` for what shows nobody. A payee's is its most recent spelling.
     pub name: Option<String>,
+    /// On an `assignee` line: `name` is a bank's name for a buyer that somebody said is no
+    /// member's, and `key` is that answer's id, not a member's. Two such answers are two lines.
+    pub not_a_member: bool,
     /// Set on `payee` lines only.
     pub from: Option<SpendingTextFrom>,
     pub amount: Money,
@@ -324,6 +339,7 @@ struct Line<'a> {
     name: Option<&'a str>,
     /// The day and transaction of `name`, so a payee takes its latest spelling.
     named_at: Option<(Date, TransactionId)>,
+    not_a_member: bool,
     sums: Sums,
 }
 
@@ -410,6 +426,8 @@ fn add_split<'a>(
         line.name = name;
         line.named_at = at;
     }
+    line.not_a_member =
+        by == SpendingBy::Assignee && matches!(split.person, SpendingPerson::NotAMember(..));
     line.sums.all.add(&amounts);
     line.sums.months.entry(month).or_default().add(&amounts);
     Ok(())
@@ -434,9 +452,12 @@ fn line_of(by: SpendingBy, split: &SpendingSplit) -> (LineKey, Option<&str>) {
             let text = text.trim();
             ((Some(from), Some(text.to_lowercase())), Some(text))
         }
-        SpendingBy::Assignee => match &split.assignee {
-            Some((member, name)) => ((None, Some(member.to_string())), Some(name)),
-            None => ((None, None), None),
+        SpendingBy::Assignee => match &split.person {
+            SpendingPerson::Member(member, name) => ((None, Some(member.to_string())), Some(name)),
+            SpendingPerson::NotAMember(link, name) => {
+                ((None, Some(link.to_string())), Some(name.as_str()))
+            }
+            SpendingPerson::Nobody => ((None, None), None),
         },
     }
 }
@@ -514,6 +535,7 @@ fn list(
                 Ok(SpendingLine {
                     key,
                     name: line.name.map(str::to_owned),
+                    not_a_member: line.not_a_member,
                     from,
                     amount: sums.amount,
                     count: sums.count,

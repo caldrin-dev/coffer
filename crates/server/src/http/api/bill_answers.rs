@@ -42,8 +42,8 @@ pub struct BillPath {
     description = "Says what became of one item's bills, all that is sent or none of it: 1 to 500 \
                    things. coffer then matches the payments again. The answer is the item with its \
                    new `revision`, its bills of the dates you named and every other bill, of \
-                   another item too, whose state or payments this changed, each as `listBills` \
-                   shows it. So look at `item` of each: a payment that coffer took for another \
+                   another item too, whose state, payments, amount or `held` this changed, each \
+                   as `listBills` shows it, but none that `ended_on` took away. So look at `item` of each: a payment that coffer took for another \
                    item's bill leaves that one owed.\n\n\
                    `still_owed` is a 409 `conflict` when the payment that closed the bill pays the \
                    item's bills of other dates too: `detail` names those dates and what to do. \

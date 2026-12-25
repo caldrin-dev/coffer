@@ -97,7 +97,7 @@ async fn a_correction_merged_keeps_splits_categories_reviews_and_links() {
         splits: Some(vec![part(food, -700), part(home, -500)]),
         payee: Patch::Set("The corner shop".into()),
         notes: Patch::Set("for the party".into()),
-        assignee: Patch::Set(world.alice.member),
+        assignee: Patch::Set(world.alice.member.into()),
         review: Some(ReviewStatus::Reviewed),
         ..TransactionPatch::default()
     };

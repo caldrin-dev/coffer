@@ -61,7 +61,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
   `orders`, the orders a purchase paid for: `address.rs` what an order's text
-  may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
+  may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps;
+  `buyers`, who bought a purchase: what a bank's name was said to be, the person shown (`person_shown`, which the
+  store's SQL is tested against) and, in `buyers/holders.rs`, whose an account is over time. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/whose.rs` whose word stands, the one place every write that a member's word can be in the way of asks, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
@@ -85,6 +87,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
   `sources.rs`, the one place a record gets another transaction, puts it, and `delete_source` there
   hands a hold's to the record its caller says replaced it),
+  who bought (`buyers.rs`: what people said the banks' names are, account holders, and `person_shown!`, **the only SQL that
+  says who a purchase is shown to be by**: the listing, its filter, counts and spending by person all take it, and nothing
+  that writes a transaction reads it but rules, which leave a linked buyer alone),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
@@ -160,6 +165,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
+  `buyers` (says which member a bank's name for a buyer is and whose an account is, by a person only: nothing in the API or
+  the pages calls it yet),
   `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its `changing.rs` the one way a plan changes, by a patch or by what is said of bills, its
   `pauses.rs` writes the pause a change of `active` begins or ends),
@@ -183,7 +190,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transactions and their splits (`transactions/deleting.rs` alone says which can be deleted by
   hand, for the deletion and the page that offers it; `transactions/orders.rs` reads and
   replaces a purchase's orders, and alone says what a token reads of an unchecked address: its site and
-  mark, never its path; `transactions/view.rs` is a transaction as a
+  mark, never its path; `transactions/assignee.rs` alone
+  says what an edit of the assignee does (a member, nobody, or `automatic`, which forgets either) and
+  what is audited of it; `transactions/view.rs` is a transaction as a
   caller is served it, with its revision, a digest of exactly that, and the one check of a revision a
   change expects), `review_count` (how many wait for a review, in the accounts
   the actor reads), merging, un-merging and dismissing possible duplicates (`duplicates/asking_again.rs` says what an un-merge asks again, and its `carried.rs` alone what becomes of the questions that were open), `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two

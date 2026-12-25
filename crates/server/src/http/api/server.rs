@@ -8,8 +8,11 @@ use super::openapi::tags;
 use crate::http::problem::{CommonProblems, Problem};
 
 /// What this API offers an app. It goes up by one with a change that adds something an app
-/// may need: 2 has a purchase's orders.
-const LEVEL: u32 = 2;
+/// may need: 2 has a purchase's orders; 3 has what became of each bill, takes once for a
+/// whole item that it ended, is paid where coffer can't see or costs now what a payment paid, says
+/// who bought each purchase (`person`), and takes `null`, "nobody", and `"automatic"` for the
+/// assignee in an edit.
+const LEVEL: u32 = 3;
 
 /// The least level an app has to be written for. It goes up only when something an older app
 /// relies on had to change.

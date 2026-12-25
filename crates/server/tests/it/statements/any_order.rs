@@ -37,7 +37,7 @@ use jiff::SignedDuration;
 use jiff::civil::{Date, date};
 
 use self::bank::{Card, Chance, Listed, Purchases, Says, recorded, row, says, showing};
-use self::happened::Happened;
+use self::happened::{Happened, OFTEN};
 use self::noted::{Noted, numbered};
 use self::questions::{asked_again, assert_asked, questions};
 use super::guards::{BANK_FEEDS, account, bank_account, conflict};
@@ -341,7 +341,7 @@ impl Story<'_> {
         let mut patch = TransactionPatch::default();
         match chance.below(5) {
             0 => patch.review = Some(ReviewStatus::Reviewed),
-            1 => patch.assignee = Patch::Set(alice.member),
+            1 => patch.assignee = Patch::Set(alice.member.into()),
             2 => patch.payee = Patch::Set("The corner shop".into()),
             3 => patch.splits = Some(vec![part(self.category, one.amount_minor)]),
             _ => {}
@@ -546,22 +546,28 @@ impl Story<'_> {
         let preview = self.preview(card, &listed).await;
         let late = chance.one_in(3);
         if late {
-            match chance.below(5) {
-                0 => self.work_on(chance, card).await,
-                1 => self.settle(chance, card).await,
-                2 => self.mistake(chance, card).await,
-                3 => self.take_back(chance, card, false).await,
-                _ => {
-                    let other = self.cards[card].export(chance);
-                    let shown = self.preview(card, &other).await;
-                    let held = self.import(card, &other, &shown).await;
-                    assert!(held, "nothing happened since the preview");
-                }
-            }
+            // On the heap: whatever happens meanwhile is as large as a step of its own.
+            Box::pin(self.meanwhile(chance, card)).await;
         }
         let held = self.import(card, &listed, &preview).await;
         assert!(late || held, "nothing happened since the preview");
         self.happened.stale += usize::from(!held);
+    }
+
+    /// Something between a file's preview and its import.
+    async fn meanwhile(&mut self, chance: &mut Chance, card: usize) {
+        match chance.below(5) {
+            0 => self.work_on(chance, card).await,
+            1 => self.settle(chance, card).await,
+            2 => self.mistake(chance, card).await,
+            3 => self.take_back(chance, card, false).await,
+            _ => {
+                let other = self.cards[card].export(chance);
+                let shown = self.preview(card, &other).await;
+                let held = self.import(card, &other, &shown).await;
+                assert!(held, "nothing happened since the preview");
+            }
+        }
     }
 
     async fn step(&mut self, chance: &mut Chance) {
@@ -679,15 +685,31 @@ fn seeds() -> Vec<u64> {
     asked.unwrap_or_else(|| (100..120).collect())
 }
 
-#[tokio::test]
+/// The seeds are shared out between this many tests. For each, the kinds of step that its usual
+/// seeds never come to: any other has to happen there, and each kind has to in one of them.
+const PARTS: [&[&str]; 4] = [
+    &["by_hand"],
+    &["asked_again", "by_hand", "undo_stale"],
+    &["asked_again", "kept"],
+    &["by_hand", "told"],
+];
+
+#[test]
+fn every_kind_of_step_has_to_happen_in_some_part() {
+    for kind in OFTEN {
+        let asserted = PARTS.iter().any(|lacks| !lacks.contains(&kind));
+        assert!(asserted, "no part has to come to {kind}");
+    }
+}
+
 #[expect(
     clippy::print_stdout,
     reason = "how often the check excused two that count twice is read, not asserted"
 )]
-async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
+async fn a_part_holds(part: usize) {
     let mut all = Happened::default();
     let mut failed = Vec::new();
-    for seed in seeds() {
+    for seed in seeds().into_iter().skip(part).step_by(PARTS.len()) {
         // A task of its own, so that the seed is told if it fails.
         let Ok(one) = tokio::spawn(live(seed)).await else {
             failed.push(seed);
@@ -697,5 +719,31 @@ async fn whatever_the_order_each_purchase_lands_once_with_its_notes() {
     }
     println!("{all:?}");
     assert!(failed.is_empty(), "seeds {failed:?}");
-    assert!(all.all_did(), "a kind of step never happened: {all:?}");
+    let mut never = all.never();
+    never.retain(|kind| !PARTS[part].contains(kind));
+    assert!(never.is_empty(), "never happened: {never:?} in {all:?}");
+}
+
+/// One test for each part, so that they run side by side.
+macro_rules! parts {
+    ($($name:ident = $part:literal),+ $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $name() {
+                a_part_holds($part).await;
+            }
+        )+
+
+        #[test]
+        fn every_part_has_its_test() {
+            assert_eq!([$($part),+], std::array::from_fn::<usize, { PARTS.len() }, _>(|part| part));
+        }
+    };
+}
+
+parts! {
+    whatever_the_order_each_purchase_lands_once_with_its_notes_part_1 = 0,
+    whatever_the_order_each_purchase_lands_once_with_its_notes_part_2 = 1,
+    whatever_the_order_each_purchase_lands_once_with_its_notes_part_3 = 2,
+    whatever_the_order_each_purchase_lands_once_with_its_notes_part_4 = 3,
 }

@@ -1,18 +1,21 @@
 //! Taking a statement back (the statement import design, §6): what only that file brought goes,
 //! never what a person worked on nor what another file lists.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
+use coffer_domain::buyers::{BuyerIs, BuyerScope, PersonFrom};
 use coffer_domain::identity::{Actor, Role, Scope, Via};
 use coffer_domain::ids::{AccountId, AgentTokenId, StatementImportId, TransactionId};
-use coffer_domain::transactions::{Notes, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, Notes, TransactionOrigin};
 use coffer_server::http::problem::ProblemCode;
 use coffer_server::ledger::LedgerError;
+use coffer_server::ledger::buyers::HeldFrom;
 use coffer_server::ledger::transactions::TransactionPatch;
 use coffer_server::sync::SyncError;
 use coffer_server::sync::statements::{ImportError, Imported, Receipt, Target, UndoPreview};
 use coffer_server::testkit::unlimited_areas;
-use coffer_store::{AuditFilter, PageRequest, TransactionRecord};
+use coffer_store::{AuditFilter, PageRequest, StoreError, TransactionRecord};
 use jiff::civil::date;
 
 use super::guards::{bank_account, contents};
@@ -77,6 +80,49 @@ fn refused(done: Result<(), LedgerError>) -> &'static str {
         Err(LedgerError::Conflict(ProblemCode::Conflict, why)) => why,
         done => panic!("not refused: {done:?}"),
     }
+}
+
+#[tokio::test]
+async fn whose_a_card_is_and_who_a_name_is_are_nobodys_work_to_an_undo() {
+    const BOOKS: &str = "2026-11-27,2026-11-28,BOOKS,,Bought,8.00,";
+    let world = world().await;
+    let rows = [BOOKS, COFFEE, STORE];
+    let (done, account) = world.first(&rows).await;
+    let (ledger, alice) = (&world.server.ledger, &world.alice);
+    let holders = BTreeSet::from([alice.member]);
+    let held = ledger.set_holders(alice, account, holders, HeldFrom::TheStart);
+    held.await.unwrap();
+    let (scope, ada) = (BuyerScope::Account(account), Buyer::parse("ADA").unwrap());
+    let no_member = Some(BuyerIs::NotAMember);
+    let linked = ledger.set_buyer(alice, scope, &ada, no_member).await;
+    linked.unwrap();
+    let from = |one: &TransactionRecord| one.person.from;
+    let (holder, buyer) = (Some(PersonFrom::Holder), Some(PersonFrom::Buyer));
+    let all = world.purchases(account).await;
+    let shown: Vec<_> = all.iter().map(from).collect();
+    assert_eq!(shown, [holder, buyer, buyer]);
+    let coffee = all[1].id;
+    world.note(coffee, "mine").await;
+
+    world.undo(done.receipt.id).await;
+    for (case, one) in [("not worked on", all[0].id), ("nor this", all[2].id)] {
+        let gone = world.server.store.get_transaction(one).await;
+        assert!(matches!(gone, Err(StoreError::NotFound)), "{case}");
+    }
+    let left = world.server.store.get_transaction(coffee).await.unwrap();
+    assert_eq!(from(&left), buyer, "it keeps its buyer");
+    let key = left.buyer.as_ref().map(Buyer::key);
+    assert!(key == Some(ada.key()), "it keeps the bank's name");
+    assert!(left.assignee.is_none() && left.assigned.is_none());
+
+    // The link and the holder are there for the same file again.
+    let into = Target::Account(account);
+    world.import(&file(&rows), &into).await;
+    let again = world.purchases(account).await;
+    let shown: Vec<_> = again.iter().map(from).collect();
+    assert_eq!(shown, [holder, buyer, buyer], "imported again");
+    let stored = again.iter().all(|one| one.assigned.is_none());
+    assert!(stored, "the stored assignee changed");
 }
 
 #[tokio::test]

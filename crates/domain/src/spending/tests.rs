@@ -39,7 +39,7 @@ fn split(n: u32, of: u32, net_minor: i64) -> SpendingSplit {
         group_name: format!("Group {}", of / 2),
         payee: Some(format!("Shop {of}")),
         description: "CARD 1234".to_owned(),
-        assignee: None,
+        person: SpendingPerson::Nobody,
         for_goal: false,
         net_minor,
         left_out_minor: 0,
@@ -258,18 +258,44 @@ fn a_payee_ignores_case_and_space_and_takes_its_latest_spelling() {
 fn assignees_are_members_or_nobody() {
     let member = MemberId::from_uuid(id(9));
     let mut mine = split(1, 1, -500);
-    mine.assignee = Some((member, "Alice".to_owned()));
-    let mut asked = input(vec![mine, split(2, 1, -300)]);
+    mine.person = SpendingPerson::Member(member, "Alice".to_owned());
+    // Two children with one name, each somebody's answer.
+    let child = |n: u32, net_minor| SpendingSplit {
+        person: SpendingPerson::NotAMember(
+            BuyerLinkId::from_uuid(id(n)),
+            Buyer::parse("CLEO").unwrap(),
+        ),
+        ..split(n, 1, net_minor)
+    };
+    let mut asked = input(vec![
+        mine,
+        split(2, 1, -300),
+        child(3, -200),
+        child(4, -100),
+    ]);
     asked.by = SpendingBy::Assignee;
+    assert!(
+        !format!("{:?}", asked.splits).contains("CLEO"),
+        "a bank's name never reaches a `Debug`, which a log could print"
+    );
 
     let found = only(&asked);
 
     assert_eq!(
         names_and_amounts(&found.spending),
-        [(Some("Alice"), 500), (None, 300)]
+        [
+            (Some("Alice"), 500),
+            (None, 300),
+            (Some("CLEO"), 200),
+            (Some("CLEO"), 100),
+        ]
     );
-    assert_eq!(found.spending.lines[0].key, Some(id(9).to_string()));
-    assert_eq!(found.spending.lines[1].key, None);
+    let lines = &found.spending.lines;
+    assert_eq!(lines[0].key, Some(id(9).to_string()));
+    assert_eq!(lines[1].key, None);
+    assert_eq!(lines[2].key, Some(id(3).to_string()));
+    let not_members: Vec<bool> = lines.iter().map(|line| line.not_a_member).collect();
+    assert_eq!(not_members, [false, false, true, true]);
 }
 
 #[test]

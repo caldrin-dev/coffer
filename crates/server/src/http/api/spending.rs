@@ -42,7 +42,7 @@ pub struct SpendingQuery {
     /// Only this account.
     #[param(value_type = Option<String>)]
     account: Option<AccountId>,
-    /// Only transactions assigned to this member (an id), or to nobody (`none`).
+    /// Only transactions whose `person` is this member (an id), or no member (`none`).
     #[param(value_type = Option<String>)]
     assignee: Option<Assignee>,
     /// The most lines per currency and list, by default 50.
@@ -115,7 +115,11 @@ impl From<SpendingQuery> for SpendingRequest {
                    surrounding space and shown as its latest spelling. A transaction without one \
                    goes by its description, and `from` says `description`. `key` is what a line \
                    stands for: a category, group or member id, or the payee's text in lower \
-                   case; `null` with a `null` name for what is assigned to nobody.\n\n\
+                   case; `null` with a `null` name for what shows nobody.\n\n\
+                   An `assignee` line is a transaction's `person`: whom somebody chose, or the \
+                   bank's name for the buyer was said to be, or a rule guessed, or the account's \
+                   only holder. A name said to be no member's has its own line, with \
+                   `not_a_member`; the filter `none` finds those too.\n\n\
                    The filters narrow every part but `cautions`. Narrowed to a category or \
                    group, `uncategorized` and `uncategorized_inflows` are empty, having no \
                    category, and \

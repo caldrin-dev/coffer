@@ -4,6 +4,7 @@
 mod count;
 mod write;
 
+use coffer_domain::buyers::{Person, PersonFrom};
 use coffer_domain::ids::{
     AccountId, AgentTokenId, CategoryId, MemberId, PlannedItemId, RuleId, SplitId, TransactionId,
 };
@@ -22,13 +23,27 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
+use crate::buyers::{person_from_row, person_shown, shown_as};
 use crate::convert::{corrupt, parsed, parsed_opt, text, text_opt, time, time_opt};
 use crate::sources::{SourceRecord, candidates_by_transaction, sources_by_transaction};
 use crate::transfer_links::{TransferLinkSide, sides_by_transaction};
 use crate::unbinding::AT_ONCE;
 use crate::{Page, PageRequest, Store, StoreError, StoreTx, orders};
 
+/// The person shown of a row of `transactions`.
+const PERSON: &str = person_shown!("transactions");
+
 macro_rules! columns {
+    () => {
+        concat!(
+            $crate::buyers::person_shown!("transactions"),
+            " AS person, ",
+            $crate::transactions::stored_columns!()
+        )
+    };
+}
+
+macro_rules! stored_columns {
     () => {
         "id, account_id, origin, posted_on, transacted_on, pending, amount_minor, currency, \
          raw_description, imported_payee, payee, payee_edited, memo, buyer, notes, review, \
@@ -45,9 +60,9 @@ macro_rules! columns {
          WHERE o.transaction_id = transactions.id) AS orders_by_person"
     };
 }
-pub(crate) use columns;
 pub(crate) use count::count_matching;
 pub use write::{AssigneeChange, NewTransaction, PayeeChange, ReviewChange, UserFieldChanges};
+pub(crate) use {columns, stored_columns};
 
 /// Who made a change and when: a member (possibly through one of their
 /// agent tokens), or the system with its reason (such as `system:sync`).
@@ -111,6 +126,9 @@ pub struct TransactionRecord {
     pub assignee: Option<MemberId>,
     /// Who last set or cleared its assignee.
     pub assigned: Option<Attribution>,
+    /// Who it is shown to be by, worked out from the above, the bank's buyer and whose the
+    /// account is. Nothing that decides what somebody did to a transaction reads it.
+    pub person: Person,
     /// Who marked it reviewed; `Some` exactly while it is reviewed.
     pub reviewed: Option<Attribution>,
     /// Who last changed its splits.
@@ -169,7 +187,10 @@ impl TransactionRecord {
             currency: self.currency,
             description: self.raw_description.as_str(),
             category_open: self.splits.is_empty() && self.categorized.is_none(),
-            assignee_open: self.assignee.is_none() && self.assigned.is_none(),
+            // What somebody said of the bank's buyer beats a rule, so one has nothing to fill.
+            assignee_open: self.assignee.is_none()
+                && self.assigned.is_none()
+                && self.person.from != Some(PersonFrom::Buyer),
             splits: self.splits.len(),
             reviewed: self.review == ReviewStatus::Reviewed,
             transfer_leg: match &self.transfer_link {
@@ -312,16 +333,15 @@ fn push_filter(query: &mut QueryBuilder<Sqlite>, filter: &TransactionFilter) {
     if let Some(review) = filter.review {
         query.push(" AND review = ").push_bind(review.as_str());
     }
-    match filter.assignee {
-        Some(AssigneeFilter::Member(member)) => {
-            query
-                .push(" AND assignee_id = ")
-                .push_bind(member.to_string());
-        }
-        Some(AssigneeFilter::Unassigned) => {
-            query.push(" AND assignee_id IS NULL");
-        }
-        None => {}
+    if let Some(assignee) = filter.assignee {
+        let shown = shown_as(assignee);
+        query
+            .push(" AND substr(")
+            .push(PERSON)
+            .push(", 1, length(")
+            .push_bind(shown.clone())
+            .push(")) = ")
+            .push_bind(shown);
     }
     if !filter.categories.is_empty() {
         query.push(
@@ -488,6 +508,7 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
                 at: "assigned_at",
             },
         )?,
+        person: person_from_row(row)?,
         reviewed: attribution(
             row,
             &AttributionColumns {

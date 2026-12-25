@@ -157,7 +157,7 @@ async fn taking_back_the_end_gives_back_the_one_there_was() {
     let before = rent.everything().await;
     let back = rent.agent_tells(ended(Value::Null)).await;
     refused(&back, "conflict", "schedule", "changed since");
-    assert!(rent.everything().await == before);
+    assert!(rent.everything().await == before, "changed since: it wrote");
     let listed = rent.items_by_agents().await;
     assert_eq!(listed["shown"][0]["schedule_changed_since"], true);
 }
@@ -203,7 +203,7 @@ async fn an_item_doesnt_end_before_a_bill_that_was_paid_or_settled() {
     let said = rent.says(&rent.world.alice, ended(SECOND)).await;
     let why = said.unwrap_err().to_string();
     assert!(why.contains("settled for 2026-11"), "it says which month");
-    assert!(rent.everything().await == before);
+    assert!(rent.everything().await == before, "settled: it changed");
 }
 
 /// What was said of the item is in its revision, even where it changes no bill that is listed: an
@@ -256,6 +256,29 @@ async fn no_agent_changes_what_a_member_said_of_the_item() {
     refused(&deleted, "answered_by_member", "this item", "deleted");
     assert_eq!(rent.agent_tells(both).await.0, 200, "the same is no change");
     assert!(rent.everything().await == before, "something changed");
+}
+
+/// A member's end on a day after the planned one leaves the schedule as it was, so no agent's end or
+/// taking back would change it. Her word is hers all the same.
+#[tokio::test]
+async fn no_agent_changes_a_members_end_that_the_schedule_doesnt_show() {
+    let rent = Rent::weekly().await;
+    let mut until_june = weekly();
+    until_june["end_on"] = json!("2027-06-30");
+    rent.change(&json!({"schedule": until_june})).await;
+    rent.alice_tells(ended(SECOND)).await;
+    rent.alice_tells(ended("2027-08-01")).await;
+    assert_eq!(rent.plan().await["schedule"], until_june);
+    let before = rent.everything().await;
+
+    for (case, body) in [
+        ("another end", ended("2027-09-01")),
+        ("back", ended(Value::Null)),
+    ] {
+        let said = rent.agent_tells(body).await;
+        refused(&said, "answered_by_member", "2027-08-01", case);
+        assert!(rent.everything().await == before, "{case}: it changed");
+    }
 }
 
 /// Neither takes away, closes or frees a bill that a member answered for or said is still owed.

@@ -205,13 +205,13 @@ impl OfItem<'_> {
     /// paid shows that the item hadn't ended, so then it is refused.
     async fn ends(&mut self, on: Date, had: Option<BillItemAnswer>) -> Result<bool, LedgerError> {
         let speaker = self.speaker();
-        // Once somebody changed the schedule, what was said before is over.
-        let stands = had.filter(|had| end_before(had).is_some());
-        if let Some(had) = &stands {
-            if had.from == on && !speaker.takes_over(had.by) {
+        let stands = had.as_ref().and_then(StandingEnd::of);
+        if let Some(StandingEnd { said, .. }) = stands {
+            if said.from == on && !speaker.takes_over(said.by) {
                 return Ok(false);
             }
-            speaker.stand_above(had.by, had.into())?;
+            // An end that leaves the schedule as it is, is refused nowhere else.
+            speaker.stand_above(said.by, said.into())?;
         }
         validate_as_of(on).map_err(invalid)?;
         let day_before = on.yesterday().map_err(|_| LedgerError::Invalid(NO_BILL))?;
@@ -230,7 +230,7 @@ impl OfItem<'_> {
                  begin, or delete an item that never was"
             )));
         }
-        let had_end_on = stands.as_ref().map_or(Some(end_on), end_before).flatten();
+        let had_end_on = stands.as_ref().map_or(end_on, |one| one.had_end_on);
         // It says when the item ended, and never that it went on for longer than was planned.
         let end = had_end_on.map_or(day_before, |had| had.min(day_before));
         if stands.is_none() && end_on == Some(end) {
@@ -264,13 +264,13 @@ impl OfItem<'_> {
 
     /// Gives the schedule back the end it had, as long as it is the one that was ended.
     async fn goes_on(&mut self, had: &BillItemAnswer) -> Result<bool, LedgerError> {
-        let Some(end_on) = end_before(had) else {
+        let Some(StandingEnd { had_end_on, .. }) = StandingEnd::of(had) else {
             return Err(conflict(CHANGED_SINCE));
         };
         self.speaker().stand_above(had.by, About::from(had))?;
         let item = self.tx.get_planned_item(self.item, self.month).await?;
         let (last, from) = self.last_schedule(&item);
-        self.change(ending(last, end_on, from)).await?;
+        self.change(ending(last, had_end_on, from)).await?;
         self.delete(had).await?;
         Ok(true)
     }
@@ -285,15 +285,23 @@ impl OfItem<'_> {
     }
 }
 
-/// The end the schedule had before the item was said to have ended, while nobody changed the
-/// schedule since.
-fn end_before(had: &BillItemAnswer) -> Option<Option<Date>> {
-    match had.said {
-        BillItemSaid::Ended {
-            had_end_on,
-            schedule_changed: false,
-        } => Some(had_end_on),
-        BillItemSaid::Ended { .. } | BillItemSaid::PaidOutside => None,
+/// That the item ended, as somebody said, while nobody changed its schedule since.
+struct StandingEnd<'a> {
+    said: &'a BillItemAnswer,
+    /// The end the schedule had before, or none if it had none: what taking it back gives it.
+    had_end_on: Option<Date>,
+}
+
+impl<'a> StandingEnd<'a> {
+    /// None once the schedule was changed: what was said before is then over.
+    fn of(said: &'a BillItemAnswer) -> Option<Self> {
+        match said.said {
+            BillItemSaid::Ended {
+                had_end_on,
+                schedule_changed: false,
+            } => Some(Self { said, had_end_on }),
+            BillItemSaid::Ended { .. } | BillItemSaid::PaidOutside => None,
+        }
     }
 }
 

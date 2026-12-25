@@ -33,6 +33,7 @@ pub(super) fn transaction(account: AccountId, minor_units: i64) -> TransactionVi
         notes: None,
         review: ReviewStatus::Reviewed,
         assignee: None,
+        person: coffer_domain::buyers::Person::default(),
         splits: Vec::new(),
         flags: Vec::new(),
         origin: TransactionOrigin::Manual,

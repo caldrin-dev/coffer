@@ -83,7 +83,7 @@ async fn a_migration_that_comes_after_a_later_one_is_still_applied() {
     let pool = SqlitePool::connect_with(options.create_if_missing(true));
     let pool = pool.await.unwrap();
     let mut without = sqlx::migrate!("./migrations");
-    let others = without.iter().filter(|one| one.version != 62).cloned();
+    let others = without.iter().filter(|one| one.version != 63).cloned();
     without.migrations = Cow::Owned(others.collect());
     without.run(&pool).await.unwrap();
     pool.close().await;
