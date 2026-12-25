@@ -57,9 +57,9 @@ async fn no_pause_hides_that_a_part_became_all_of_a_bill() {
 async fn no_payment_taken_back_leaves_a_members_part_for_all() {
     let rent = rent().await;
     let part = rent.pay("2026-11-06", 400).await;
-    let rest = rent.pay("2026-11-07", 600).await;
+    let others = rent.pay("2026-11-07", 600).await;
     rent.alice_tells(paid_by(NOVEMBER, part)).await;
-    assert_eq!(rent.agent_tells(paid_by(NOVEMBER, rest)).await.0, 200);
+    assert_eq!(rent.agent_tells(paid_by(NOVEMBER, others)).await.0, 200);
     assert_eq!(rent.agent_tells(outside(NOVEMBER)).await.0, 200);
 
     let undone = rent.agent_undoes(NOVEMBER).await;
