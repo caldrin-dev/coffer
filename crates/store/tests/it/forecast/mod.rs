@@ -125,6 +125,7 @@ impl World {
                 raw_description: Description::parse("Purchase").unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: at(0),
             })
@@ -237,6 +238,7 @@ impl World {
                 raw_description: Description::parse("Purchase").unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: at(0),
             })

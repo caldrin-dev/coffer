@@ -34,12 +34,12 @@ mod word_checks;
 
 use axum::body::Body;
 use axum::extract::rejection::{FormRejection, JsonRejection};
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, MatchedPath, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::{Extension, Form, Json, Router};
+use axum::{Extension, Form, Json};
 use coffer_domain::identity::Actor;
 use coffer_store::Member;
 use serde::de::DeserializeOwned;
@@ -48,7 +48,9 @@ use super::AppState;
 use super::api;
 use super::browser_reports;
 use super::extract::session_cookie_value;
-use super::problem::{Problem, ProblemCode, set_retry_after};
+use super::outcome::look_first_after;
+use super::problem::{Outcome, Problem, ProblemCode, set_retry_after};
+use super::routes::Routes;
 use crate::auth::{AuthError, SignedIn, session_cookie};
 use crate::config::Config;
 use crate::ledger::LedgerError;
@@ -65,13 +67,13 @@ const BODY_LIMIT: usize = 64 * 1024;
 
 /// Pages and ceremony endpoints, to be merged into the application router.
 /// The Plaid Link routes exist only when `config` enables Plaid.
-pub fn router(config: &Config) -> Router<AppState> {
+pub fn router(config: &Config) -> Routes {
     let plaid = if config.plaid.is_some() {
         plaid::routes()
     } else {
-        Router::new()
+        Routes::new()
     };
-    Router::new()
+    Routes::new()
         .merge(setup::routes())
         .merge(login::routes())
         .merge(account::routes())
@@ -90,7 +92,7 @@ pub fn router(config: &Config) -> Router<AppState> {
         .merge(home::routes())
         .merge(more::routes())
         .merge(plaid)
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .body_limit(BODY_LIMIT)
 }
 
 pub(super) async fn security_headers(mut response: Response) -> Response {
@@ -208,15 +210,18 @@ impl IntoResponse for PageError {
             title,
             detail,
             retry_after,
+            outcome,
             ..
         } = self.0;
-        if status == StatusCode::UNAUTHORIZED {
+        // One that changed something is told so first: the sign-in page wouldn't say it.
+        if status == StatusCode::UNAUTHORIZED && outcome.is_none() {
             return Redirect::to("/login").into_response();
         }
         // The body is drawn by `render_error_pages`, which knows the look.
         let page = ErrorPage {
             title,
             detail,
+            outcome,
             open_again: None,
         };
         let mut response = (status, Extension(page)).into_response();
@@ -244,8 +249,20 @@ impl PageError {
 pub(super) struct ErrorPage {
     title: String,
     detail: Option<String>,
+    /// What became of the change asked for, when `detail` says it.
+    outcome: Option<Outcome>,
     /// Where the page the visitor came from is, when it should be opened again.
     open_again: Option<String>,
+}
+
+impl ErrorPage {
+    /// Says that the change asked for may have been made, unless it says what became of it.
+    pub(super) fn say_when_unknown(&mut self) {
+        if self.outcome.is_none() {
+            self.outcome = Some(Outcome::Unknown);
+            self.detail = Some(look_first_after(self.detail.as_deref()));
+        }
+    }
 }
 
 /// Draws the HTML of every [`ErrorPage`] response (and of a bare page 405,
@@ -325,6 +342,7 @@ fn error_page(response: &Response, in_api: bool) -> Option<ErrorPage> {
     (bare_405 && !in_api).then(|| ErrorPage {
         title: "Method not allowed".to_owned(),
         detail: None,
+        outcome: None,
         open_again: None,
     })
 }

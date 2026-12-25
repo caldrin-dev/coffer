@@ -13,10 +13,9 @@ mod words;
 
 use std::collections::HashMap;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use coffer_domain::forecast::LineSource;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
@@ -40,15 +39,24 @@ use words::{direction_word, schedule_words, tier_class, tier_word, type_word};
 
 const PAGE: &str = "/plan";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(PAGE, get(plan_page).post(edit::create))
-        .route("/plan/{id}", get(edit::edit_page).post(change::update))
-        .route("/plan/{id}/active", post(edit::set_active))
-        .route("/plan/{id}/planned-later/drop", post(waiting::drop_waiting))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            PAGE,
+            get(Class::Report, plan_page).post(Class::Write, edit::create),
+        )
+        .route(
+            "/plan/{id}",
+            get(Class::Read, edit::edit_page).post(Class::Write, change::update),
+        )
+        .route("/plan/{id}/active", post(Class::Write, edit::set_active))
+        .route(
+            "/plan/{id}/planned-later/drop",
+            post(Class::Write, waiting::drop_waiting),
+        )
         .route(
             "/plan/{id}/delete",
-            get(delete::confirm_page).post(delete::delete),
+            get(Class::Read, delete::confirm_page).post(Class::Write, delete::delete),
         )
 }
 

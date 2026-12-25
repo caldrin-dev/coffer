@@ -9,13 +9,16 @@
 
 mod changes;
 mod counted;
+mod first;
 mod kept;
 mod marked;
 mod merged;
 mod moved;
 mod noted;
+mod openings;
 mod paid;
 mod settled;
+mod twice;
 mod typed;
 
 use axum::http::Method;
@@ -496,6 +499,7 @@ async fn what_a_write_leaves_unread_changes_no_link() {
                 raw_description: Description::parse(NAMES[next(5) as usize]).unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: rent.world.server.clock.now(),
             });
@@ -578,6 +582,7 @@ async fn a_name_finds_its_payment_however_the_bank_writes_it() {
                 raw_description: Description::parse(description).unwrap(),
                 imported_payee: payee.map(|one| Payee::parse(one).unwrap()),
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: rent.world.server.clock.now(),
             });
@@ -619,6 +624,7 @@ async fn a_payment_dated_ahead_is_linked_when_its_day_comes() {
         raw_description: Description::parse("Purchase").unwrap(),
         imported_payee: None,
         memo: None,
+        buyer: None,
         notes: None,
         created_at: rent.world.server.clock.now(),
     })

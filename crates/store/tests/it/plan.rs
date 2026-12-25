@@ -403,6 +403,7 @@ async fn delete_refuses_a_goal_with_a_linked_split() {
             raw_description: Description::parse("Purchase").unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: at(1),
         })

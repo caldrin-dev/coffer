@@ -126,7 +126,9 @@ connections that go silent, but it can't stop a flood: that is for a firewall."
   an idempotency key and given it back. A read may always be sent again.
 - **It is set by name, never guessed:** no entry, no place in time, a late body, no provider place, and
   `sync_rate_limited`. "Too many passkey prompts" doesn't get it: adding a passkey may have stored its prompt by then.
-- **`unknown` is set on every 5xx of a write** that isn't `not_started`, and on a tool that ran out of time.
+- **`unknown` is set on every 5xx of a write** that isn't `not_started`, and on a tool that ran out of time. A rule's
+  run or its taking back (below) says it on any refusal or failure after it had changed something, a 401, 403 or 404
+  included, with the status and code unchanged.
 
 The new refusals: a 17th request at once is a 429 `rate_limited` (new code) with `retry_after` 1; no place within 25 s
 is a 503 `busy` with 5; a late body is a 408 `request_timeout` (new code). All three are `not_started`. The `detail` and
@@ -138,7 +140,9 @@ unknown outcomes. Two kinds need more, since a client may leave or its connectio
 
 - **Work that commits in steps.** `applyRule` and `undoRule`, with their pages, commit 100 rows at a time. They move to
   a task that runs to its end, still asking before each batch whether the actor may, as now. Stopping the server ends
-  them between batches or rolls one back; running again carries on. Adding, reconnecting and removing a connection
+  them between batches or rolls one back; running again carries on. At most 4 go on at once. Another waits its turn,
+  first come first served, within the 25 s of §3.2 and holding no connection and no write turn, since an agent may
+  send 6 side by side: only then is it a `not_started` 503. Adding, reconnecting and removing a connection
   already run to their end. So do syncs and the net worth table, which no request owns.
 - **Secrets shown once.** Creating a token (`POST /account/tokens`), an invite (`/admin/invites`) and a re-enroll link
   (`/admin/members/{id}/reenroll`). They commit, then draw the page, so everything the page needs is read **before** the
@@ -159,8 +163,9 @@ places 25, the tool 30 from its start as today, and 5 to answer.
 
 ## 7. Every route in a class
 The class is an argument of the function that adds a route, one for each method, and axum's own function is refused by a
-lint elsewhere. A test compares the table with the OpenAPI document (83 operations), the pages and the tools. The size of
-a body is a separate setting, since a tool that only reads still arrives in a POST.
+lint elsewhere in the server's library. A test names every route under its class and compares that with the server, the
+OpenAPI document (89 operations) and the tools. The size of a body is a separate setting, since a tool that only reads
+still arrives in a POST.
 
 | Class | Takes, after the entry |
 |---|---|
@@ -170,25 +175,30 @@ a body is a separate setting, since a tool that only reads still arrives in a PO
 | **Write with a report** | The write turn and everything a Report takes |
 | **Long** | A running place. Not the write turn: each batch waits in the write line, and other writes go between |
 | **Provider** | A provider place, where it changes a connection. No running place, since it may wait minutes for a bank |
+| **Per tool** | `/mcp` alone: nothing of its own beyond the entry, and each call of a tool takes its operation's class |
 | **Open** | Not even an entry |
 
 A **GET is Read and anything else Write**, but for these:
 
 | Class | API operations | Pages |
 |---|---|---|
-| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
+| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
 | Write with a report | `createCover`: it works out the month's buckets under the write lock | none |
 | Long | `applyRule`, `undoRule` | POST `/rules/{id}/apply`, `/rules/{id}/undo` |
 | Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |
 | Provider, without | none | GET `/connections/plaid/new`, `/connections/{id}/plaid/reconnect`: they ask Plaid for a link token, under Plaid's budget |
-| Open | `getOpenApi` | `/login`, `/auth/login/*`, `/setup/*`, `/invite/*`, `/auth/enroll/*`, `/logout`, `/healthz`, `/static/*`, `/favicon.ico`, `/browser-reports` |
+| Per tool | none | POST `/mcp` |
+| Open | `getOpenApi`, `getServer`, `createAppSession`, `endAppSession` | `/login`, `/auth/login/*`, `/app/sign-in`, `/auth/app/*`, `/setup/*`, `/invite/*`, `/auth/enroll/*`, `/logout`, `/healthz`, `/static/*`, `/favicon.ico`, `/browser-reports` |
 
 - **Open isn't free.** `/login` reads the household's look, `/healthz` asks the database, signing in and out write.
-  They are bounded by the 256 connections. Signing out is there because ending access must never be refused.
+  They are bounded by the 256 connections. Signing out, the app's (`endAppSession`) too, is there because ending
+  access must never be refused. `createAppSession` takes no credential, being how the app signs in, and `getServer`
+  answers a fixed text without one.
 - **`syncConnection` and `/connections/{id}/forget` are Writes:** neither asks a provider.
 - **`HEAD`** has the class of its GET. An unknown path or method is Open and its body isn't read.
 - **`/mcp`** takes an entry once the token is checked. Connecting and listing tools take nothing more.
 - **The app's held question** (`/changes`) will be Open here, with its own limit of 4 per credential and 32 in all.
+  Until it can be held, its short GET is a Read.
 
 **Signing in** is being built apart from this (branch `sign-in-places`): pending sign-ins stay in memory, a stranger's no
 longer push out a member's, and the OpenAPI document is built once. Nothing here depends on it.

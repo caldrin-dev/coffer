@@ -320,6 +320,10 @@ async fn bound(
     provider_account: ProviderAccountId,
 ) -> Result<(ProviderAccountRecord, AccountId), SyncError> {
     let fed = tx.get_provider_account(provider_account).await?;
+    // Only undoing its imports takes statements out of an account.
+    if tx.takes_statements(fed.id).await? {
+        return Err(SyncError::NotFound);
+    }
     let account = fed.account.ok_or(SyncError::Conflict(NOT_BOUND))?;
     Ok((fed, account))
 }

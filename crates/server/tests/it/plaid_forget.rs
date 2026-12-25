@@ -543,6 +543,7 @@ async fn forgetting_ends_the_open_holds() {
         description: "HARBOR HOTEL".into(),
         payee: None,
         memo: None,
+        buyer: None,
         pending: true,
         replaces_provider_id: None,
         dating: None,

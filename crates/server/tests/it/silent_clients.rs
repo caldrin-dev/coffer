@@ -335,6 +335,37 @@ async fn a_body_that_trickles_is_refused_and_changes_nothing() {
     running.stops().await;
 }
 
+/// Its key was never reserved either, so the same request sent whole is the first one.
+#[tokio::test]
+async fn a_late_body_says_it_was_not_started_and_the_same_request_then_works() {
+    let (server, _, _) = with_admin().await;
+    let token = writing_token(&server).await;
+    let limits = Limits {
+        body: SHORT,
+        ..Limits::default()
+    };
+    let running = Running::start(&server, limits).await;
+    let head = format!(
+        "POST /api/v1/accounts HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nIdempotency-Key: once\r\n"
+    );
+    let answer = trickle(&running, &head, NEW_ACCOUNT).await;
+    assert!(answer.starts_with("HTTP/1.1 408"));
+    assert!(answer.contains(r#""outcome":"not_started""#));
+    assert_eq!(accounts(&server).await, 0);
+
+    let mut client = running.connect().await;
+    let whole = format!(
+        "{head}Host: localhost\r\nContent-Length: {}\r\n\r\n{NEW_ACCOUNT}",
+        NEW_ACCOUNT.len()
+    );
+    client.write_all(whole.as_bytes()).await.unwrap();
+    assert_eq!(status(&mut client).await, "201");
+    assert_eq!(accounts(&server).await, 1);
+    drop(client);
+    running.stops().await;
+}
+
 #[tokio::test]
 async fn a_late_mcp_body_is_not_logged_as_a_failure() {
     let (server, _, _) = with_admin().await;

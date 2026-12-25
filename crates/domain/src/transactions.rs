@@ -1,11 +1,13 @@
 //! Transactions, their categorized splits and the categories they use:
 //! review status, origin, flags, the split rule and validated texts.
 
+use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
-use crate::identity::label_type;
+use crate::identity::{label_type, parse_label};
 use crate::ids::{CategoryId, PlannedItemId};
 
 /// The most splits one transaction may have.
@@ -28,6 +30,8 @@ pub enum TransactionError {
     InvalidDescription,
     #[error("memo must be 1 to 500 characters without control characters")]
     InvalidMemo,
+    #[error("buyer must be 1 to 100 characters without control characters")]
+    InvalidBuyer,
     #[error("notes must be at most 2000 characters without control characters other than newlines")]
     InvalidNotes,
     #[error("category name must be 1 to 100 characters without control characters")]
@@ -244,6 +248,22 @@ label_type!(
     max = 500
 );
 label_type!(
+    /// The bank's name for who bought: a person's name, a card's digits or both, as given. It is
+    /// personal data, so its `Debug` holds none of it.
+    Buyer,
+    TransactionError::InvalidBuyer,
+    max = 100,
+    rule = " without control characters",
+    check = parse_label
+);
+
+impl fmt::Debug for Buyer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Buyer(<redacted>)")
+    }
+}
+
+label_type!(
     /// A category's name.
     CategoryName,
     TransactionError::InvalidCategoryName,
@@ -302,6 +322,26 @@ impl Memo {
     #[must_use]
     pub fn from_provider(raw: &str) -> Option<Self> {
         sanitize_provider_text(raw, Self::MAX_CHARS).map(Self)
+    }
+}
+
+impl Buyer {
+    /// A provider's name for the buyer, sanitized like [`Description::from_provider`] and cut to
+    /// [`Self::MAX_CHARS`] characters; `None` when nothing is left.
+    #[must_use]
+    pub fn from_provider(raw: &str) -> Option<Self> {
+        sanitize_provider_text(raw, Self::MAX_CHARS).map(Self)
+    }
+
+    /// What says whether two are the same name: the text in lowercase, in Unicode NFC, with each
+    /// run of spaces made one.
+    #[must_use]
+    pub fn key(&self) -> String {
+        let composed: String = self.0.nfc().collect();
+        let words = composed.split(' ').filter(|word| !word.is_empty());
+        let spaced = words.collect::<Vec<_>>().join(" ");
+        // Lowercasing can leave a letter that composes with the mark after it.
+        spaced.to_lowercase().nfc().collect()
     }
 }
 
@@ -537,6 +577,38 @@ mod tests {
                 "always within the limits"
             );
         }
+    }
+
+    #[test]
+    fn a_buyers_name_is_kept_as_given_within_its_limits() {
+        let given = Buyer::from_provider("  ADA \n B\u{0007}").unwrap();
+        assert_eq!(given.as_str(), "ADA   B");
+        assert_eq!(Buyer::from_provider(" \t "), None);
+        let long = Buyer::from_provider(&"é".repeat(150)).unwrap();
+        assert_eq!(long.as_str().chars().count(), 100);
+        assert_eq!(format!("{given:?}"), "Buyer(<redacted>)");
+    }
+
+    #[test]
+    fn a_buyer_is_one_name_in_any_case_composition_and_spacing() {
+        let key = |text: &str| Buyer::parse(text).unwrap().key();
+        for (one, other) in [
+            ("ADA  B", "Ada B"),
+            ("ZO\u{cb}", "zoe\u{308}"),
+            ("J\u{30c}an", "\u{1f0}an"),
+        ] {
+            assert_eq!(key(one), key(other), "{one:?} is {other:?}");
+        }
+        for (one, other) in [
+            ("B/ADA", "Ada B"),
+            ("Ada B", "AdaB"),
+            ("Zoe", "Zo\u{eb}"),
+            ("Ada 1234", "Ada 1235"),
+        ] {
+            assert_ne!(key(one), key(other), "{one:?} isn't {other:?}");
+        }
+        let once = key("ADA  B");
+        assert_eq!(key(&once), once);
     }
 
     #[test]

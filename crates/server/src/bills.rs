@@ -7,6 +7,7 @@
 //! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
 //! people said of a payment that is merged or deleted, or of an item that is deleted.
 
+mod first;
 mod input;
 mod kept;
 mod said;
@@ -18,7 +19,7 @@ use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::bills::{
-    BillId, BillLink, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
+    BillId, BillLink, BillName, DueDate, EARLY_DAYS, LinkBasis, SAME_AMOUNT_DAYS, match_payments,
 };
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
@@ -118,16 +119,26 @@ impl Matcher {
         Ok(())
     }
 
+    /// The household's day at `now`, and its month.
+    async fn today(
+        &self,
+        tx: &mut StoreTx,
+        now: Timestamp,
+    ) -> Result<(Date, CalendarMonth), StoreError> {
+        let chosen = tx.household_zone().await?;
+        let zone = chosen.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
+        let day = now.to_zoned_datetime(zone).date();
+        let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
+        Ok((day, month))
+    }
+
     async fn match_noted(
         &self,
         tx: &mut StoreTx,
         now: Timestamp,
         touched: &BillsTouched,
     ) -> Result<(), StoreError> {
-        let chosen = tx.household_zone().await?;
-        let zone = chosen.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
-        let day = now.to_zoned_datetime(zone).date();
-        let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
+        let (day, month) = self.today(tx, now).await?;
         let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
         // Those of before are read by themselves, as nothing below may reach them.
         let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
@@ -216,23 +227,7 @@ impl Household {
             .collect();
         let dates = self.matched().flat_map(|one| &self.dates[&one.item.id]);
         let amounts: BTreeSet<i64> = dates.map(|due| due.amount().minor_units).collect();
-        if amounts.is_empty() && names.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        // Every word of a name has to be there, so one tells most payments apart.
-        let longest = names
-            .iter()
-            .filter_map(|name| name.words().max_by_key(|word| word.len()));
-        let longest = longest.collect();
-        let payments = tx.unlinked_payments(scope, &amounts, &longest).await?;
-        unreadable.extend(payments.unreadable);
-        let may = payments.rows.iter().filter(|one| {
-            amounts.contains(&one.amount_minor) || {
-                let words = input::words(one.payee.as_deref(), &one.description);
-                names.iter().any(|name| name.fits(&words))
-            }
-        });
-        Ok(may.map(|one| one.transaction).collect())
+        unlinked_that_fit(tx, scope, (&amounts, &names), unreadable).await
     }
 
     /// Brings coffer's own links to what the domain's rules say, and touches no other.
@@ -286,7 +281,13 @@ impl Household {
         }
         may.extend(kept.iter().map(|link| link.transaction));
 
-        let payments = read_payments(tx, &may, &taken, unreadable).await?;
+        let mut payments = read_payments(tx, &may, &taken, unreadable).await?;
+        // One that may be a duplicate goes on paying its bill here: that is said for a time, and a
+        // second payment linked meanwhile would pay the bill twice once it is said no more.
+        let paying: BTreeSet<_> = kept.iter().map(|link| link.transaction).collect();
+        for payment in &mut payments {
+            payment.may_be_duplicate &= !paying.contains(&payment.transaction);
+        }
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };
@@ -449,6 +450,33 @@ fn whole(read: &[ReadItem]) -> impl Iterator<Item = &ItemBills> {
     })
 }
 
+/// Those payments of `scope` without a link that are of one of `amounts` or that one of `names`
+/// fits. Adds what it can't read to `unreadable`.
+async fn unlinked_that_fit(
+    tx: &mut StoreTx,
+    scope: BillPaymentScope<'_>,
+    (amounts, names): (&BTreeSet<i64>, &[BillName]),
+    unreadable: &mut BTreeSet<String>,
+) -> Result<BTreeSet<TransactionId>, StoreError> {
+    if amounts.is_empty() && names.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    // Every word of a name has to be there, so one tells most payments apart.
+    let longest = names
+        .iter()
+        .filter_map(|name| name.words().max_by_key(|word| word.len()));
+    let longest = longest.collect();
+    let payments = tx.unlinked_payments(scope, amounts, &longest).await?;
+    unreadable.extend(payments.unreadable);
+    let may = payments.rows.iter().filter(|one| {
+        amounts.contains(&one.amount_minor) || {
+            let words = input::words(one.payee.as_deref(), &one.description);
+            names.iter().any(|name| name.fits(&words))
+        }
+    });
+    Ok(may.map(|one| one.transaction).collect())
+}
+
 /// These payments, but for those `taken` by links that can't be read. Adds the payments that can't
 /// be to `unreadable`.
 async fn read_payments(
@@ -489,16 +517,18 @@ async fn audit(
     Ok(())
 }
 
-/// Looks again, at once and every few minutes, at what the matching left waiting in `store`,
-/// until `shutdown` resolves.
+/// Matches the items there were at the upgrade, once, and looks again, at once and every few
+/// minutes, at what the matching left waiting in `store`, until `shutdown` resolves.
 pub(crate) fn spawn(
     store: Store,
+    matcher: Matcher,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
+    let matcher = Arc::new(matcher);
     tokio::spawn(async move {
         let (stop, stopped) = watch::channel(false);
         let task = tokio::spawn(supervise("bill matching", stopped.clone(), move |_| {
-            look_again_until(store.clone(), stopped.clone())
+            work_until(store.clone(), Arc::clone(&matcher), stopped.clone())
         }));
         shutdown.await;
         let _ = stop.send(true);
@@ -511,19 +541,24 @@ pub(crate) fn spawn(
     })
 }
 
-async fn look_again_until(store: Store, mut stop: watch::Receiver<bool>) {
+async fn work_until(store: Store, matcher: Arc<Matcher>, mut stop: watch::Receiver<bool>) {
     let mut backoff = Backoff::default();
+    let mut is_first_done = false;
     loop {
-        let delay = match look_again(&store).await {
+        // Apart, so that a first matching that fails keeps nothing else waiting.
+        let first = if is_first_done {
+            Ok(())
+        } else {
+            matcher.match_first(&store, &stop).await
+        };
+        is_first_done = first.is_ok();
+        let delay = match first.and(look_again(&store).await) {
             Ok(()) => {
                 backoff.reset();
                 LOOK_AGAIN
             }
             Err(error) => {
-                tracing::error!(
-                    ?error,
-                    "looking again at unmatched bills failed; trying again"
-                );
+                tracing::error!(?error, "the work on unmatched bills failed; trying again");
                 backoff.next()
             }
         };
@@ -531,6 +566,23 @@ async fn look_again_until(store: Store, mut stop: watch::Receiver<bool>) {
             return;
         }
     }
+}
+
+/// Matches the items there were at the upgrade, each in a short transaction of its own, until
+/// `stop` says so. What was matched stays, and another call goes on with the others.
+///
+/// # Errors
+///
+/// Storage failures. An item that can't be read is none: it stays for the next call.
+pub async fn match_first(
+    store: &Store,
+    clock: Arc<dyn Clock>,
+    default_zone: TimeZone,
+    stop: &watch::Receiver<bool>,
+) -> Result<(), StoreError> {
+    Matcher::new(clock, default_zone)
+        .match_first(store, stop)
+        .await
 }
 
 /// Matches what waits in `store`, in a transaction of its own. Takes no lock when nothing does,

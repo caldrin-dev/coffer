@@ -688,7 +688,9 @@ account and one range of signed amounts, and sets a category, an assignee or bot
   and writes nothing: `changes` (up to `limit`), `would_change`, `would_categorize`,
   `would_assign`, and `left_alone`, which counts what it matches but won't fill, and why.
 - `POST /api/v1/rules/{rule_id}/apply` does it and answers the same counts. It is safe to
-  repeat, and if the call is cut short what it did stays, so calling again carries on. A
+  repeat. It goes on to its end if you leave before the answer, so let it end before you take it
+  back; if the server stops partway, what it did stays, and calling again carries on. Four rules
+  run or are taken back at once: send more side by side and they wait their turn, up to 25 seconds. A
   dry run reads at most the oldest 20,000 open transactions, and `complete: false` says so.
 - `GET /api/v1/transactions?rule={rule_id}` lists what a rule filled and nobody has changed
   since. `POST /api/v1/rules/{rule_id}/undo` takes that back and reopens each field, so a
@@ -1540,4 +1542,23 @@ In a batch it starts with the operation: "operations[0]: `operations[0].patch.sp
 is missing: it must be a whole number from -9223372036854775808 to 9223372036854775807". It never
 echoes what you sent, an unknown name included. A problem may carry a `Retry-After` header (seconds) and the
 same number as `retry_after` in its body, absent when there is no wait: wait
-that long before retrying. Request bodies are limited to 256 KiB.
+that long before retrying. It is only timing, and never says that nothing was done.
+Request bodies are limited to 256 KiB.
+
+### Was my change made?
+
+When a change fails, `outcome` says what became of it:
+
+| `outcome` | What happened | What to do |
+|---|---|---|
+| `not_started` | Nothing was done | Wait `retry_after` seconds, if it is there, then send the same request again |
+| `unknown` | The change may have been made, or part of it | Send it again only with its `Idempotency-Key`; otherwise read first |
+| absent | An ordinary refusal, such as a 404 or a 422, or a failed read | Do what `detail` says; a read can always be sent again |
+
+No answer at all counts as `unknown`. `not_started` comes with `request_timeout` (408: the
+request's body took too long to arrive), `sync_rate_limited` (429), the `busy` (503) of a change to
+a connection, or of a rule's run or its undoing, that got no place in time, and a tool refused because too many are running. Every other 5xx of
+a change is `unknown`, and so is any tool that ran out of time, one that only reads included: send
+that one again. A rule's run or its undoing that is refused or failed after it had changed something
+says `unknown` whatever its status, a 401, 403 or 404 included. `not_started` is about the change you
+asked for: coffer may still have recorded that your token was used.

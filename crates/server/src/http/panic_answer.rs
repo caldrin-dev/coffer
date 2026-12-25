@@ -17,15 +17,24 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use tower_http::catch_panic::CatchPanicLayer;
 
+use super::outcome::{LOOK_FIRST, may_change};
 use super::pages::in_api;
 use super::problem::{Problem, ProblemCode};
 
-const PAGE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-                    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-                    <title>Something went wrong</title></head><body>\
-                    <h1>Something went wrong</h1>\
-                    <p>coffer hit an internal error. Please try again.</p>\
-                    </body></html>";
+/// What the page says after a read.
+const TRY_AGAIN: &str = "Please try again.";
+
+/// The page, saying what to do next in `advice`, a fixed text.
+fn page(advice: &str) -> String {
+    format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Something went wrong</title></head><body>\
+         <h1>Something went wrong</h1>\
+         <p>coffer hit an internal error. {advice}</p>\
+         </body></html>"
+    )
+}
 
 /// Marks the response to a panic for [`answer`].
 #[derive(Debug, Clone, Copy)]
@@ -45,15 +54,23 @@ fn mark_panicked(_panic: Box<dyn Any + Send + 'static>) -> Response {
 /// which the catching layer cannot see.
 pub(super) async fn answer(request: Request, next: Next) -> Response {
     let in_api = in_api(request.uri());
+    let change = may_change(request.method(), request.uri().path());
     let response = next.run(request).await;
     if response.extensions().get::<Panicked>().is_none() {
         return response;
     }
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     if in_api {
-        return Problem::new(status, ProblemCode::Internal, "Internal error").into_response();
+        let problem = Problem::new(status, ProblemCode::Internal, "Internal error");
+        let problem = if change {
+            problem.of_a_change()
+        } else {
+            problem
+        };
+        return problem.into_response();
     }
-    let mut page = Response::new(Body::from(PAGE));
+    let advice = if change { LOOK_FIRST } else { TRY_AGAIN };
+    let mut page = Response::new(Body::from(page(advice)));
     *page.status_mut() = status;
     page.headers_mut().insert(
         header::CONTENT_TYPE,

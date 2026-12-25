@@ -11,7 +11,8 @@ use coffer_domain::money::Currency;
 use coffer_domain::policy::AccountScope;
 use coffer_domain::rules::{RuleSubject, TransferLeg};
 use coffer_domain::transactions::{
-    Description, Memo, Notes, Payee, ReviewStatus, TransactionFlag, TransactionOrigin, UserState,
+    Buyer, Description, Memo, Notes, Payee, ReviewStatus, TransactionFlag, TransactionOrigin,
+    UserState,
 };
 use std::collections::HashMap;
 
@@ -29,7 +30,7 @@ use crate::{Page, PageRequest, Store, StoreError, StoreTx};
 macro_rules! columns {
     () => {
         "id, account_id, origin, posted_on, transacted_on, pending, amount_minor, currency, \
-         raw_description, imported_payee, payee, payee_edited, memo, notes, review, \
+         raw_description, imported_payee, payee, payee_edited, memo, buyer, notes, review, \
          assignee_id, reviewed_by_member, reviewed_by_agent, reviewed_at, \
          categorized_by_member, categorized_by_agent, categorized_by_system, \
          categorized_by_rule, categorized_at, assigned_by_member, assigned_by_agent, \
@@ -96,6 +97,8 @@ pub struct TransactionRecord {
     pub payee: Option<Payee>,
     pub payee_edited: bool,
     pub memo: Option<Memo>,
+    /// The bank's name for who bought, from the record it shows.
+    pub buyer: Option<Buyer>,
     pub notes: Option<Notes>,
     pub review: ReviewStatus,
     pub assignee: Option<MemberId>,
@@ -459,6 +462,7 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
         payee: label(row, "payee", Payee::parse)?,
         payee_edited: flag(row, "payee_edited")?,
         memo: label(row, "memo", Memo::parse)?,
+        buyer: label(row, "buyer", Buyer::parse)?,
         notes: label(row, "notes", Notes::parse)?,
         review: parsed(row, "review")?,
         assignee: parsed_opt(row, "assignee_id")?,

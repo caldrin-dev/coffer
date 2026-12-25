@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use coffer_domain::ids::{ProviderAccountId, SourceRecordId};
 use coffer_domain::matching::DATE_TOLERANCE_DAYS;
-use coffer_store::{SourceRecord, StoreError, StoreTx};
+use coffer_store::{SourceRecord, StatementProof, StoreError, StoreTx};
 
 use super::posted_by;
 
@@ -117,6 +117,23 @@ pub(crate) async fn reported_as_two(
     };
     let posted = posted_by(one, ignored);
     for by in posted.intersection(&posted_by(other, ignored)) {
+        if tx.takes_statements(*by).await? {
+            // Its records are never seen again, so what says they are two is one file that
+            // lists both purchases. No sync takes a statement's record back.
+            let of = |sources: &[SourceRecord]| {
+                let mut its = sources.iter().filter(|one| one.provider_account == *by);
+                its.find_map(|one| one.transaction)
+            };
+            if let (Some(one), Some(other)) = (of(one), of(other))
+                && !tx
+                    .proven_apart(one, &[other], StatementProof::AgainstMerging)
+                    .await?
+                    .is_empty()
+            {
+                return Ok(true);
+            }
+            continue;
+        }
         let its = |sources: &'_ [SourceRecord]| -> Vec<SourceRecord> {
             let its = sources.iter().filter(|one| one.provider_account == *by);
             its.cloned().collect()

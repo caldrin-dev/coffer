@@ -195,6 +195,7 @@ async fn history_of(
                 raw_description: Description::parse(&text).unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: now,
             });
@@ -255,6 +256,7 @@ async fn one_record_after_20_000_purchases() {
                 raw_description: Description::parse("SHOP NUMBER 3").unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: world.server.clock.now(),
             });

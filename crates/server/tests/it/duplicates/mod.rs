@@ -177,6 +177,7 @@ fn record(
         description: description.into(),
         payee: None,
         memo: None,
+        buyer: None,
         pending,
         replaces_provider_id: None,
         dating: None,

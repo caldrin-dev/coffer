@@ -2,11 +2,10 @@
 //! calls the API makes, so they are audited and checked the same. Every refusal is fixed
 //! text and never repeats what was typed.
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::response::Redirect;
-use axum::routing::post;
 use coffer_domain::money::{Currency, DecimalAmount};
 use coffer_domain::plan::{EmergencyFund, EmergencyFundTarget, MAX_EMERGENCY_FUND_MONTHS};
 use coffer_domain::policy::{Action, authorize};
@@ -26,10 +25,10 @@ const REMOVE: &str = "/admin/household/emergency-fund/{currency}/remove";
 /// Where every form here sends the admin back to.
 const BACK: &str = "/admin/household#emergency-fund";
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route(SET, post(set))
-        .route(REMOVE, post(remove))
+pub(super) fn routes() -> Routes {
+    Routes::new()
+        .route(SET, post(Class::Write, set))
+        .route(REMOVE, post(Class::Write, remove))
 }
 
 /// What one target says: "10,000.00" or "3 months of planned spending".

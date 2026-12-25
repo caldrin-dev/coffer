@@ -5,10 +5,9 @@
 
 mod forms;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use coffer_domain::transactions::CategoryKind;
 use maud::{Markup, html};
 
@@ -28,14 +27,29 @@ const GROUPS: &str = "/category-groups";
 const KIND_LOCKED: &str =
     "Its kind can't change while a planned item uses it or spending in it is linked to a goal.";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(PAGE, get(categories_page).post(forms::create_category))
-        .route("/categories/{id}", post(forms::update_category))
-        .route("/categories/{id}/archive", post(forms::archive_category))
-        .route(GROUPS, post(forms::create_group))
-        .route("/category-groups/{id}", post(forms::update_group))
-        .route("/category-groups/{id}/archive", post(forms::archive_group))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            PAGE,
+            get(Class::Read, categories_page).post(Class::Write, forms::create_category),
+        )
+        .route(
+            "/categories/{id}",
+            post(Class::Write, forms::update_category),
+        )
+        .route(
+            "/categories/{id}/archive",
+            post(Class::Write, forms::archive_category),
+        )
+        .route(GROUPS, post(Class::Write, forms::create_group))
+        .route(
+            "/category-groups/{id}",
+            post(Class::Write, forms::update_group),
+        )
+        .route(
+            "/category-groups/{id}/archive",
+            post(Class::Write, forms::archive_group),
+        )
 }
 
 async fn categories_page(

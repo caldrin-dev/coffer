@@ -187,8 +187,16 @@ read again, frees payments of any day, so then all are judged. The money that ar
 **Until the first matching** (step 5) coffer links nothing to an item that was there at the upgrade: `bills_first_matching`
 lists them, and an edit never links months of payments. An item made since is matched at once. The job takes an item off the
 list, which has it matched. A link by hand works from the start. One limit: an amount changed before the job ran isn't
-kept for bills that only a payment closed, as no link says yet that they were paid. Step 5 must judge each bill at the amount its
-versions gave when it was paid.
+kept for bills that only a payment closed, as no link says yet that they were paid. So the job judges each bill by the
+plan as it was written when its payment posted: it goes through the days on which the plan changed, oldest first, and a payment
+of such a day is read before the change. Rent of 100 paid on the 3rd stays paid when the plan was raised to 112 on the 20th, and 100
+is kept in `bill_amounts`. What a change left open is judged again after it, as on any write. A bill keeps its place in its month
+when its day moved, and a link to one that has no date any more isn't written. An item paused meanwhile is judged up to the month
+it was paused in. The day a payment posted is all coffer knows of when it was paid.
+What a link that is already there pays counts under every plan the job goes through, whatever day its payment posted: a bill
+that it pays whole today takes no other payment, and one it pays in part only its rest. So does each link of a payment that pays
+two bills, even while the other bill has no date yet. A one-off's moved day has no history: it is judged at the day it has now, so one
+paid on 6 November and moved to 20 December before the job ran is left open, and coffer asks.
 
 **A database that can't do the work** is no item's failure: the write commits without new links, all stays noted, and
 the next write or a job tries again. A commit that isn't counted as a change (app API design §4.3) or that only read matches
@@ -283,7 +291,7 @@ the plan says something else of it.
 | Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link |
 | A merge | The one kept keeps its link, or takes the other's, coffer's own included however the one kept is filed: only another amount has that judged again. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
-| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile |
+| It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile. coffer links no other payment for what that one paid: told apart, the two would pay the bill twice |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again once the payment is filed to other categories or goals, not for another edit of its splits |
 | The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again |
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6), and stays as for a duplicate |
@@ -508,8 +516,29 @@ part of `months.rs`, about 1,000 lines. An estimate of what is added, without te
   not held, not said, not asked about, even if one was never paid.
 - **No past month changes a budget of today.** What each budget carried into the month of the upgrade is worked out once
   more by the old rule and kept in `budget_openings`. Earlier months are shown by the new reading and marked as such.
-- The first matching reads the last 12 months in a job of short transactions, like the net worth rebuild. Until it
-  reaches an item, that item reads as one whose matching failed: open, held and said.
+  Only a budget that repeats less often than monthly carries anything, so only one whose period began before that month gets a row: its amount in that month,
+  less what the earlier months of its period spent, after the covers made in them. It is below 0 when the budget was over, and
+  above the amount when more was refunded than spent. The month is the one after the oldest `owed_from`, so the two never
+  disagree, and it stays that month if the job runs in a later one: the old rule still says what was carried into it, and with
+  what was spent since that gives the amounts shown today. A row is written once. The rows are worked out before the job
+  waits for its turn to write, and once more in that turn if the audit log or the day says that something changed between.
+  **A budget that is paused** when the job runs gets its row too: what the old rule would show if it alone were taken up. That changes
+  no other budget's row, so a purchase may count on a paused budget's row and on that of an active one of its category.
+  **What holds the rows up.** They are worked out from all that the old rule reads, so none is written while any of it can't be
+  read: an active item, a paused one that is or was a budget, the amounts and schedules over time of any item, a settlement, a cover, an
+  account or its balances, a bank account, an exchange rate, a transfer link, a transaction or its splits, the emergency fund targets or the settings. Every
+  item that is or was a budget then stays on the list until the next start. Items that only ever were bills don't wait.
+  **A missing row** means that nothing was carried: the budget starts that month with its whole amount. A budget whose period began before
+  that month and that has no row, because it was made or made a budget after the job, is worked out by the new rule from the first day of its period.
+- The first matching goes through the items in a job of short transactions, one for each item, like the net worth rebuild. Until it
+  reaches an item, that item reads as one whose matching failed: open, held and said. It reads the payments from 7 days before the
+  item's `owed_from` on, however long ago that is, and no older one: that is the first payment that can pay a bill that is owed, and older bills are history.
+  Reading 12 months, as first planned, would find no other link. An item that can't be read stays on the list, is logged
+  once, and is tried again at the next start.
+- **What somebody linked holds under every earlier plan.** A bill whose links pay it whole today takes no other payment. One they
+  pay in part takes, under an earlier plan, at most its rest in that plan's currency, and nothing when a link is in another
+  currency. The plan of today then reads a bill still open as on any write.
+- **What a possible duplicate paid stays paid here too** (§7): while it is flagged its link holds the bill, and it takes no other.
 - The household then sees one question for each item with a bill open in the last two months, and the form for names.
 - Downgrading needs the backup taken before.
 

@@ -604,7 +604,8 @@ async fn serve(config: Config) -> Result<(), CliError> {
 
 /// Serves `state` on `listener`, with the sync scheduler and the exchange rate
 /// jobs running, until `shutdown` resolves; then drains in-flight requests, waits
-/// for the connections being added, reconnected or removed, stops the jobs and returns.
+/// for the connections being added, reconnected or removed and for the batch of a rule being
+/// run, stops the jobs and returns.
 ///
 /// Logs the setup link when no admin exists. That is the only place a setup
 /// link is logged: with no channel to the operator, and the link
@@ -649,12 +650,17 @@ pub async fn serve_within(
     };
     let scheduler = scheduler::spawn(state.clone(), stop_with_the_server(stopped.clone()));
     let rates = fx::spawn(Arc::clone(&state.fx), stop_with_the_server(stopped.clone()));
-    let bills = crate::bills::spawn(state.store.clone(), stop_with_the_server(stopped.clone()));
-    let sync = Arc::clone(&state.sync);
+    let matcher = crate::bills::Matcher::new(
+        Arc::clone(&state.clock),
+        state.config.default_timezone.clone(),
+    );
+    let stopping = stop_with_the_server(stopped.clone());
+    let bills = crate::bills::spawn(state.store.clone(), matcher, stopping);
+    let (sync, ledger) = (Arc::clone(&state.sync), Arc::clone(&state.ledger));
     let store = state.store.clone();
     let connections_stop = stopped.clone();
     let serving = async {
-        let stopping = Arc::clone(&sync);
+        let (stopping, rules) = (Arc::clone(&sync), Arc::clone(&ledger));
         let service = listener::service(http::router_within(state, limits.body));
         let listener = BoundedListener::new(listener, limits, connections_stop);
         let served = axum::serve(listener, service)
@@ -662,13 +668,16 @@ pub async fn serve_within(
                 shutdown.await;
                 // Before anything is waited for: a token not yet spent stays unspent.
                 stopping.close_connection_places();
+                // A rule being run ends at its next batch, and its request with it.
+                rules.close_rule_work();
                 // Ends the connections that ask nothing, one with half a head included.
                 // The background tasks stop once `stop` is dropped in any case.
                 let _ = stop.send(true);
             })
             .await;
-        // A connection being added goes on after its request went away.
+        // A connection being added goes on after its request went away, as does a rule's batch.
         sync.connections_settled().await;
+        ledger.rule_work_settled().await;
         // Not the error itself: its text holds the panic's message.
         if let Err(err) = scheduler.await {
             tracing::error!(

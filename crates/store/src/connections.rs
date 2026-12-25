@@ -10,6 +10,7 @@ use sqlx::{Row, SqliteExecutor};
 
 use crate::convert::{corrupt, parsed, text, text_opt, time, time_opt};
 use crate::members::expect_one;
+use crate::statements::STATEMENT_PROVIDER;
 use crate::{Store, StoreError, StoreTx};
 
 macro_rules! columns {
@@ -372,6 +373,8 @@ impl StoreTx {
     }
 }
 
+/// These leave out what statements feed ([`STATEMENT_PROVIDER`]): there is nothing there to
+/// sync, reconnect or remove.
 impl Store {
     /// Fetch a connection.
     ///
@@ -379,7 +382,11 @@ impl Store {
     ///
     /// `NotFound` if there is no such connection.
     pub async fn get_connection(&self, id: ConnectionId) -> Result<ConnectionRecord, StoreError> {
-        fetch_connection(&self.pool, id).await
+        let found = fetch_connection(&self.pool, id).await?;
+        if found.provider == STATEMENT_PROVIDER {
+            return Err(StoreError::NotFound);
+        }
+        Ok(found)
     }
 
     /// Every connection, removed ones included, oldest first.
@@ -388,7 +395,9 @@ impl Store {
     ///
     /// Backend failures, or a row that no longer parses.
     pub async fn list_connections(&self) -> Result<Vec<ConnectionRecord>, StoreError> {
-        fetch_connections(&self.pool).await
+        let mut found = fetch_connections(&self.pool).await?;
+        found.retain(|connection| connection.provider != STATEMENT_PROVIDER);
+        Ok(found)
     }
 }
 

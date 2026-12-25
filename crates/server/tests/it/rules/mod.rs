@@ -9,11 +9,13 @@
 
 mod access;
 mod arrival;
+mod leaving;
 mod manual;
 mod meeting;
 mod races;
 mod undo;
 mod validation;
+mod waiting;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -42,6 +44,7 @@ use jiff::civil::date;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 struct World {
@@ -292,6 +295,34 @@ impl World {
         )
     }
 
+    /// `method uri` from a client of its own, with the write token.
+    fn sent(&self, method: Method, uri: &str) -> JoinHandle<(StatusCode, Value)> {
+        self.sent_with(&self.write, method, uri)
+    }
+
+    /// The same, with `token`.
+    fn sent_with(
+        &self,
+        token: &SecretToken,
+        method: Method,
+        uri: &str,
+    ) -> JoinHandle<(StatusCode, Value)> {
+        let bearer = format!("Bearer {}", token.expose_secret());
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, bearer)
+            .body(Body::empty())
+            .unwrap();
+        let app = router(self.server.app_state());
+        tokio::spawn(async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap())
+        })
+    }
+
     /// Creates a rule with the write token and answers its id.
     async fn rule(&self, body: Value) -> String {
         let (status, rule) = self
@@ -414,6 +445,7 @@ fn record(id: &str, amount_minor: i64, description: &str) -> NormalizedTransacti
         description: description.into(),
         payee: None,
         memo: None,
+        buyer: None,
         pending: false,
         replaces_provider_id: None,
         dating: None,

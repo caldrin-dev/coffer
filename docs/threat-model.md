@@ -187,7 +187,11 @@
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands, and a removal not saved after the provider disconnected is logged
-  with the connection's id. A long rule run stops at its next batch and keeps what is done; a
+  with the connection's id. A rule being run or taken back goes on when its client leaves, as a
+  connection being added does, at most 4 at once (others wait their turn for 25 seconds, holding no
+  connection to the database, and the credential is read again after the wait; the places have no share per member or token,
+  so one write token sending many side by side can make others' runs wait and be refused), and asks before each batch of 100 whether the
+  actor still may: ending the credential stops it at its next batch, and what is done stays. A
   sync already queued is the server's own work and goes on. What a request only reads isn't
   checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
   are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
@@ -254,6 +258,12 @@
   whose end isn't committed yet, to read what it could read a moment before: its writes are
   refused by `Store::begin_for`. The idle limit counts from the last use recorded, so a skipped
   one can only end a session earlier, never later.
+- **A secret shown once is made only when its page can be drawn.** All that the page needs is read
+  before an agent token, an invite or a re-enroll link is stored, so a failed read creates none.
+  After an invite, the list of invites is read once more: if that fails, the link is shown with
+  the list read before, but a database with no free connection can delay it by up to 10 s.
+  *What remains:* an answer lost on its way leaves a live secret nobody saw. A token and an invite
+  are listed and can be revoked; a link works once and expires.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to
@@ -585,7 +595,7 @@
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
     library says the request is over, a client having gone away or the 45 seconds having run out,
     and an unfinished write rolls back. But any writing tool may have committed just before,
-    or the 45 seconds may end as it commits, so both the 503 and the 408 tell the agent to read it
+    or the 45 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
     back. A batch is atomic, so what it finds is all of it or none. A create retried without its
     `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.
@@ -676,8 +686,33 @@
   computed when read, for a member to confirm, and is never stored, logged or audited,
   and never applied by itself.
 
+- **A card statement is untrusted input that a person hands in.** Its size, lines, fields and days are bounded before
+  anything is stored, it is read with no guess, and an error names a column and a line, never a value. The file is neither
+  kept nor logged: its lines are, as a bank's records are. Only a member imports or previews one, signed in in a
+  browser or in the phone app (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
+  account an import or a preview compares it with is bounded too, since an import holds the write lock. The answer to a file or
+  an operation that is known already has no such bound: it is worked out once the write lock is given up, so it holds up
+  nobody's change, and may take seconds after many files of the same days. A merge of two statement purchases reads, under the write lock,
+  only the imports whose lines stood for the records they hold, and those of what they are asked about with; what all
+  imports may list bounds that. Each import is audited, and so is a
+  known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
+  **What a preview and a receipt tell** is counts, the ids of purchases of that card (those merged that may be two, those listed only as
+  they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.
+  The refusal of a file that is in another account already names that account. All go only to who may import, who reads every account anyway. No log line holds any of it but the ids of the import and the
+  account and two counts.
+- **Which statement line came last goes by a number,** given to each import under the write lock, one more than the last, and
+  not by a clock. So a clock that is wrong or set back can't make a merge show an amount that was corrected since. It is
+  the order of the imports, not the age of the files, which no file tells: if an older export is shared after a newer one, a
+  line it adds counts as the later, and a merge shows its amount. The number
+  tells how many imports there were and nothing else. An agent with the `review` area can merge a pair that coffer
+  flagged, and the purchase then shows the later line's amount; un-merging takes that back, and both are audited.
+
 ## Accepted residual risks
 
+- **The name of who bought stays in the audit log.** A statement names the buyer, who may be a child. The name goes with the
+  purchase's description and amount into the audit entries of an import, a merge and an un-merge, and stays there
+  after the purchase is deleted. Whoever reads the audit log reads it: members, and tokens with `transactions` on every
+  account. No log line, error or `Debug` holds it.
 - **A server killed while it stores new credentials loses them.** Between the provider's answer and
   the commit they exist only in memory, never on disk in clear, so a crash, a power cut or a stop
   that outlasts the container's grace period leaves a SimpleFin setup token spent for nothing, or a

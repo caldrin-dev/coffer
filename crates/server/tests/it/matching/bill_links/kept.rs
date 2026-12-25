@@ -30,6 +30,7 @@ impl Rent {
             payee: now.imported_payee.filter(|_| text.is_none()),
             description: text.unwrap_or(now.raw_description),
             memo: now.memo,
+            buyer: now.buyer,
         };
         let at = self.world.server.clock.now();
         tx.update_imported_fields(transaction, &fields, at)

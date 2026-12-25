@@ -48,6 +48,7 @@ mod sources;
 mod spending;
 mod spending_comparison;
 mod spending_sql;
+mod statements;
 mod sync_runs;
 mod thresholds;
 mod token_grants;
@@ -73,10 +74,10 @@ pub use app_sessions::{
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
 pub use bills::{
-    BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
-    BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
-    BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable, ReadableBills, SaidBy,
-    WhyJudged,
+    AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord,
+    BillNameState, BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords,
+    BillRefusalRecord, BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable,
+    ReadableBills, SaidBy, WhyJudged,
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use categories::{
@@ -121,6 +122,10 @@ pub use settlements::SettlementRecord;
 pub use sources::{CandidateRow, ImportedFields, NewSource, SourceRecord, SourceUpdate};
 pub use spending::{SpendingData, SpendingFilter};
 pub use spending_comparison::{SpendingComparisonRead, WithoutSplitsData};
+pub use statements::{
+    HeldElsewhere, NewStatementImport, STATEMENT_PROVIDER, StatementCounts, StatementImportRecord,
+    StatementLine, StatementProof, StatementPurchase, StatementRecord,
+};
 pub use sync_runs::{NewSyncRun, QueuedRun, RunCounts, SyncRunRecord};
 pub use transactions::{
     AssigneeChange, AssigneeFilter, Attribution, BillsWord, NewTransaction, PayeeChange,

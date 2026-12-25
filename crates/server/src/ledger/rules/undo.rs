@@ -2,6 +2,7 @@
 //! Each field reopens, which clearing it by hand wouldn't: that says it stays empty, so a
 //! corrected rule would skip it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges};
@@ -16,6 +17,7 @@ use coffer_store::StoreError;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::to_the_end::to_the_end;
 use crate::canonical::undo_rule_fills;
 use crate::ledger::{Ledger, LedgerError, audit};
 
@@ -85,24 +87,64 @@ impl Ledger {
     /// Each write transaction holds its own audit entries and a `rule.undo` entry with its
     /// counts. Stopped partway, what is done stays done, and asking again carries on.
     ///
+    /// Once it has a place it goes on if the caller is dropped.
+    ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] for a rule `actor` may not see, and for a deleted or unknown
     /// one without write on every account; [`LedgerError::Denied`] without the right to change
-    /// it, or on losing it; [`LedgerError::Auth`] when the actor stops holding; storage failures.
-    pub async fn undo_rule(&self, actor: &Actor, id: RuleId) -> Result<RuleUndone, LedgerError> {
+    /// it, or on losing it; [`LedgerError::Auth`] when the actor stops holding;
+    /// [`LedgerError::RulesBusy`] with nothing done; [`LedgerError::RuleCutShort`] when the
+    /// server stops; storage failures.
+    pub async fn undo_rule(
+        self: &Arc<Self>,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<RuleUndone, LedgerError> {
+        self.scope_to_take_back_on(actor, id).await?;
+        let (place, actor) = self.rule_place(actor, id).await?;
+        let scope = self.scope_to_take_back_on(&actor, id).await?;
+        let ledger = Arc::clone(self);
+        let undoing = async move {
+            let mut result = RuleUndone::default();
+            match ledger.take_back(&actor, id, &scope, &mut result).await {
+                Ok(()) => Ok(result),
+                Err(error) => Err(error.after(result.changed)),
+            }
+        };
+        to_the_end(place, "taking back a rule's work", undoing).await
+    }
+
+    /// [`Self::undo_scope`] of whom may read the household. Asked before waiting for a place
+    /// and again after.
+    async fn scope_to_take_back_on(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<AccountScope, LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
-        let scope = self.undo_scope(actor, &access, id).await?;
-        let mut result = RuleUndone::default();
+        self.undo_scope(actor, &access, id).await
+    }
+
+    /// What [`Self::undo_rule`] does in its place, counted in `result` as each batch commits.
+    async fn take_back(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+        scope: &AccountScope,
+        result: &mut RuleUndone,
+    ) -> Result<(), LedgerError> {
         let mut after = None;
         loop {
+            self.unless_stopping()?;
             let page = self
                 .store
-                .transactions_filled_by_rule(&scope, id, after, READ_PAGE)
+                .transactions_filled_by_rule(scope, id, after, READ_PAGE)
                 .await?;
             let ids: Vec<TransactionId> = page.iter().map(|record| record.id).collect();
             for batch in ids.chunks(WRITE_BATCH) {
+                self.unless_stopping()?;
                 let done = self.undo_rule_batch(actor, id, batch).await?;
                 result.changed += done.changed;
                 result.categorized += done.categorized;
@@ -112,7 +154,7 @@ impl Ledger {
             }
             after = page.last().map(|record| record.id);
             if page.len() < READ_PAGE as usize {
-                return Ok(result);
+                return Ok(());
             }
         }
     }

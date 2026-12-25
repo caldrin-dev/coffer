@@ -348,6 +348,7 @@ impl World {
                 raw_description: description.clone(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: now,
             })
@@ -371,6 +372,7 @@ impl World {
                     description,
                     payee: None,
                     memo: None,
+                    buyer: None,
                 },
                 amount_raw: "-25.00".to_owned(),
                 seen_at: now,

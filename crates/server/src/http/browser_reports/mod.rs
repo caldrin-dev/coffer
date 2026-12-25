@@ -34,11 +34,10 @@ mod limiter;
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, post};
 use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::routing::post;
 use coffer_domain::time::Clock;
 use jiff::Timestamp;
 use url::Url;
@@ -55,15 +54,15 @@ pub(super) const PATH: &str = "/browser-reports";
 const BODY_LIMIT: usize = 8 * 1024;
 
 /// The route, with limits of its own: they last as long as the router.
-pub(super) fn routes(state: &AppState) -> Router<AppState> {
+pub(super) fn routes(state: &AppState) -> Routes {
     let intake = Arc::new(Intake {
         clock: Arc::clone(&state.clock),
         public_url: state.config.public_url.clone(),
         limiter: Limiter::default(),
     });
-    Router::new().route(
+    Routes::new().route(
         PATH,
-        post(move |request: Request| {
+        post(Class::Open, move |request: Request| {
             let intake = Arc::clone(&intake);
             async move {
                 intake.receive(request).await;

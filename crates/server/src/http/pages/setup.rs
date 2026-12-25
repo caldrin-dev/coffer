@@ -3,11 +3,11 @@
 
 use std::str::FromStr as _;
 
+use crate::http::routes::{Class, Routes, get, post};
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use coffer_domain::identity::{DisplayName, TokenName, Username};
 use maud::html;
 use serde::Deserialize;
@@ -20,12 +20,12 @@ use crate::auth::{AuthError, CeremonyId, InvitePreview};
 use crate::http::AppState;
 use crate::http::problem::Problem;
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/setup/{token}", get(link_page))
-        .route("/invite/{token}", get(link_page))
-        .route("/auth/enroll/begin", post(begin))
-        .route("/auth/enroll/finish", post(finish))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route("/setup/{token}", get(Class::Open, link_page))
+        .route("/invite/{token}", get(Class::Open, link_page))
+        .route("/auth/enroll/begin", post(Class::Open, begin))
+        .route("/auth/enroll/finish", post(Class::Open, finish))
 }
 
 async fn link_page(

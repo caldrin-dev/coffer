@@ -17,7 +17,8 @@
 //!   and the discarded values are recorded in the audit `before`.
 //! - The target keeps its imported fields, except that a pending target
 //!   merged with a posted duplicate takes the duplicate's (as when the
-//!   sync attaches a posted record to its pending form); a single split
+//!   sync attaches a posted record to its pending form), and that two of one
+//!   card's statements show the line that came last; a single split
 //!   follows a new amount.
 //! - A transfer link is user state too (spec §8.12 T7): a target keeps its own, and the
 //!   duplicate's is ended if the caller discards it, which needs write access to the other leg.
@@ -37,6 +38,7 @@
 //! what it kept from being asked is looked at again there and then.
 
 mod said;
+mod shown;
 
 use std::collections::BTreeSet;
 
@@ -46,11 +48,12 @@ use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::policy::{AccountLevel, WriteArea, authorize_account, authorize_account_change};
 use coffer_domain::transactions::{Memo, Payee, ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{
-    ImportedFields, KeptApart, NewTransaction, SourceRecord, StoreError, StoreTx, TransactionRecord,
+    KeptApart, NewTransaction, SourceRecord, StoreError, StoreTx, TransactionRecord,
 };
 use jiff::Timestamp;
 
 pub(crate) use self::said::MERGE_CUTS_SAID;
+use self::shown::representative;
 use super::transactions::{
     Revision, TransactionView, attribution, check_revision, current_splits, splits_value,
 };
@@ -133,36 +136,6 @@ fn would_lose(duplicate: &TransactionRecord, turned: bool, cuts_said: bool) -> &
     } else {
         MERGE_CONFLICT
     }
-}
-
-/// The imported fields `record` shows.
-fn imported_fields(record: &TransactionRecord) -> ImportedFields {
-    ImportedFields {
-        posted_on: record.posted_on,
-        transacted_on: record.transacted_on,
-        pending: record.pending,
-        amount_minor: record.amount_minor,
-        description: record.raw_description.clone(),
-        payee: record.imported_payee.clone(),
-        memo: record.memo.clone(),
-    }
-}
-
-/// The record whose fields a transaction holding `sources` shows: a posted
-/// one before any pending one (a pending record never overwrites a posted
-/// transaction), then the one seen last.
-fn representative(sources: &[&SourceRecord]) -> Option<ImportedFields> {
-    sources
-        .iter()
-        .max_by_key(|source| {
-            (
-                !source.fields.pending,
-                source.last_seen_at,
-                source.fields.posted_on,
-                source.id,
-            )
-        })
-        .map(|source| source.fields.clone())
 }
 
 /// The duplicate's audit record as it is merged away: what identified it,
@@ -445,9 +418,10 @@ impl Ledger {
             (target, duplicate)
         };
         let first_record = target.origin == manual && !duplicate.sources.is_empty();
-        let takes_fields = first_record || (target.pending && !duplicate.pending);
-        let cuts_said =
-            said::is_cut(&mut tx, actor, &access, (&target, &duplicate), takes_fields).await?;
+        // Said once: what it will show is what the word of a bill has to fit.
+        let shows = shown::once_merged(&mut tx, &target, &duplicate, first_record).await?;
+        let sides = (&target, &duplicate);
+        let cuts_said = said::is_cut(&mut tx, actor, &access, sides, shows.amount_minor).await?;
         // Turned, what the caller agreed to discard is what stays: that is no word about the
         // other one's.
         let has_state = duplicate.entered_by_hand || !duplicate.user_state().is_empty();
@@ -474,16 +448,8 @@ impl Ledger {
         if first_record {
             changes = hold_records(&mut tx, target.id, changes).await?;
         }
-        if takes_fields {
-            changes = apply_imported_fields(
-                &mut tx,
-                &target,
-                &imported_fields(&duplicate),
-                changes,
-                &attribution(actor, now),
-            )
-            .await?;
-        }
+        let by = attribution(actor, now);
+        changes = apply_imported_fields(&mut tx, &target, &shows, changes, &by).await?;
 
         // It holds a record again, as when a sync attaches one.
         if target.flags.contains(&TransactionFlag::SourceRemoved) && !duplicate.sources.is_empty() {
@@ -562,6 +528,7 @@ impl Ledger {
                 raw_description: fields.description.clone(),
                 imported_payee: fields.payee.clone(),
                 memo: fields.memo.clone(),
+                buyer: fields.buyer.clone(),
                 notes: None,
                 created_at: now,
             })
@@ -592,6 +559,13 @@ impl Ledger {
             .set("description", created.raw_description.as_str())
             .set("payee", created.payee.as_ref().map(Payee::as_str))
             .set("memo", created.memo.as_ref().map(Memo::as_str))
+            .set(
+                "buyer",
+                fields
+                    .buyer
+                    .as_ref()
+                    .map(coffer_domain::transactions::Buyer::as_str),
+            )
             .set("source", source);
         audit(
             &mut tx,
@@ -732,6 +706,7 @@ mod tests {
             transacted_in: None,
             currency: None,
             took_hold: false,
+            import_number: None,
             transaction: None,
             fields: ImportedFields {
                 posted_on: date(2026, 10, 10),
@@ -741,6 +716,7 @@ mod tests {
                 description: Description::parse("SHOP").unwrap(),
                 payee: None,
                 memo: None,
+                buyer: None,
             },
             amount_raw: amount.to_string(),
             fingerprint: String::new(),
