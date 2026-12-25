@@ -40,6 +40,25 @@ pub(super) struct Happened {
     pub(super) asked_again: usize,
 }
 
+/// Those that aren't rare, in the order of [`Happened::each`].
+pub(super) const OFTEN: [&str; 15] = [
+    "asked_again",
+    "to_check",
+    "merged",
+    "dismissed",
+    "by_hand",
+    "parted",
+    "told",
+    "stale",
+    "paid",
+    "removed",
+    "kept",
+    "in_another_file",
+    "undo_stale",
+    "again",
+    "not_deleted",
+];
+
 impl Happened {
     /// All of them, the rare ones last.
     fn each(&mut self) -> [&mut usize; 23] {
@@ -76,8 +95,10 @@ impl Happened {
         }
     }
 
-    /// Whether each happened, but for the rare ones.
-    pub(super) fn all_did(&mut self) -> bool {
-        self.each().iter().take(15).all(|count| **count > 0)
+    /// Which of [`OFTEN`] never happened.
+    pub(super) fn never(&mut self) -> Vec<&'static str> {
+        let counted = OFTEN.into_iter().zip(self.each());
+        let never = counted.filter(|(_, count)| **count == 0);
+        never.map(|(kind, _)| kind).collect()
     }
 }
