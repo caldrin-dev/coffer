@@ -38,6 +38,7 @@ use super::layout::{Frame, Nav, csrf_field, empty_state, page};
 use super::{PageError, PageForm, PageSession};
 use crate::auth::AuthError;
 use crate::http::AppState;
+use crate::http::outcome::look_first_after;
 use crate::http::problem::{Problem, set_retry_after};
 use crate::ledger::accounts::AccountView;
 use crate::sync::connections::{HeldAccount, HoldShown};
@@ -319,6 +320,15 @@ fn page_error(err: SyncError) -> PageError {
     PageError(Problem::from(err))
 }
 
+/// `notice`, saying that the change may have been made when `err` is the server's or the
+/// provider's failure and not a refusal that did nothing.
+fn looking_first(mut notice: Notice, err: &SyncError) -> Notice {
+    if notice.status.is_server_error() && !matches!(err, SyncError::Busy) {
+        notice.message = look_first_after(Some(&notice.message));
+    }
+    notice
+}
+
 /// The page again with the notice for `err`, or its error page.
 async fn refused(
     state: &AppState,
@@ -326,7 +336,7 @@ async fn refused(
     err: SyncError,
     form: FormKind,
 ) -> Result<Response, PageError> {
-    match notice_for(&err, form) {
+    match notice_for(&err, form).map(|notice| looking_first(notice, &err)) {
         Some(notice) => render(state, session, Some(notice)).await,
         None => Err(page_error(err)),
     }

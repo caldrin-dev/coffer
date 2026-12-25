@@ -180,14 +180,18 @@ impl From<SyncError> for Problem {
                 "Too many connections being changed",
             )
             .with_detail(message)
-            .with_retry_after(BUSY_RETRY_SECONDS),
+            .with_retry_after(BUSY_RETRY_SECONDS)
+            // The place comes before the provider is asked and before anything is written.
+            .with_outcome(crate::http::problem::Outcome::NotStarted),
             SyncError::RateLimited { retry_after } => Self::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 ProblemCode::SyncRateLimited,
                 "Too many syncs",
             )
-            .with_detail(message)
-            .with_retry_after(retry_seconds(retry_after)),
+            .with_detail(format!("Nothing was done: {message}"))
+            .with_retry_after(retry_seconds(retry_after))
+            // The limits are checked before the run is queued, in the transaction that would.
+            .with_outcome(crate::http::problem::Outcome::NotStarted),
             SyncError::PlaidBudgetSpent { retry_after } => Self::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 ProblemCode::Busy,
