@@ -190,8 +190,15 @@ pub(crate) async fn attach_source(
             let stayed = of_source.set("orders", texts(&moved.orders.entries));
             record_audit(tx, now, by, "transaction.orders_stayed", moved.from, stayed).await?;
         }
-        MoveEnd::Followed { came, went } => {
-            let left = unset(&moved.orders, of_source.clone()).set("to", transaction);
+        MoveEnd::Followed {
+            came,
+            went,
+            went_behind,
+        } => {
+            let mut left = unset(&moved.orders, of_source.clone()).set("to", transaction);
+            if let Some(went) = texts(went_behind) {
+                left = left.unset("orders_dropped", went);
+            }
             record_audit(tx, now, by, "transaction.orders_left", moved.from, left).await?;
             let mut there = of_source.set("from", moved.from);
             if let Some(came) = came {

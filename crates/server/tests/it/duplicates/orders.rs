@@ -88,6 +88,16 @@ impl Two {
         }
     }
 
+    /// Makes a third purchase the one to merge next: the bank it came from.
+    async fn third(&mut self) -> Link {
+        let checking = self.links[0].account.clone();
+        let third = link(&self.world, &checking).await;
+        let hardware = vec![record("p-3", 10, -2_200, "HARDWARE", false)];
+        apply(&self.world, &third, hardware).await;
+        self.gone = holding(&self.world, &third, "p-3").await.id;
+        third
+    }
+
     async fn seen(&self, by: &Actor, id: TransactionId) -> TransactionView {
         self.world.ledger.get_transaction(by, id).await.unwrap()
     }
@@ -390,15 +400,7 @@ async fn orders_given_to_a_purchase_of_two_records_stay_on_it() {
     let mut two = two().await;
     assert!(is(&two.merge("agent", false).await, MERGED));
     two.give(two.kept, "agent", &[X]).await;
-    let checking = two.links[0].account.clone();
-    let third = link(&two.world, &checking).await;
-    apply(
-        &two.world,
-        &third,
-        vec![record("p-3", 10, -2_200, "HARDWARE", false)],
-    )
-    .await;
-    two.gone = holding(&two.world, &third, "p-3").await.id;
+    two.third().await;
     two.give(two.gone, "agent", &[Y]).await;
     assert!(is(&two.merge("agent", false).await, MERGED));
 
@@ -407,6 +409,37 @@ async fn orders_given_to_a_purchase_of_two_records_stay_on_it() {
     assert!(stayed, "nobody is told");
     assert_eq!(two.list(apart).await, None);
     assert_eq!(two.list(two.kept).await, of("agent", &[X, Y]));
+}
+
+/// The first record's list held both orders for a person. Once it left, a person said X alone and
+/// an agent Y, and the person isn't said to have decided Y.
+#[tokio::test]
+async fn a_persons_list_wins_again_over_an_agents_once_the_one_above_both_left() {
+    let mut two = two().await;
+    two.give(two.kept, "person", &[X, Y]).await;
+    two.give(two.gone, "person", &[X]).await;
+    assert!(is(&two.merge("person", true).await, MERGED));
+    let third = two.third().await;
+    two.give(two.gone, "agent", &[Y]).await;
+    assert!(is(&two.merge("agent", false).await, MERGED));
+    assert_eq!(two.list(two.kept).await, of("person", &[X, Y]));
+
+    let (first, stayed) = two.unmerge(0).await;
+
+    assert!(!stayed);
+    assert_eq!(two.list(first).await, of("person", &[X, Y]), "its own");
+    assert_eq!(two.list(two.kept).await, of("person", &[X]), "what stays");
+    let action = "transaction.orders_left";
+    let left = two.said(two.kept, action, "orders").await;
+    assert_eq!(left, (format!("{X},{Y}"), "null".into()));
+    let dropped = two.said(two.kept, action, "orders_dropped").await;
+    assert_eq!(dropped, (Y.into(), "null".into()));
+
+    // As when an agent's list merges into a person's: what lost is gone for good.
+    two.links[1] = third;
+    let (last, _) = two.unmerge(1).await;
+    assert_eq!(two.list(last).await, None, "the agent's");
+    assert_eq!(two.list(two.kept).await, of("person", &[X]));
 }
 
 #[tokio::test]

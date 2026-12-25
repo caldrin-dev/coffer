@@ -560,7 +560,8 @@
       person's list over an agent's, which the audit entry names. Two people's that differ, one emptied included,
       are refused, and an agent can't discard either, with any scope; a person does with the revisions of both: the refusal says that people gave different
       orders, and not which. An agent can't delete a transaction whose orders a person decided. An un-merge takes
-      along the orders that came with its record, a person's too. The audit log never holds the path of an
+      along the orders that came with its record, a person's too. An agent's order that this leaves beside a
+      person's who never decided it goes, and the audit entry names it. The audit log never holds the path of an
       address coffer doesn't check, only its site and a random mark.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under

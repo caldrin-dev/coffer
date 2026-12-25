@@ -91,6 +91,13 @@ flags the two as possible duplicates instead.
   is a person's if a person decided on any of its rows, and `orders_by` is the latest decision, of a person's where one
   decided. "Whose list" in the tables above is who decided it. A merge, an un-merge and a record that moves take each
   row with both. The rows of before have the decision of who gave them.
+- **A record that moves parts a list, and each part is merged again.** An agent's order stands beside a person's only
+  because a person's list holds it too. A person gave 20.00 the orders X and Y, another gave 21.00 X alone, and an agent
+  gave 22.00 Y. All merged into 20.00, whose own record then leaves with X and Y: what stays is a person's X and an
+  agent's Y, which that person never decided. As where those two merge, the person's X stays and Y goes, for good:
+  un-merging the 22.00 later doesn't bring it back. The same goes for the orders that move. `orders_dropped` names
+  them, in `transaction.orders_left` for what was left behind and in `transaction.orders_came` for what moved. People's
+  orders all stay, whoever gave them, and `orders_by` is the person who decided last.
 - Where a person decided, an agent's list with any whole https address is a 409 before anything is compared, the right
   address too: it keeps one by its `site#id`. Where agents decided, one that sends a whole address learns whether the
   purchase holds exactly that one, so a short path can be found by trying. Nothing is found piece by piece.
