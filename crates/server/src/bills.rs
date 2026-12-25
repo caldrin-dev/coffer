@@ -305,6 +305,20 @@ impl Household {
         input.payments = input::payments(payments, &kept);
         input.links = kept;
         let mut made: Vec<BillLink> = Vec::new();
+        if judged.iter().any(|old| old.closes) {
+            // A link that would be made again as it was stands, and closes its bill as before. So
+            // the bill takes no other payment.
+            let again = match_payments(&input);
+            let stands = |old: &&BillLink| {
+                let mut again = again.iter().map(|new| BillLink {
+                    closes: true,
+                    ..*new
+                });
+                again.any(|new| new == **old)
+            };
+            made.extend(judged.iter().filter(stands));
+            input.links.extend(&made);
+        }
         let mut since = since.unwrap_or(Date::MAX);
         loop {
             let new = match_payments(&input);
@@ -361,7 +375,6 @@ impl Household {
             tx.delete_bill_payment(old.transaction, old.bill).await?;
             audit(tx, now, "bill.unlink", &old).await?;
         }
-        tx.end_unpaid_bill_closings().await?;
         for link in made.values() {
             let made_by = match link.basis {
                 LinkBasis::Name => LinkMadeBy::Name,
@@ -371,6 +384,7 @@ impl Household {
                 }
             };
             let record = BillPaymentRecord {
+                closes: link.closes,
                 transaction: link.transaction,
                 bill: link.bill,
                 amount_minor: link.amount_minor,

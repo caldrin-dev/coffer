@@ -239,6 +239,7 @@ impl Life {
             },
             amount_minor,
             made_by: LinkMadeBy::Person(self.rent.by()),
+            closes: false,
             created_at: self.rent.world.server.clock.now(),
         })
         .await

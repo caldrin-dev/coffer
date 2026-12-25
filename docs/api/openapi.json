@@ -12033,19 +12033,12 @@
         "required": [
           "item",
           "revision",
-          "approximate",
-          "approximate_from"
+          "approximate"
         ],
         "properties": {
           "approximate": {
-            "type": "boolean"
-          },
-          "approximate_from": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first month from which `approximate` is so, when this request changed it. Taking the\nmark off waits for the month after the last bill that is paid only thanks to it. `null`\nwhen it stayed as it was, and when the mark is taken off a one-off that is paid only thanks\nto it: that one stays paid."
+            "type": "boolean",
+            "description": "Whether one payment pays it whole, from the next one linked on. Taking the mark off opens no\nbill that was paid thanks to it."
           },
           "item": {
             "$ref": "#/components/schemas/PlannedItemId"

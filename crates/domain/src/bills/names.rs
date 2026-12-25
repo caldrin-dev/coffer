@@ -181,8 +181,14 @@ impl BillName {
         }
     }
 
-    pub(super) fn is_a_members(&self) -> bool {
-        self.is_a_members
+    /// Of `names`, those confirmed for one item, the one that says of `payment` whether its biller
+    /// also sells other things, and so the one that a link by name rests on. Beside a member's name
+    /// an agent's says nothing. Of those that count, one that says all its payments are the bill's
+    /// holds, whatever another says.
+    #[must_use]
+    pub fn deciding<'a>(names: &'a [Self], payment: &PaymentWords) -> Option<&'a Self> {
+        let fitting = names.iter().filter(|name| name.fits(payment));
+        fitting.min_by_key(|name| (!name.is_a_members, name.sells_more))
     }
 
     /// The words, folded, in order.

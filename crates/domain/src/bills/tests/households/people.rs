@@ -323,6 +323,9 @@ impl<'a> Home<'a> {
     /// them wasn't linked to it before.
     fn link_what_paid(&mut self, at: usize, bill: BillId) -> bool {
         let basis = self.basis();
+        let items = self.input.items.iter().filter(|one| one.item == bill.item);
+        let mut dates = items.flat_map(|one| &one.dates);
+        let closes = dates.any(|due| due.on == bill.on && due.is_approximate);
         let mut is_new = false;
         for (row, &transaction) in self.life.rows.iter().zip(&self.rows) {
             if row.posted > self.input.day || row.pays != Some(at) {
@@ -333,6 +336,7 @@ impl<'a> Home<'a> {
             is_new |= !links.iter().any(|link| is_it(link) && link.bill == bill);
             links.retain(|link| !is_it(link));
             links.push(BillLink {
+                closes,
                 transaction,
                 bill,
                 amount_minor: row.amount,

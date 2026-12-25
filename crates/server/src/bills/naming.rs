@@ -5,19 +5,20 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{BillLink, BillSaid, words_since};
+use coffer_domain::bills::{BillLink, words_since};
 use coffer_domain::bills::{BillsInput, CommonWord, CommonWords, EARLY_DAYS};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::money::Money;
-use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSpending};
+use coffer_domain::plan::{PlanDirection, PlanItemType, PlanSpending};
 use coffer_store::{
-    BillMarkRecord, BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow, StoreError, StoreTx,
+    BillMarkRecord, BillMarkState, BillPaymentRecord, BillPaymentScope, ItemBills, PaymentRow,
+    StoreError, StoreTx,
 };
 use jiff::Span;
 use jiff::civil::Date;
 
 use super::input;
-use super::kept::{PlanBefore, Standing, every_date};
+use super::kept::{Standing, every_date};
 use crate::ledger::LedgerError;
 use crate::tasks::{Outliving, Place};
 
@@ -146,50 +147,9 @@ impl BillsStanding {
     pub(crate) fn closed_since(&self, before: &Self) -> Vec<(Date, Money)> {
         self.0.closed_since(&before.0)
     }
-
-    /// From which month on it counts that `bills`, which stand so, are `approximate` or no longer
-    /// are, when that is said in `month` (design §5). Marking counts from the first open bill, so
-    /// that what was paid of it in part is all of it. Taking it off opens no bill that one payment
-    /// paid whole: `None` for a one-off that is paid like that, whose only bill is approximate
-    /// until it is opened, on whatever day it is due.
-    pub(crate) fn counts_from(
-        &self,
-        bills: &ItemBills,
-        approximate: bool,
-        month: CalendarMonth,
-    ) -> Option<CalendarMonth> {
-        if !approximate && is_one_off(bills) {
-            return (!self.0.is_paid_by_mark()).then_some(month);
-        }
-        let from = if approximate {
-            self.0.first_open()
-        } else {
-            Some(self.0.exact_from(bills.item.id, month.first_day()))
-        };
-        let from = from.and_then(|from| CalendarMonth::of(from).ok());
-        Some(from.unwrap_or(month))
-    }
 }
 
-/// The closings of `bills` once the mark is taken off: those there are, and each bill that is
-/// approximate and that a payment or somebody's word closed. One whose day the plan doesn't have
-/// for now is among them, as it may come back.
-fn closings_without_mark(bills: &ItemBills) -> BTreeMap<Date, bool> {
-    let paid = bills.records.payments.iter().map(|one| one.bill.on);
-    let answers = bills.records.answers.iter().map(|one| one.answer);
-    let answered = answers.filter(|one| one.said != BillSaid::StillOwed);
-    let closed = paid.chain(answered.map(|one| one.bill.on));
-    let mut closings = bills.closings.clone();
-    closings.extend(
-        closed
-            .filter(|on| bills.is_approximate_on(*on))
-            .map(|on| (on, false)),
-    );
-    closings
-}
-
-/// Writes `mark` of `bills`, said in `month`, and records in `changes` what the matching keeps of
-/// the bills already paid.
+/// Writes `mark` of `bills`, and records it in `changes`.
 ///
 /// # Errors
 ///
@@ -198,23 +158,15 @@ pub(crate) async fn write_mark(
     tx: &mut StoreTx,
     bills: &ItemBills,
     mark: &BillMarkRecord,
-    month: CalendarMonth,
     changes: AuditChanges,
-) -> Result<AuditChanges, LedgerError> {
-    let plan = if mark.counts_from().is_some() {
-        Some(PlanBefore::read(tx, mark.item, mark.written_on, month).await?)
-    } else {
-        None
-    };
-    tx.add_bill_mark(mark).await?;
-    if is_approximate(bills) && !mark.approximate {
-        let closings = closings_without_mark(bills);
-        tx.set_bill_closings(mark.item, &closings).await?;
-    }
-    match plan {
-        Some(plan) => plan.keep(tx, mark.at, changes).await,
-        None => Ok(changes),
-    }
+) -> Result<AuditChanges, StoreError> {
+    tx.set_bill_mark(mark).await?;
+    Ok(match mark.state {
+        BillMarkState::Proposed => changes.set("approximate_proposed", true),
+        BillMarkState::Said => {
+            changes.change("approximate", bills.is_approximate(), mark.approximate)
+        }
+    })
 }
 
 #[cfg(all(test, feature = "testkit"))]

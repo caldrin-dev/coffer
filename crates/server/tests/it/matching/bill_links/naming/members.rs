@@ -245,6 +245,35 @@ async fn a_member_who_says_no_unasked_is_heard() {
     assert_answered_by_member("set", rent.agent_marks(true).await);
 }
 
+/// The bank writes "Market Purchase". The market also sells other things, so it is "purchase" that
+/// has 4.00 of the 10.00 linked: taking that off takes the link off.
+#[tokio::test]
+async fn a_link_rests_on_the_name_that_decided_it() {
+    let rent = rent().await;
+    let paid = rent.pay("2026-11-06", 400).await;
+    rent.reads(paid, "Market Purchase").await;
+    let mut market = named("market", "confirmed");
+    market["sells_more"] = json!(true);
+    let both = [market.clone(), named("purchase", "confirmed")];
+    rent.agent_names(&both).await;
+    assert_eq!(rent.links().await, one("2026-11-05", 400, "name"));
+
+    rent.agent_names(&[market]).await;
+
+    assert_eq!(rent.links().await, []);
+}
+
+/// All of it at one moment, as the clock stands still: the bill's names are again what they were.
+#[tokio::test]
+async fn a_name_given_and_taken_back_at_once_moves_the_revision() {
+    let rent = rent().await;
+    let before = rent.operation(&[named("landlord", "confirmed")]).await;
+    rent.agent_names(&[named("purchase", "confirmed")]).await;
+    rent.agent_names(&[]).await;
+
+    assert_eq!(rent.send(before).await.0, 409);
+}
+
 /// Each alone keeps an agent from deleting the bill.
 #[tokio::test]
 async fn an_agent_deletes_no_bill_that_a_member_spoke_of() {

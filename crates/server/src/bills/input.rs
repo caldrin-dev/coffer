@@ -130,7 +130,7 @@ pub(super) fn dates_between(
             let due = item.schedules.occurrences_in(month).into_iter();
             // A plan's amount is above 0: the store reads no other.
             dates.extend(due.filter_map(|on| {
-                let approximate = bills.is_approximate_on(on);
+                let approximate = bills.is_approximate();
                 DueDate::new(on, values.amount, Some(values.category), approximate).ok()
             }));
         }

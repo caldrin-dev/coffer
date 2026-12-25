@@ -92,6 +92,9 @@ pub struct BillPaymentRecord {
     /// Above 0, in the payment's currency.
     pub amount_minor: i64,
     pub made_by: LinkMadeBy,
+    /// Whether it pays its bill whole, whatever its amount. One written while its item is marked
+    /// approximate always does.
+    pub closes: bool,
     pub created_at: Timestamp,
 }
 
@@ -100,6 +103,7 @@ impl BillPaymentRecord {
     #[must_use]
     pub fn link(&self) -> BillLink {
         BillLink {
+            closes: self.closes,
             transaction: self.transaction,
             bill: self.bill,
             amount_minor: self.amount_minor,
@@ -201,6 +205,7 @@ fn payment_from_row(row: &SqliteRow) -> Result<BillPaymentRecord, StoreError> {
         bill: bill(row)?,
         amount_minor: int(row, "minor_units")?,
         made_by,
+        closes: int(row, "closes")? == 1,
         created_at: time(row, "created_at")?,
     })
 }
@@ -361,11 +366,14 @@ impl StoreTx {
         let person = record.made_by.person();
         sqlx::query(
             "INSERT INTO bill_payments (transaction_id, item_id, due_on, minor_units, basis, \
-             made_by_member, made_by_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+             made_by_member, made_by_agent, created_at, closes) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 OR EXISTS (SELECT 1 FROM bill_marks \
+             WHERE item_id = ?2 AND state = 'said' AND approximate = 1)) \
              ON CONFLICT (transaction_id, item_id, due_on) DO UPDATE SET \
              minor_units = excluded.minor_units, basis = excluded.basis, \
              made_by_member = excluded.made_by_member, made_by_agent = excluded.made_by_agent, \
-             created_at = excluded.created_at, judge_again = 0, by_name = NULL",
+             created_at = excluded.created_at, closes = excluded.closes, judge_again = 0, \
+             by_name = NULL",
         )
         .bind(record.transaction.to_string())
         .bind(record.bill.item.to_string())
@@ -379,6 +387,7 @@ impl StoreTx {
                 .map(|agent| agent.to_string()),
         )
         .bind(record.created_at.as_millisecond())
+        .bind(record.closes)
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;

@@ -32,8 +32,6 @@ pub(super) struct Standing {
     elsewhere: BTreeSet<(TransactionId, Date)>,
     /// The payments that don't count for now, but for those somebody refused for the item.
     waiting: BTreeSet<TransactionId>,
-    /// What `bills` holds, as the domain answers it.
-    read: Bills,
 }
 
 impl Standing {
@@ -123,26 +121,7 @@ impl Standing {
             paid,
             elsewhere,
             waiting,
-            read,
         })
-    }
-
-    /// The day of the first bill that nothing closed.
-    pub(super) fn first_open(&self) -> Option<Date> {
-        self.open.first().copied()
-    }
-
-    /// Whether a bill is paid only because it is approximate.
-    pub(super) fn is_paid_by_mark(&self) -> bool {
-        self.bills.values().any(|bill| {
-            let is_less = (1..bill.amount.minor_units).contains(&bill.paid_minor);
-            bill.is_approximate && is_less
-        })
-    }
-
-    /// From which day on `item` can stop being approximate, asked for from `from` on.
-    pub(super) fn exact_from(&self, item: PlannedItemId, from: Date) -> Date {
-        self.read.exact_from(item, from)
     }
 
     /// The days of the bills that were paid, as `before` says, and are open now.
@@ -190,7 +169,8 @@ impl Standing {
         let bill = self.bills.get(&on)?;
         let is_part_paid = bill.paid_minor > 0;
         let is_paid = bill.paid_minor >= bill.amount.minor_units
-            || is_part_paid && (bill.is_approximate || said == BillSaid::PaidInFull)
+            || bill.payments.iter().any(|link| link.closes)
+            || is_part_paid && said == BillSaid::PaidInFull
             || said == BillSaid::PaidAnotherWay;
         is_paid.then_some(bill.amount)
     }
@@ -290,21 +270,6 @@ impl PlanBefore {
         let planned: BTreeMap<Date, &DueDate> = dates.iter().map(|due| (due.on(), due)).collect();
         self.keep_amounts(tx, &places, &answers.replaced, &planned)
             .await?;
-        // A closing goes where its bill goes, as its amount does. One that the marks say again
-        // needs none.
-        let is_marked = after.said_mark().is_some_and(|mark| mark.approximate);
-        let closings = after.closings.iter();
-        let closings = closings.filter(|(on, _)| !places.day_is_anothers(**on));
-        let mut closings: BTreeMap<Date, bool> = closings
-            .map(|(on, opened)| (places.of(*on).unwrap_or(*on), *opened))
-            .collect();
-        closings.retain(|on, _| {
-            let month = CalendarMonth::of(*on);
-            !(is_marked && month.is_ok_and(|month| after.is_approximate_in(month)))
-        });
-        if closings != after.closings {
-            tx.set_bill_closings(item, &closings).await?;
-        }
 
         for link in stay.into_iter().filter(is_coffers) {
             let on = link.bill.on;

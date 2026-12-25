@@ -188,6 +188,9 @@ pub struct BillLink {
     /// In the payment's currency.
     pub amount_minor: i64,
     pub basis: LinkBasis,
+    /// Whether it pays its bill whole, whatever its amount: the bill was marked approximate when
+    /// the link was made, or since. Taking the mark off changes no link.
+    pub closes: bool,
 }
 
 string_enum!(

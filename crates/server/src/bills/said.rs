@@ -213,13 +213,15 @@ impl Matched {
                 continue;
             }
             room -= amount_minor;
+            let is_other = pays(kept) != pays(gone);
             let one = BillPaymentRecord {
                 transaction: kept.id,
                 amount_minor,
+                // Another amount is another payment, and pays its bill as one is judged now.
+                closes: one.closes && !is_other,
                 ..one
             };
             tx.put_bill_payment(&one).await?;
-            let is_other = pays(kept) != pays(gone);
             let why = again.max(is_other.then_some(WhyJudged::Itself));
             tx.judge_link_again(&one.link(), why).await?;
             tx.set_name_behind_link(&one.link(), name.as_deref())

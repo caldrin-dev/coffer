@@ -224,14 +224,12 @@ async fn a_mark_says_what_it_closes_and_taking_it_off_opens_nothing() {
     let frees = json!({"minor_units": 900, "currency": "USD"});
     let closed = json!([{"item": rent.item, "due_on": "2026-11-05", "frees": frees}]);
     assert_eq!(saved["closes"], closed);
-    assert_eq!(saved["items"][0]["approximate_from"], "2026-11");
     let listed = &rent.listed().await["confirmed_by_agents"];
     assert_eq!(listed[0]["words"], Value::Null);
     assert_eq!(listed[0]["item"], rent.item);
 
     let (status, saved) = rent.agent_marks(false).await;
     assert_eq!(status, 200, "{saved}");
-    assert_eq!(saved["items"][0]["approximate_from"], "2026-12");
     assert_eq!(saved["opens"], json!([]));
     assert_eq!(rent.links().await, one("2026-11-05", 100, "member"));
     assert_eq!(rent.listed_rent().await["approximate"], false);

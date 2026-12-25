@@ -127,6 +127,7 @@ fn link(
         bill: BillId { item, on },
         amount_minor,
         made_by,
+        closes: false,
         created_at: at(5),
     }
 }

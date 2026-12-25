@@ -155,6 +155,7 @@ CREATE TABLE bill_payments (
     made_by_member TEXT REFERENCES members (id),
     made_by_agent  TEXT REFERENCES agent_tokens (id),
     created_at     INTEGER NOT NULL,
+    closes         INTEGER NOT NULL DEFAULT 0, -- added in step 6
     PRIMARY KEY (transaction_id, item_id, due_on),
     CHECK ((basis IN ('member', 'agent')) = (made_by_member IS NOT NULL)),
     CHECK ((basis = 'agent') = (made_by_agent IS NOT NULL))
@@ -166,8 +167,9 @@ CREATE TABLE bill_payments (
 | `bill_answers (item_id, due_on)` | What was said of a bill: `paid_in_full`, `paid_another_way`, `skipped`, `still_owed`; by whom and when, and whether the settlement its month has now gave it (`of_settlement`). The last word on a date replaces the one before. Taking back a settlement takes back only the answers marked as its own: once it ends or is replaced, its answers lose the mark and stay |
 | `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
 | `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by which member and agent and when, for a confirmed one too. A proposed one also holds whether it is proposed that the bill is approximate |
-| `bill_marks (item_id, seq)` | All that was proposed and said of whether the bill is approximate, by whom and when, and from which month it counts. Only added to. The only place of the mark, so that no version of the item's values changes it. No month stands for a word that changes no bill. Made in step 6 |
-| `bill_closings (item_id, due_on)` | The bills that were paid while approximate when the mark was taken off, and whether each was opened since. It goes with its bill's day, as `bill_amounts` does, and waits on a date the plan doesn't have for now. Made in step 6 |
+| `bill_payments.closes` | Whether the link pays its bill whole, whatever its amount. A link has it when its bill is marked approximate as it is made, by coffer or by hand, or when the bill is marked later. Made in step 6 |
+| `bill_marks (item_id, state)` | Whether the bill is approximate: what was said last, and what an agent proposes while nobody answered, by whom and when. The only place of the mark, so that no version of the item's values changes it. Made in step 6 |
+| `bill_names_changed (item_id)` | How many times the names or the mark of a bill were changed, which its `revision` is made from. Made in step 6 |
 | `planned_item_versions.is_approximate` | Nothing any more: step 2 made it for the mark, before step 6 gave that its own table |
 | `bill_names_refused (item_id, words)` | The names a member took off, by whom and when (§4). A write looks up the one it is of, and a list shows the latest 20 of a bill. Made in step 6 |
 | `bill_amounts (item_id, due_on)` | The amount and currency a paid bill was paid at, kept when the plan changes for its month |
@@ -183,19 +185,17 @@ CREATE TABLE bill_payments (
 `owed_from` is the first of the month before the item is created, or of that month when the household had no
 transaction the forecast reads before it: posted, on an account that is the household's. Always the first of a month, and never moved.
 
-**From which month the mark counts.** Marking counts from the month of the item's first open bill, so what was paid of it in
-part is then all of it. Taking the mark off counts from the month asked for, but never from one up to the last bill that is
-paid only because it is approximate: what was paid stays paid. October's 100 were paid with 85, and November's are open:
-the mark can come off from November on. A bill still open in an earlier month stays approximate. One limit: if the bank had
-withdrawn the 85 on the day the mark came off, October's bill was open and lost the mark too. Once the 85 are back, 15 are
-open, held and said.
-**A one-off** has one bill, so its mark is that bill's whatever day it moves to. Taken off while the bill is paid only thanks to it, the mark
-stays on the bill, and what is kept is who said no.
+**The mark is one decision of the item, and the closing belongs to the link.** The mark counts for no month: it says how a payment
+is linked from now on. A bill is closed when a link that counts has `closes`, or when its links add up to its amount. Marking an item gives
+`closes` to every link it has, so what was paid of a bill in part is then all of it. Taking the mark off changes no link: October's 100
+were paid with 85 and stay paid, also when the bill's day moves, or goes and comes back. A bill nobody paid, and any link made later, is exact.
 
-**The closing of a paid bill is kept with its date** (`bill_closings`), like the amount it was paid at, when the mark is taken off. While a payment of it is
-left the bill is approximate and so paid, also when its day moves, or goes and comes back. Once no payment of it is left, the bill is open and no longer approximate,
-whoever opened it: 300 of 1,000 paid it under an agent's mark, a member said no, and the agent took its name off and gave it again. The 300 then pay a part, and 700 are open.
-One limit: a link made by hand to a payment that its bank withdrew counts for nothing but stays, so the next payment still pays that bill whole.
+**When a link goes, its closing goes with it.** 300 of 1,000 paid a bill under an agent's mark, a member said no, and the agent took its name off
+and gave it again. The 300 then pay a part, and 700 are open. A link that is judged again and would be made again as it was stands, so it still
+closes its bill, which takes no other payment. A payment that the bank withdraws and gives back pays as its link says if that stood
+all the while, as while the item is paused or when somebody made it by hand. Otherwise its new link is judged by the mark of that day.
+One limit: a link by hand to a withdrawn payment gets `closes` too when the item is marked, though the answer lists no bill for it. If the
+mark is taken off before the payment is back, it still pays that bill whole.
 
 **A new amount judges only bills that aren't paid yet.** A paid bill never opens because the plan changed. January's 100 were
 paid with 100 on the 3rd, and the plan is then raised to 112 from January: January stays paid at 100, and February is planned at 112. Or
@@ -329,8 +329,8 @@ the plan says something else of it.
 | It becomes a transfer between counted accounts | The link counts for nothing while that stands (T6), and stays as for a duplicate |
 | The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
 | The schedule changes | Earlier months keep their dates. In the others all that was paid and said of a bill moves together, by order, the first of the month to the first: links, covers, every answer, and the amount it was paid at. Rent marked "paid another way" on the 1st and moved to the 28th stays paid. A one-off's only bill moves to its new date, however far that is, and is read there by the plan's one rule for one-offs (§8.9 R9a of the main design): in a month before this one, at what the plan says now. A date newly brought in is unanswered. **A bill that has no date left** is owed no more. What was paid and said stays on its old date, counts for nothing, and counts again if the date comes back. Until then its payment is spending, or pays another bill by the rules of §2, as any payment that has no bill, and then coffer's link goes. If another bill moves to that date, coffer's link goes too and its payment is matched again. **No change closes more bills than were answered, or drops a word.** Where two answers meet on a date and only one is a member's own, that one stays, by whom and when they gave it, whatever the two say: no agent takes a member's word over. Any other change that would is refused for everyone with a 409 that names the bill's date and the payment, and says what to do: an answer whose date another bill would take, unless that bill brings the same answer; and a payment that a member or an agent linked whose bill would have no date, be a budget or income, or lose its date to another bill. Unlink that payment first, choose another day, or make the change from a later month. Example: rent every two weeks, and a member linked a payment to the 15th. Monthly on the 15th from this month would make it the first bill's payment, so it is refused; from next month it isn't |
-| An item is marked approximate | Open bills with a link are paid, from the month of §5 on. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700 |
-| The mark is taken off | It counts from the month of §5 on, so no paid bill opens and no link goes. A paid bill that is opened later isn't approximate any more (§5). A bill whose payment is withdrawn on that day isn't paid (§5) |
+| An item is marked approximate | Every link it has closes its bill (§5), so open bills with a payment are paid. Links stay. The others are matched again. The answer lists each bill this closes and what it frees: with 100 paid of a rent of 1,000 in each of three months, three bills and 2,700 |
+| The mark is taken off | No link changes, so no paid bill opens. Bills not paid, and links made later, are exact (§5) |
 | A name is confirmed | What is linked stays. Open bills are matched again |
 | A name, or its "also sells", is changed or removed | coffer's links that rest on this name are judged again: each keeps the name coffer read when it made it, whatever the bank writes of the payment since. The answer lists the bills this opens |
 | The item is paused | It owes nothing. Its links and names stay, so its payments aren't taken for another's. A bill already owed before the pause is owed again once it is taken up, and only the months it was paused through never are: those after the month it was paused in and before the one it is taken up in. Rent of November is unpaid, and the item is paused on 10 December and taken up on 5 March: November's, December's and March's are owed, January's and February's aren't. The audit entry of taking it up names the first and last month not owed. If a coffer older than the pauses changed the item and wrote none, only months known to be paused are forgiven: taken up with no pause written, none is, and the entry says `pause_start_unknown`; paused again with one still open, that one covers no month, and the entry names the months owed (`owed_again_from`, `owed_again_through`). An item created paused, or paused since before the upgrade, owes nothing from before the month it is taken up in, as coffer doesn't know since when it was paused |

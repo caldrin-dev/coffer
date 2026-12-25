@@ -46,6 +46,7 @@ pub fn match_payments(input: &BillsInput) -> Vec<BillLink> {
                 bill,
                 amount_minor: payment.amount.minor_units,
                 basis,
+                closes: book.bills[&bill].due.is_approximate,
             };
             // It is judged for open bills in its currency only, so it counts.
             book.add(&link, at);
@@ -97,15 +98,8 @@ fn by_name(book: &Book<'_>, paid: &Paid<'_>) -> Result<BillId, NotLinked> {
         let is_one = exact.iter().all(|other| other.item.item == bill.item.item);
         return is_one.then(|| bill.id()).ok_or(NotLinked::SeveralBills);
     };
-    let words = &paid.payment.words;
-    // Beside a member's name an agent's says nothing. Of those that count, one that says all its
-    // payments are the bill's holds, whatever another says.
-    let fitting = || item.names.iter().filter(|name| name.fits(words));
-    let is_said_by_member = fitting().any(BillName::is_a_members);
-    let mut counting = fitting()
-        .filter(|name| name.is_a_members() == is_said_by_member)
-        .peekable();
-    let sells_more = counting.peek().is_some() && counting.all(BillName::sells_more);
+    let name = BillName::deciding(&item.names, &paid.payment.words);
+    let sells_more = name.is_some_and(BillName::sells_more);
     let mut among: Vec<_> = near().collect();
     if among.is_empty() && !sells_more {
         let due = |bill: &&Standing<'_>| bill.due.on <= paid.payment.posted_on;

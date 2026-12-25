@@ -256,13 +256,9 @@ pub struct BillNamesSaved {
     pub item: PlannedItemId,
     /// The revision it has now.
     pub revision: String,
+    /// Whether one payment pays it whole, from the next one linked on. Taking the mark off opens no
+    /// bill that was paid thanks to it.
     pub approximate: bool,
-    /// The first month from which `approximate` is so, when this request changed it. Taking the
-    /// mark off waits for the month after the last bill that is paid only thanks to it. `null`
-    /// when it stayed as it was, and when the mark is taken off a one-off that is paid only thanks
-    /// to it: that one stays paid.
-    #[schema(required, value_type = Option<String>)]
-    pub approximate_from: Option<CalendarMonth>,
 }
 
 /// What setting the names did.
@@ -332,14 +328,10 @@ fn names_of(bills: &ItemBills) -> Vec<BillNameView> {
     bills.records.names.iter().map(Into::into).collect()
 }
 
-/// `refused` are the latest names a member took off the bill, the last one first: with that one a
-/// refusal moves the revision too, though it may leave the names as they were.
-fn revision_of(bills: &ItemBills, refused: &[RefusedBillName]) -> Result<String, LedgerError> {
-    let said = bills.said_mark().map(BillSaidBy::of_mark);
-    let proposed = bills.proposed_mark().map(BillSaidBy::of_mark);
-    let mark = (is_approximate(bills), said, proposed);
-    let refused = refused.first().map(|one| (&one.words, one.by, one.at));
-    digest_of(&(bills.item.id, names_of(bills), mark, refused))
+/// How often the names or the mark were changed says it all: a refusal counts too, though it may
+/// leave the names as they were.
+fn revision_of(bills: &ItemBills) -> Result<String, LedgerError> {
+    digest_of(&(bills.item.id, bills.names_changed))
 }
 
 fn view(
@@ -348,7 +340,7 @@ fn view(
     words: Vec<CommonWord>,
 ) -> Result<BillNamesView, LedgerError> {
     let item = &bills.item;
-    let revision = revision_of(bills, &refused)?;
+    let revision = revision_of(bills)?;
     let refused_names = refused.into_iter().map(|one| one.words).collect();
     Ok(BillNamesView {
         item: item.id,
@@ -518,7 +510,6 @@ fn names_text<'a>(names: impl IntoIterator<Item = &'a BillNameRecord>) -> String
 struct Changed {
     item: PlannedItemId,
     before: BillsStanding,
-    approximate_from: Option<CalendarMonth>,
     is_marked: bool,
 }
 
@@ -546,8 +537,7 @@ impl Moment<'_> {
         if bills.item.schedule.item_type() == PlanItemType::Goal {
             return Err(LedgerError::Invalid(NOT_A_BILL));
         }
-        let latest = tx.latest_refused_bill_names(Some(item)).await?;
-        if revision_of(&bills, &latest)? != asked.revision {
+        if revision_of(&bills)? != asked.revision {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, CHANGED));
         }
         let mut refused = BTreeSet::new();
@@ -579,11 +569,21 @@ impl Moment<'_> {
             let had = names_text(&bills.records.names);
             audited = audited.change("bill_names", had, names_text(&after.names));
         }
-        let mut approximate_from = None;
         if let Some(mark) = change.mark {
-            let written = self.write_mark(tx, (&bills, &before), mark, audited);
-            (audited, approximate_from) = written.await?;
+            let (approximate, state) = match mark {
+                MarkChange::Propose => (true, BillMarkState::Proposed),
+                MarkChange::Say { approximate, .. } => (approximate, BillMarkState::Said),
+            };
+            let record = BillMarkRecord {
+                item,
+                approximate,
+                state,
+                by,
+                at: now,
+            };
+            audited = write_mark(tx, &bills, &record, audited).await?;
         }
+        tx.count_bill_names_change(item).await?;
         let action = "bill_names.update";
         audit(tx, now, self.actor, action, "planned_item", item, audited).await?;
         let marks = MarkChange::Say {
@@ -593,49 +593,8 @@ impl Moment<'_> {
         Ok(Some(Changed {
             item,
             before,
-            approximate_from,
             is_marked: change.mark == Some(marks),
         }))
-    }
-
-    /// Writes `mark` of `bills`, which stood as `before`, and answers from which month on it
-    /// counts.
-    async fn write_mark(
-        &self,
-        tx: &mut StoreTx,
-        (bills, before): (&ItemBills, &BillsStanding),
-        mark: MarkChange,
-        audited: AuditChanges,
-    ) -> Result<(AuditChanges, Option<CalendarMonth>), LedgerError> {
-        let (approximate, state, audited) = match mark {
-            MarkChange::Propose => {
-                let audited = audited.set("approximate_proposed", true);
-                (true, BillMarkState::Proposed, audited)
-            }
-            MarkChange::Say {
-                approximate,
-                is_new,
-            } => {
-                let from = before.counts_from(bills, approximate, self.month);
-                let counts_from = from.filter(|_| is_new);
-                let was = is_approximate(bills);
-                let mut audited = audited.change("approximate", was, approximate);
-                if let Some(from) = counts_from {
-                    audited = audited.set("approximate_from", from.to_string());
-                }
-                (approximate, BillMarkState::Said { counts_from }, audited)
-            }
-        };
-        let record = BillMarkRecord {
-            item: bills.item.id,
-            approximate,
-            state,
-            written_on: self.today,
-            by: self.by(),
-            at: self.now,
-        };
-        let audited = write_mark(tx, bills, &record, self.month, audited).await?;
-        Ok((audited, record.counts_from()))
     }
 }
 
@@ -774,9 +733,7 @@ impl Ledger {
         for one in &asked {
             let item = one.item;
             let bills = tx.item_bills(item, moment.month).await?;
-            let mut approximate_from = None;
             if let Some(changed) = changed.remove(&item) {
-                approximate_from = changed.approximate_from;
                 let after = BillsStanding::read(&mut tx, &bills, today).await?;
                 let opened = after.opened_since(&changed.before).into_iter();
                 let opened = opened.map(|due_on| OpenedBill { item, due_on });
@@ -791,12 +748,10 @@ impl Ledger {
                     result.closes.extend(closed);
                 }
             }
-            let latest = tx.latest_refused_bill_names(Some(item)).await?;
             result.items.push(BillNamesSaved {
                 item,
-                revision: revision_of(&bills, &latest)?,
+                revision: revision_of(&bills)?,
                 approximate: is_approximate(&bills),
-                approximate_from,
             });
         }
         tx.commit().await?;

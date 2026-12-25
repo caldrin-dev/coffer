@@ -10,7 +10,7 @@ use std::sync::Arc;
 use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart, PaymentWords};
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::plan::{CalendarMonth, PlanItemType};
+use coffer_domain::plan::CalendarMonth;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -142,54 +142,36 @@ pub struct PaymentRow {
 pub struct ItemBills {
     pub item: PlannedItemRecord,
     pub records: BillRecords,
-    /// What was proposed and said of whether its amount is only about what will be paid, the oldest
-    /// first.
+    /// What is said and what is proposed of whether its amount is only about what will be paid.
     pub marks: Vec<BillMarkRecord>,
-    /// The days of the bills that were paid while approximate when the mark was taken off, each
-    /// with whether it was opened since.
-    pub closings: BTreeMap<Date, bool>,
+    /// How many times its names or its mark were changed.
+    pub names_changed: i64,
     /// It was there at the upgrade, and the job of the first matching hasn't come to it.
     pub awaits_first_matching: bool,
 }
 
 impl ItemBills {
-    /// Whether the amount of the bill of `on` is only about what will be paid. One that was paid
-    /// when the mark was taken off stays so while a payment of it is left, and once it is opened
-    /// it never is again by that mark.
-    #[must_use]
-    pub fn is_approximate_on(&self, on: Date) -> bool {
-        match self.closings.get(&on) {
-            Some(opened) => !opened && self.records.payments.iter().any(|one| one.bill.on == on),
-            None => CalendarMonth::of(on).is_ok_and(|month| self.is_approximate_in(month)),
-        }
-    }
-
-    /// What the marks alone say, whatever was paid: whether the amount of the bills of `month` is only about what will be paid: what was said
-    /// last of those that count by then, whatever else the plan became since. A one-off has one
-    /// bill, so its mark is that bill's on whatever day it is due.
-    #[must_use]
-    pub fn is_approximate_in(&self, month: CalendarMonth) -> bool {
-        let is_one_off = self.item.schedule.item_type() == PlanItemType::OneOff;
-        let counts = |one: &&BillMarkRecord| {
-            let from = one.counts_from();
-            from.is_some_and(|from| is_one_off || from <= month)
-        };
-        let last = self.marks.iter().rev().find(counts);
-        last.is_some_and(|one| one.approximate)
+    fn mark(&self, state: BillMarkState) -> Option<&BillMarkRecord> {
+        self.marks.iter().find(|one| one.state == state)
     }
 
     /// What was said last of whether it is approximate, and by whom.
     #[must_use]
     pub fn said_mark(&self) -> Option<&BillMarkRecord> {
-        let mut all = self.marks.iter().rev();
-        all.find(|one| one.state != BillMarkState::Proposed)
+        self.mark(BillMarkState::Said)
     }
 
     /// The proposal that it is approximate, while nobody answered it.
     #[must_use]
     pub fn proposed_mark(&self) -> Option<&BillMarkRecord> {
-        let last = self.marks.last();
-        last.filter(|one| one.state == BillMarkState::Proposed)
+        self.mark(BillMarkState::Proposed)
+    }
+
+    /// Whether its amount is only about what will be paid, as was said last, whatever else the plan
+    /// became since.
+    #[must_use]
+    pub fn is_approximate(&self) -> bool {
+        self.said_mark().is_some_and(|mark| mark.approximate)
     }
 }
 
@@ -302,7 +284,7 @@ impl StoreTx {
                     item,
                     records: BillRecords::default(),
                     marks: Vec::new(),
-                    closings: BTreeMap::new(),
+                    names_changed: 0,
                     awaits_first_matching: false,
                 };
                 (bills.item.id, bills)
@@ -313,9 +295,9 @@ impl StoreTx {
                 of.marks.push(one);
             }
         }
-        for (item, on, opened) in self.bill_closings(None).await? {
+        for (item, times) in super::naming::names_changed(&mut self.tx, None).await? {
             if let Some(of) = found.get_mut(&item) {
-                of.closings.insert(on, opened);
+                of.names_changed = times;
             }
         }
         let first = sqlx::query("SELECT item_id FROM bills_first_matching")
@@ -366,10 +348,10 @@ impl StoreTx {
         .fetch_one(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let closings = self.bill_closings(Some(item)).await?.into_iter();
+        let names_changed = super::naming::names_changed(&mut self.tx, Some(item)).await?;
         Ok(ItemBills {
             item: record,
-            closings: closings.map(|(_, on, opened)| (on, opened)).collect(),
+            names_changed: names_changed.first().map_or(0, |(_, times)| *times),
             records: records(&mut self.tx, Some(item)).await?,
             marks: self.bill_marks_of(item).await?,
             awaits_first_matching,
@@ -632,7 +614,7 @@ impl StoreTx {
                 .map_err(StoreError::from_sqlx)?;
         let payee = text_opt(&row, "imported_payee")?;
         let words = PaymentWords::new(payee.as_deref(), Some(&text(&row, "raw_description")?));
-        let name = names.iter().find(|name| name.fits(&words));
+        let name = BillName::deciding(names, &words);
         self.set_name_behind_link(link, name.map(super::words_of).as_deref())
             .await
     }

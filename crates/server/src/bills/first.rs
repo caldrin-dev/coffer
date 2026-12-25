@@ -267,11 +267,8 @@ impl<'a> Past<'a> {
     fn changed_on(&self) -> impl Iterator<Item = Date> {
         let versions = self.now.item.versions.rows().iter().skip(1);
         let schedules = self.schedules.iter().flat_map(|(_, changes)| changes);
-        let marks = self.now.marks.iter();
-        let marks = marks.filter(|one| one.counts_from().is_some());
         let versions = versions.map(|one| one.written_on);
-        let written = versions.chain(schedules.map(|one| one.written_on));
-        written.chain(marks.map(|one| one.written_on))
+        versions.chain(schedules.map(|one| one.written_on))
     }
 
     /// The item with only what was written of its plan before `day`, its first plan at least.
@@ -286,7 +283,6 @@ impl<'a> Past<'a> {
         let rows = rows[..written].to_vec();
         then.item.versions =
             PlanVersions::new(rows).map_err(|_| StoreError::Invalid("no such plan"))?;
-        then.marks.retain(|one| one.written_on < day);
         if let Some((first, changes)) = &self.schedules {
             let written = changes.iter().take_while(|one| one.written_on < day);
             let written: Vec<ScheduleChange> = written.copied().collect();
