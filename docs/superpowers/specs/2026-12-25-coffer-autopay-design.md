@@ -56,19 +56,20 @@ absolute: sent on 31 March for 1 April and written after midnight, it still says
 
 **The rule,** for each fact by itself, when `speaker` says a value from day `d`. "In force" is the last word that starts on `d` or before.
 
-1. An agent is refused, 409 `answered_by_member`, if the word in force on `d` is a member's: the same value and `null` included.
-2. If the word in force on `d` has the same value and the same weight (both agents', or both members'), nothing is written. An agent's `null` where no word is in force writes nothing either.
+1. If the word in force on `d` has the same value, nothing is written, but for a member who repeats an agent's word: it is then written as theirs. So an agent that repeats a member's word gets a plain answer, as with `paid_outside_from`, and the word stays the member's. An agent's `null` where no word is in force writes nothing either.
+2. An agent is refused, 409 `answered_by_member`, if the word in force on `d` is a member's, a `null` included.
 3. Else the word is written on `d`, in the place of the one that starts on that day, if there is one. Words that start later stay as they are, but **a member's word takes away every
    agent's that starts later.**
 
-So agents' words never come after a member's: rule 1 needs to look at one day only, and an agent's word can only hold until the member's next one. A member's `null` keeps agents out as well.
+So agents' words never come after a member's: rule 2 needs to look at one day only, and an agent's word can only hold until the member's next one. A member's `null` keeps agents out as well.
 
 | There is | Said | Then |
 |---|---|---|
 | Blue from 1 March, Green from 1 April, both a member's | Member: Blue from 1 March | Nothing is written. Green still comes on 1 April |
 | The same | Member: Blue from 1 April | Green's word is replaced, which is how a waiting change is cancelled |
 | The same | Member: Red from 10 March | Red until 31 March, then Green |
-| Green from 1 April, a member's | Agent: Green, Blue or `null` from 1 April or later | 409: it would stand in place of the member's |
+| Green from 1 April, a member's | Agent: Blue or `null` from 1 April or later | 409: it would stand in place of the member's |
+| The same | Agent: Green from 1 April or later | Nothing is written. It stays the member's |
 | The same | Agent: Blue from 1 March | Written: nobody had spoken for March. Green still comes, still the member's |
 | Blue from 1 March, Green from 1 April, both an agent's | Agent: Red from 1 March | Red, then Green on 1 April |
 | The same | Member: Blue from 1 March | Blue is theirs, and the agent's Green goes |
@@ -240,7 +241,7 @@ It gains one field beside `paid_outside_from`:
 **Audit.** The request's one `bills.answer` entry has `bill_autopay` and `bill_paid_from`. Each has before what was replaced or taken away, later words of agents included, and after the word written, as JSON with value, day and
 whether an agent had said it. `Written` holds them, and its `is_empty` counts them.
 
-`LEVEL` in `http/api/server.rs` goes from 3 to 4, so that the app knows.
+`LEVEL` in `http/api/server.rs` stays 3, which no release has yet: its comment gains this. If 3 is released first, it goes to 4.
 
 **Not on `createPlanItem`.** **[call]** An agent adding a bill says how it is paid in a second call. A field there can be added later, never taken away.
 
@@ -338,7 +339,7 @@ Each is one pull request. The six tools (cof-1bz.37) are in `main`. Step 1 start
 
 | Step | What | Accepted when |
 |---|---|---|
-| **1. Say it and read it** | `bills/ways.rs` in domain and store, the migration, `answerBills`, `listBills` with the filter and the compact view, `items_by_agents`, audit, deletion, `LEVEL` 4, the snapshot | The tests of §11, 1 to 12; the times of §9 |
+| **1. Say it and read it** | `bills/ways.rs` in domain and store, the migration, `answerBills`, `listBills` with the filter and the compact view, `items_by_agents`, audit, deletion, `LEVEL` 3's comment, the snapshot | The tests of §11, 1 to 12; the times of §9 |
 | **2. Tools** | The descriptions and cuts of §7.4, argument words, the guide, the eval chore | Test 13; the size, parity and guide tests pass with no limit raised; `eval --check` judges each scripted play as §7.6 says |
 | **3. Pages** | §7.5. The owner chooses the look of the form and the list from previews | A person sets, changes and takes back both facts without the API; moving a card's bills moves all or none; an end-to-end test on staging does both |
 | **4. Needs a look,** after step 9 of the matching design | §5: the caution's fields, the two entries, the tool's words | The tests of §11, 14 to 16; the time of `needs_a_look` before and after, with the household of §9 |
