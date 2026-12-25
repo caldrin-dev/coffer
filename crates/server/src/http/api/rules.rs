@@ -234,8 +234,9 @@ pub(super) async fn dry_run(
     params(RulePath),
     responses(
         (status = 200, description = "What it changed.", body = RuleApplied),
-        (status = 503, description = "`busy`: with `outcome` `not_started`, too many rules are \
-                                      being run or the server is stopping, and nothing was done: \
+        (status = 503, description = "`busy`: with `outcome` `not_started`, other rules ran for \
+                                      the 25 seconds it waits for its turn, or the server is \
+                                      stopping, and nothing was done: \
                                       send it again after `Retry-After`. With `unknown`, the \
                                       server stopped it partway: send it again to carry on.",
          body = ProblemBody, content_type = "application/problem+json"),
@@ -269,8 +270,9 @@ pub(super) async fn apply(
     params(RulePath),
     responses(
         (status = 200, description = "What it took back.", body = RuleUndone),
-        (status = 503, description = "`busy`: with `outcome` `not_started`, too many rules are \
-                                      being run or the server is stopping, and nothing was done: \
+        (status = 503, description = "`busy`: with `outcome` `not_started`, other rules ran for \
+                                      the 25 seconds it waits for its turn, or the server is \
+                                      stopping, and nothing was done: \
                                       send it again after `Retry-After`. With `unknown`, the \
                                       server stopped it partway: send it again to carry on.",
          body = ProblemBody, content_type = "application/problem+json"),

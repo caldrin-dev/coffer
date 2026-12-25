@@ -97,7 +97,7 @@ impl Ledger {
             clock,
             access,
             rate_provider_configured: fx_provider != FxProviderKind::Off,
-            rule_work: Outliving::default(),
+            rule_work: rules::places(),
         }
     }
 
@@ -337,8 +337,9 @@ impl From<AuthError> for LedgerError {
     }
 }
 
-/// The `Retry-After` of [`LedgerError::RulesBusy`].
-const RULES_RETRY_SECONDS: u32 = 10;
+/// The `Retry-After` of [`LedgerError::RulesBusy`], after the wait it already had (limits
+/// spec §5).
+const RULES_RETRY_SECONDS: u32 = 5;
 
 /// What is odd about a manual rate, both numbers said.
 fn unusual_rate_words(entered: FxRate, unusual: UnusualEntry) -> String {

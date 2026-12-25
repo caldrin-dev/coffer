@@ -188,7 +188,8 @@
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands, and a removal not saved after the provider disconnected is logged
   with the connection's id. A rule being run or taken back goes on when its client leaves, as a
-  connection being added does, at most 4 at once, and asks before each batch of 100 whether the
+  connection being added does, at most 4 at once (others wait their turn for 25 seconds, holding no
+  connection to the database, and the credential is read again after the wait), and asks before each batch of 100 whether the
   actor still may: ending the credential stops it at its next batch, and what is done stays. A
   sync already queued is the server's own work and goes on. What a request only reads isn't
   checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor

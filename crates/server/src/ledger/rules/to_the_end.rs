@@ -3,15 +3,56 @@
 //! halfway (limits spec §5). The server lets the batch under way end before it stops, and starts
 //! no other.
 
+use std::time::Duration;
+
 use coffer_domain::identity::Actor;
+use coffer_domain::ids::RuleId;
 
 use crate::ledger::{Ledger, LedgerError};
-use crate::tasks::Place;
+use crate::tasks::{Outliving, Place};
+
+/// How long a run waits for one of the places: as long as a request may wait in all (limits
+/// spec §3.2). An agent that sends six side by side has two that wait, and both get their turn.
+const RUN_WAIT: Duration = Duration::from_secs(25);
+
+/// The places rules run and are taken back in.
+pub(in crate::ledger) fn places() -> Outliving {
+    Outliving::waiting(RUN_WAIT)
+}
+
+/// Every place to run a rule in, taken by a test: free again when dropped, or one at a time.
+#[cfg(feature = "testkit")]
+#[derive(Debug)]
+pub struct TakenRulePlaces(Vec<Place>);
+
+#[cfg(feature = "testkit")]
+impl TakenRulePlaces {
+    /// Frees one of them.
+    pub fn free_one(&mut self) {
+        self.0.pop();
+    }
+}
 
 impl Ledger {
-    /// A place to run a rule or take back its work in, and `actor` as it stands once it came
-    /// free, since that may take seconds. Nothing is changed before it is given.
-    pub(super) async fn rule_place(&self, actor: &Actor) -> Result<(Place, Actor), LedgerError> {
+    /// Takes every place to run a rule in, so the next run waits.
+    #[cfg(feature = "testkit")]
+    pub async fn take_rule_places(&self) -> TakenRulePlaces {
+        let mut taken = Vec::new();
+        while self.rule_work.has_room() {
+            taken.extend(self.rule_work.place().await);
+        }
+        TakenRulePlaces(taken)
+    }
+
+    /// A place to run rule `id` or take back its work in, and `actor` as it stands once it came
+    /// free, since that may take seconds. Nothing is changed before it is given, and whoever
+    /// waits holds neither a connection nor a turn to write.
+    pub(super) async fn rule_place(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<(Place, Actor), LedgerError> {
+        tracing::debug!(rule = %id, "a rule asks for a place to work in");
         let place = self.rule_work.place().await;
         let place = place.ok_or(LedgerError::RulesBusy)?;
         let actor = self.access.current(actor, self.clock.now()).await?;

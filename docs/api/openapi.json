@@ -8540,7 +8540,7 @@
             }
           },
           "503": {
-            "description": "`busy`: with `outcome` `not_started`, too many rules are being run or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
+            "description": "`busy`: with `outcome` `not_started`, other rules ran for the 25 seconds it waits for its turn, or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8777,7 +8777,7 @@
             }
           },
           "503": {
-            "description": "`busy`: with `outcome` `not_started`, too many rules are being run or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
+            "description": "`busy`: with `outcome` `not_started`, other rules ran for the 25 seconds it waits for its turn, or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
             "content": {
               "application/problem+json": {
                 "schema": {

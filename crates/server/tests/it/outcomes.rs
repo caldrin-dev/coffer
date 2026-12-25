@@ -289,6 +289,8 @@ async fn a_re_enroll_link_is_not_created_when_its_page_cannot_be_drawn() {
     let mut world = world().await;
     let csrf = world.browser.get("/account").await.csrf();
     world.unreadable_account().await;
+    // The link the first admin set up with is one already.
+    let before = world.audited("invite.create").await;
 
     let path = format!("/admin/members/{}/reenroll", world.alice.member);
     let refused = world.browser.submit(&path, &[("csrf", &csrf)]).await;
@@ -296,7 +298,7 @@ async fn a_re_enroll_link_is_not_created_when_its_page_cannot_be_drawn() {
     assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
     let invites = world.server.identity.list_pending_invites(&world.alice);
     assert_eq!(invites.await.unwrap().len(), 0);
-    assert_eq!(world.audited("invite.create").await, 0);
+    assert_eq!(world.audited("invite.create").await, before);
 }
 
 #[tokio::test]

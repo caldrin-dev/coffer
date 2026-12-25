@@ -682,7 +682,8 @@ account and one range of signed amounts, and sets a category, an assignee or bot
   `would_assign`, and `left_alone`, which counts what it matches but won't fill, and why.
 - `POST /api/v1/rules/{rule_id}/apply` does it and answers the same counts. It is safe to
   repeat. It goes on to its end if you leave before the answer, so let it end before you take it
-  back; if the server stops partway, what it did stays, and calling again carries on. A
+  back; if the server stops partway, what it did stays, and calling again carries on. Four rules
+  run or are taken back at once: send more side by side and they wait their turn, up to 25 seconds. A
   dry run reads at most the oldest 20,000 open transactions, and `complete: false` says so.
 - `GET /api/v1/transactions?rule={rule_id}` lists what a rule filled and nobody has changed
   since. `POST /api/v1/rules/{rule_id}/undo` takes that back and reopens each field, so a
@@ -1549,6 +1550,6 @@ When a change fails, `outcome` says what became of it:
 
 No answer at all counts as `unknown`. `not_started` comes with `request_timeout` (408: the
 request's body took too long to arrive), `sync_rate_limited` (429), the `busy` (503) of a change to
-a connection, or of a rule's run or its undoing, that got no place, and a tool refused because too many are running. Every other 5xx of
+a connection, or of a rule's run or its undoing, that got no place in time, and a tool refused because too many are running. Every other 5xx of
 a change is `unknown`, and so is a tool that ran out of time. `not_started` is about the change you
 asked for: coffer may still have recorded that your token was used.

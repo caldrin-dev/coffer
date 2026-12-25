@@ -138,7 +138,9 @@ unknown outcomes. Two kinds need more, since a client may leave or its connectio
 
 - **Work that commits in steps.** `applyRule` and `undoRule`, with their pages, commit 100 rows at a time. They move to
   a task that runs to its end, still asking before each batch whether the actor may, as now. Stopping the server ends
-  them between batches or rolls one back; running again carries on. Adding, reconnecting and removing a connection
+  them between batches or rolls one back; running again carries on. At most 4 go on at once. Another waits its turn,
+  first come first served, within the 25 s of §3.2 and holding no connection and no write turn, since an agent may
+  send 6 side by side: only then is it a `not_started` 503. Adding, reconnecting and removing a connection
   already run to their end. So do syncs and the net worth table, which no request owns.
 - **Secrets shown once.** Creating a token (`POST /account/tokens`), an invite (`/admin/invites`) and a re-enroll link
   (`/admin/members/{id}/reenroll`). They commit, then draw the page, so everything the page needs is read **before** the

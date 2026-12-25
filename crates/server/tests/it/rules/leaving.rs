@@ -4,18 +4,16 @@
 
 use std::time::Duration;
 
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{Method, StatusCode};
 use coffer_domain::ids::TransactionId;
 use coffer_server::cli::serve_with;
-use coffer_server::http::router;
+use coffer_server::testkit::browser::{Browser, Reply};
 use coffer_server::testkit::event_signal;
 use secrecy::ExposeSecret as _;
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tower::ServiceExt as _;
 
 use super::{World, record, world};
 
@@ -59,19 +57,21 @@ async fn with_much_to_fill() -> Running {
 impl Running {
     /// `POST /rules/{rule}/{what}` from a client of its own.
     fn send(&self, what: &str) -> JoinHandle<(StatusCode, Value)> {
-        let bearer = format!("Bearer {}", self.world.write.expose_secret());
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(format!("/api/v1/rules/{}/{what}", self.rule))
-            .header(header::AUTHORIZATION, bearer)
-            .body(Body::empty())
-            .unwrap();
-        let app = router(self.world.server.app_state());
+        let uri = format!("/api/v1/rules/{}/{what}", self.rule);
+        self.world.sent(Method::POST, &uri)
+    }
+
+    /// The button `what` on the rule's page, pressed in a browser of its own.
+    async fn press(&self, what: &'static str) -> JoinHandle<Reply> {
+        let sessions = &self.world.server.sessions;
+        let cookie = sessions.create(self.world.alice.member).await.unwrap();
+        let mut browser = Browser::new(&self.world.server);
+        browser.cookie = Some(cookie.expose_secret().to_owned());
+        let page = format!("/rules/{}", self.rule);
+        let csrf = browser.get(&page).await.csrf();
         tokio::spawn(async move {
-            let response = app.oneshot(request).await.unwrap();
-            let status = response.status();
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
-            (status, serde_json::from_slice(&body.unwrap()).unwrap())
+            let form = format!("{page}/{what}");
+            browser.post_form(&form, &[("csrf", &csrf)]).await
         })
     }
 
@@ -92,7 +92,11 @@ impl Running {
 
     /// Sends `what`, whose batches are audited as `action`, and leaves after two of them.
     async fn leave_after_two_batches(&self, what: &str, action: &str) {
-        let sent = self.send(what);
+        self.leave(self.send(what), action).await;
+    }
+
+    /// Ends the client of `sent` after two batches of `action`.
+    async fn leave<T>(&self, sent: JoinHandle<T>, action: &str) {
         self.two_batches(action).await;
         sent.abort();
         assert!(sent.await.is_err(), "the client left before the answer");
@@ -122,6 +126,23 @@ async fn a_run_and_a_taking_back_end_although_their_client_left() {
     tokio::time::timeout(WAIT, ended.notified()).await.unwrap();
     assert_eq!(running.filled().await, 0);
     assert_eq!(running.batches("rule.undo").await, HELD / BATCH);
+}
+
+#[tokio::test]
+async fn a_run_and_a_taking_back_from_the_rules_page_end_although_the_browser_left() {
+    let running = with_much_to_fill().await;
+
+    let ended = event_signal(ENDED, "task", "running a rule");
+    let pressed = running.press("apply").await;
+    running.leave(pressed, "rule.apply").await;
+    tokio::time::timeout(WAIT, ended.notified()).await.unwrap();
+    assert_eq!(running.filled().await, HELD);
+
+    let ended = event_signal(ENDED, "task", "taking back a rule's work");
+    let pressed = running.press("undo").await;
+    running.leave(pressed, "rule.undo").await;
+    tokio::time::timeout(WAIT, ended.notified()).await.unwrap();
+    assert_eq!(running.filled().await, 0);
 }
 
 #[tokio::test]

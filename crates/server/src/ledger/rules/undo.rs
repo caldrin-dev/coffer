@@ -102,7 +102,7 @@ impl Ledger {
         id: RuleId,
     ) -> Result<RuleUndone, LedgerError> {
         self.scope_to_take_back_on(actor, id).await?;
-        let (place, actor) = self.rule_place(actor).await?;
+        let (place, actor) = self.rule_place(actor, id).await?;
         let scope = self.scope_to_take_back_on(&actor, id).await?;
         let ledger = Arc::clone(self);
         let undoing = async move { ledger.take_back(&actor, id, &scope).await };

@@ -243,7 +243,7 @@ impl Ledger {
         id: RuleId,
     ) -> Result<RuleApplied, LedgerError> {
         self.account_to_run_on(actor, id).await?;
-        let (place, actor) = self.rule_place(actor).await?;
+        let (place, actor) = self.rule_place(actor, id).await?;
         let account = self.account_to_run_on(&actor, id).await?;
         let ledger = Arc::clone(self);
         let running = async move { ledger.run_rule(&actor, id, account).await };
