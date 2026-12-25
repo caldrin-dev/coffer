@@ -165,7 +165,7 @@ impl Made {
 
     fn add(&mut self, event: Event, book: &RateBook) {
         let Event { minor, small, .. } = event;
-        let known = if event.lost { 0 } else { 1 };
+        let known = i64::from(!event.lost);
         let which = usize::from(event.other);
         let invested = [BROKERAGE, PENSION][which];
         match event.kind {

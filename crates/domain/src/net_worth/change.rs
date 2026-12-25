@@ -167,7 +167,7 @@ fn has_every_value(asked: &NetWorthInput, report: &NetWorthReport, on: Date) -> 
         let mut firsts = asked.first_on.iter();
         firsts.any(|(id, first)| *id == account && *first <= on)
     };
-    let has_one = |account: AccountId| {
+    let is_valued = |account: AccountId| {
         let mut rows = asked.rows.iter();
         rows.any(|row| row.account == account && row.on == on)
     };
@@ -177,7 +177,7 @@ fn has_every_value(asked: &NetWorthInput, report: &NetWorthReport, on: Date) -> 
             .accounts
             .iter()
             .filter(|one| one.belongs_to == BelongsTo::Household && one.include_in_net_worth)
-            .all(|one| !had_one(one.id) || has_one(one.id))
+            .all(|one| !had_one(one.id) || is_valued(one.id))
 }
 
 /// Nothing counts on the day of `report`, though it could be made.

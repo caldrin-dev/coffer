@@ -147,7 +147,17 @@ fn change_input(
             })
         })
         .collect();
-    let links = links
+    NetWorthChangeInput {
+        report,
+        details,
+        lines: not_linked,
+        links: linked(links, leg),
+        rates: book.clone(),
+    }
+}
+
+fn linked(links: &[(usize, usize)], leg: impl Fn(usize) -> ChangeLeg) -> Vec<ChangeLink> {
+    links
         .iter()
         .zip(1_u128..)
         .map(|(&(out, into), n)| ChangeLink {
@@ -155,14 +165,7 @@ fn change_input(
             outflow: leg(out),
             inflow: leg(into),
         })
-        .collect();
-    NetWorthChangeInput {
-        report,
-        details,
-        lines: not_linked,
-        links,
-        rates: book.clone(),
-    }
+        .collect()
 }
 
 fn change(holdings: &[Holding], payments: &[Payment], links: &[(usize, usize)]) -> NetWorthChange {
