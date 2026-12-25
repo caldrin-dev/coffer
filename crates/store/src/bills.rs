@@ -93,7 +93,7 @@ pub struct BillPaymentRecord {
     pub amount_minor: i64,
     pub made_by: LinkMadeBy,
     /// Whether it pays its bill whole, whatever its amount. One written while its item is marked
-    /// approximate always does.
+    /// approximate always does, unless its payment isn't posted or was taken back by its bank.
     pub closes: bool,
     pub created_at: Timestamp,
 }
@@ -368,7 +368,9 @@ impl StoreTx {
             "INSERT INTO bill_payments (transaction_id, item_id, due_on, minor_units, basis, \
              made_by_member, made_by_agent, created_at, closes) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 OR EXISTS (SELECT 1 FROM bill_marks \
-             WHERE item_id = ?2 AND state = 'said' AND approximate = 1)) \
+             JOIN transactions AS t ON t.id = ?1 \
+             WHERE item_id = ?2 AND state = 'said' AND approximate = 1 \
+             AND t.pending = 0 AND t.flag_source_removed = 0)) \
              ON CONFLICT (transaction_id, item_id, due_on) DO UPDATE SET \
              minor_units = excluded.minor_units, basis = excluded.basis, \
              made_by_member = excluded.made_by_member, made_by_agent = excluded.made_by_agent, \

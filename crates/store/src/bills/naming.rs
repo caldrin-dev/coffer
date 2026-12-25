@@ -95,7 +95,8 @@ impl StoreTx {
 
     /// Writes what is said or proposed of whether a bill is approximate, in place of what was. What
     /// is said answers a proposal, which goes. Saying that it is has every link of the item close
-    /// its bill, and no later word takes that back.
+    /// its bill, and no later word takes that back. The link of a payment that isn't posted, or
+    /// that its bank took back, does so once the payment is there, if the mark still stands.
     ///
     /// # Errors
     ///
@@ -131,7 +132,9 @@ impl StoreTx {
         .await?;
         if record.approximate {
             self.write_of_item(
-                "UPDATE bill_payments SET closes = 1 WHERE item_id = ? AND closes = 0",
+                "UPDATE bill_payments SET closes = 1 WHERE item_id = ? AND closes = 0 \
+                 AND EXISTS (SELECT 1 FROM transactions AS t WHERE t.id = transaction_id \
+                 AND t.pending = 0 AND t.flag_source_removed = 0)",
                 record.item,
             )
             .await?;

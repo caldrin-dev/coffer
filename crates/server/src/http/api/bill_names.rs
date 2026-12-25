@@ -79,11 +79,10 @@ pub(super) async fn list(
                    its payment, and `opens` lists the bills that are open again for it. Links by \
                    the exact amount and those that a person or an agent made stay. Changing \
                    `sells_more` does the same.\n\n\
-                   *Approximate.* One payment then pays the bill whole. It counts from the month of \
-                   the first open bill on, and `closes` lists the bills that were paid in part and \
+                   *Approximate.* One payment then pays the bill whole. So do the \
+                   payments already linked: `closes` lists the bills that were paid in part and \
                    are closed by it, each with what that frees. Taking it off opens no paid bill: \
-                   it counts from `approximate_from`, after the last bill that is paid only thanks \
-                   to it.\n\n\
+                   only a payment that is linked later pays no more than its amount.\n\n\
                    When one bill is refused, the problem's `detail` starts with \
                    `operations[<index>]: `. A retry whose first answer was lost is a 409 \
                    `conflict`, as the revision has moved: read the names again.\n\n\

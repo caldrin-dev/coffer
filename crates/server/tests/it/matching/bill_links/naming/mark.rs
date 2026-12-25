@@ -242,6 +242,40 @@ async fn a_withdrawn_payment_somebody_linked_closes_nothing_for_another() {
     assert_eq!(rent.links().await.len(), 3, "6.00 paid it only in part");
 }
 
+/// A link by hand to a payment that the bank took back pays nothing, so a mark that comes and goes
+/// meanwhile closes nothing with it. If the payment counted at any time while the mark stood, it paid
+/// the bill whole, and does so again.
+#[tokio::test]
+async fn a_mark_closes_a_bill_only_with_a_payment_that_counted_under_it() {
+    for (what, is_given_back, is_taken_again) in [
+        ("withdrawn all along", false, false),
+        ("given back under the mark", true, false),
+        ("and withdrawn again", true, true),
+    ] {
+        let rent = rent().await;
+        let paid = rent.pay("2026-11-06", 300).await;
+        rent.member_names("purchase", false).await;
+        rent.link_by_hand(paid, date(2026, 11, 5), 300).await;
+        rent.withdraw(paid, true).await;
+        let (_, saved) = rent.agent_marks(true).await;
+        assert_eq!(saved["closes"], json!([]), "{what}");
+        if is_given_back {
+            rent.withdraw(paid, false).await;
+        }
+        if is_taken_again {
+            rent.withdraw(paid, true).await;
+        }
+
+        let (status, saved) = rent.agent_marks(false).await;
+
+        assert_eq!(status, 200, "{what}");
+        assert_eq!(saved["opens"], json!([]), "{what}");
+        rent.withdraw(paid, false).await;
+        assert_eq!(rent.links().await, one(NOV_5, 300, "member"), "{what}");
+        assert_eq!(rent.is_open().await, !is_given_back, "{what}");
+    }
+}
+
 /// The payment turns out to be another record of one that is kept. Of the same amount, that one pays
 /// the bill whole too. Of another, it is matched as any payment is now.
 #[tokio::test]
