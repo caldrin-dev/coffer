@@ -2,13 +2,18 @@
 //! bill of the month the pause began in or before, and one of the month it ended in or after, is
 //! owed as if there had been none.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::CalendarMonth;
+use jiff::Timestamp;
 use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
+use super::whole::list;
+use crate::changes::rows_changed;
 use crate::convert::{parsed, parsed_opt};
-use crate::{StoreError, StoreTx};
+use crate::{PlannedItemChanges, StoreError, StoreTx};
 
 /// One time an item was paused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +38,75 @@ impl BillPauseRecord {
             last = last.next();
         }
         (first < resumed_in).then_some((first, last))
+    }
+}
+
+/// That paused items are taken up again for the time being, until [`StoreTx::put_pauses_back`].
+#[must_use]
+#[derive(Debug)]
+pub struct TakenUpToTry {
+    /// What [`rows_changed`] said before.
+    changed: i64,
+}
+
+impl StoreTx {
+    /// Takes those of `items` that are paused now up again in `month`, the household's current one,
+    /// by the same writes as whoever does it for good, to see what a matching then makes of them:
+    /// the months of this pause and of those before aren't owed. `None`, with nothing written, when
+    /// none is paused.
+    ///
+    /// One whose pause can't be read stays paused, as nobody could take it up.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn take_up_to_try(
+        &mut self,
+        items: &BTreeSet<PlannedItemId>,
+        month: CalendarMonth,
+        now: Timestamp,
+    ) -> Result<Option<TakenUpToTry>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT item.id FROM json_each(?) AS one \
+             JOIN planned_items AS item ON item.id = one.value WHERE item.active = 0",
+        )
+        .bind(list(items))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let changed = rows_changed(&mut self.tx).await?;
+        self.savepoint("SAVEPOINT taken_up").await?;
+        for row in &rows {
+            let item: PlannedItemId = parsed(row, "id")?;
+            match self.end_bill_pause(item, month).await {
+                Ok(_) => {}
+                Err(error) if error.is_database_fault() => return Err(error),
+                Err(_) => continue,
+            }
+            let active = PlannedItemChanges {
+                active: Some(true),
+                ..PlannedItemChanges::default()
+            };
+            self.update_planned_item(item, active, now).await?;
+        }
+        Ok(Some(TakenUpToTry { changed }))
+    }
+
+    /// Pauses them again as they were, and takes back all that was written since. None of it counts
+    /// as a change of this transaction's.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures. Nothing may then be committed.
+    pub async fn put_pauses_back(&mut self, taken_up: TakenUpToTry) -> Result<(), StoreError> {
+        self.savepoint("ROLLBACK TO taken_up").await?;
+        self.savepoint("RELEASE taken_up").await?;
+        // SQLite goes on counting the rows of what is rolled back.
+        self.changed_before += rows_changed(&mut self.tx).await? - taken_up.changed;
+        Ok(())
     }
 }
 

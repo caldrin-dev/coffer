@@ -8,14 +8,17 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart};
+use coffer_domain::identity::Actor;
 use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
+use coffer_domain::time::IanaZone;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
 use super::naming::{BillMarkRecord, BillMarkState};
+use super::whole::WholeBill;
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::open_tx;
@@ -42,6 +45,36 @@ pub trait BillMatcher: Debug + Send + Sync {
     fn match_touched<'t>(
         &'t self,
         tx: &'t mut StoreTx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
+
+    /// The household's day now, in the `zone` it chose.
+    fn day(&self, zone: Option<&IanaZone>) -> Date;
+
+    /// The bills of [`StoreTx::bills_said_whole`], in that order, with what pays each on `day`.
+    /// Asked before an agent writes anything.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    fn whole_bills<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        day: Date,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>>;
+
+    /// Asked once what `agent` wrote is matched, with the bills as they were `before` on `day`: all
+    /// those of each item that the write reached.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::OpensBill`] when one that was paid isn't any more: nothing may then be
+    /// committed. Backend failures.
+    fn keep_whole<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        agent: &'t Actor,
+        day: Date,
+        before: &'t [WholeBill],
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 }
 
@@ -740,7 +773,7 @@ impl StoreTx {
         self.savepoint("RELEASE bill_matching").await
     }
 
-    async fn savepoint(&mut self, sql: &'static str) -> Result<(), StoreError> {
+    pub(super) async fn savepoint(&mut self, sql: &'static str) -> Result<(), StoreError> {
         open_tx::run(&mut self.tx, sql)
             .await
             .map_err(StoreError::from_sqlx)

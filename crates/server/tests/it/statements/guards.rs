@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use coffer_domain::accounts::{AccountKind, ConnectionLabel};
 use coffer_domain::identity::{Actor, Role, Scope, Via};
-use coffer_domain::ids::{AccountId, AgentTokenId, ProviderAccountId, StatementOperationId};
+use coffer_domain::ids::{
+    AccountId, AgentTokenId, ProviderAccountId, StatementImportId, StatementOperationId,
+};
 use coffer_domain::money::Currency;
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{Description, TransactionOrigin};
@@ -254,7 +256,7 @@ async fn what_statements_feed_is_no_connection_to_manage() {
 }
 
 #[tokio::test]
-async fn an_agent_never_imports() {
+async fn an_agent_never_imports_or_undoes() {
     let world = world().await;
     let agent = Actor {
         member: world.alice.member,
@@ -279,6 +281,11 @@ async fn an_agent_never_imports() {
     };
     let import = world.imports.import(&agent, &LAYOUT, &request).await;
     assert!(denied(import.err()));
+    let unknown = StatementImportId::new();
+    let preview = world.imports.undo_preview(&agent, unknown).await;
+    assert!(denied(preview.err()));
+    let undone = world.imports.undo(&agent, unknown, "").await;
+    assert!(denied(undone.err()));
     assert_eq!(world.accounts().await, 0);
 }
 

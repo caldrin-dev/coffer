@@ -1,6 +1,9 @@
 //! The bills as the stored links, answers and pauses say, by the rules of the bill matching design
 //! (§2, §8), for whoever reads them. Today's forecast has its own builder until step 9 of the
-//! design's plan, and nothing here writes.
+//! design's plan, and nothing here writes. `whole` reads those that members closed, before and after
+//! an agent's write.
+
+mod whole;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,7 +90,7 @@ impl StoredBills {
     ) -> Result<Self, LedgerError> {
         let touched = tx.bills_touched().await?;
         let (read, _) = input::read_items(tx, month, &touched).await?;
-        let plan = Plan::new(read, day, touched.failing.into_keys().collect());
+        let plan = Plan::new(read, day, touched.failing);
 
         let linked = plan.links.iter().map(|link| link.transaction);
         let linked = linked.filter(|one| !payments.rows.contains_key(one));

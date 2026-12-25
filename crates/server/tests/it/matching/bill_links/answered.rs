@@ -3,7 +3,9 @@
 //! units: today is 15 November, and the rent is due on the 5th.
 
 mod of_item;
+mod opened;
 mod paid_once;
+mod reached;
 mod told;
 mod ways;
 mod whose;
@@ -478,12 +480,12 @@ async fn members_words_last(moves: Vec<Move>) {
         rent.pay("2026-11-07", 800).await,
         rent.pay("2026-11-08", 300).await,
     ];
-    let untouched = rent.shown().await["bills"].clone();
+    let mut were = rent.shown().await["bills"].clone();
+    let untouched = were.clone();
     // The payments refused by themselves, each with whether only an agent did.
     let mut by_itself: BTreeMap<TransactionId, bool> = BTreeMap::new();
     for one in &moves {
         let before = rent.stored().await;
-        let were = rent.shown().await["bills"].clone();
         let by = if one.by_agent { &agent } else { &alice };
         let about = ([NOVEMBER, DECEMBER][one.on], payments[one.payment]);
         let said = one.carried_out(&rent, by, about).await;
@@ -500,7 +502,8 @@ async fn members_words_last(moves: Vec<Move>) {
                     let is_same = ["state", "payments"].iter().all(|of| bill[of] == was[of]);
                     is_named(bill) || !is_same
                 });
-                shown["bills"] = bills.map(|(bill, _)| bill.clone()).collect();
+                let changed = bills.map(|(bill, _)| bill.clone()).collect();
+                were = std::mem::replace(&mut shown["bills"], changed);
                 assert_eq!(json!(view), shown);
                 let payment = payments[one.payment];
                 let mut had = before.refusals.iter();

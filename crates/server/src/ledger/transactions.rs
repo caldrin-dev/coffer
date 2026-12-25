@@ -720,6 +720,7 @@ impl Ledger {
         let access = self.access.resolve(actor).await?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
+        let named: Vec<TransactionId> = operations.iter().map(|one| one.id).collect();
         let mut records = Vec::new();
         for (index, operation) in operations.into_iter().enumerate() {
             let reader = (&access, self.own_host.as_str());
@@ -729,7 +730,10 @@ impl Ledger {
             records.push(record);
         }
         let views = views_in_tx(&mut tx, &access, &records).await?;
-        tx.commit().await?;
+        let written = tx.commit().await.map_err(LedgerError::from);
+        written.map_err(|error| {
+            error.of_batch(|bills| named.iter().position(|one| bills.are_paid_by(*one)))
+        })?;
         Ok(views)
     }
 }

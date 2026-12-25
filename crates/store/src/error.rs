@@ -31,6 +31,9 @@ pub enum StoreError {
     /// The member behind a write was an admin when they asked and isn't any more.
     #[error("the actor is no longer an admin")]
     NoLongerAdmin,
+    /// An agent's change would leave bills unpaid that a member closed.
+    #[error("the change opens a bill that a member closed")]
+    OpensBill(crate::OpenedBills),
     #[error("conflict: {0}")]
     Conflict(&'static str),
     /// A value the caller should never pass, refused before it reaches

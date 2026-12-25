@@ -25,6 +25,7 @@ mod noted;
 mod owed;
 pub(crate) mod pauses;
 pub(crate) mod settled;
+pub(crate) mod whole;
 
 pub use first::AwaitsFirstMatching;
 pub use left_out::LinkLeftOut;
@@ -34,7 +35,7 @@ pub use matching::{
 };
 pub use naming::{BillMarkRecord, BillMarkState, LATEST_REFUSED, RefusedBillName};
 pub use noted::BillsTouched;
-pub use pauses::BillPauseRecord;
+pub use pauses::{BillPauseRecord, TakenUpToTry};
 
 const PROPOSED: &str = "proposed";
 const CONFIRMED: &str = "confirmed";

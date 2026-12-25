@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8ae635a13212ca43b0250b403e49335c008a4ac84c1eeef9d9f96664e97761ac # shrinks to is_by_name = false, story = [IsPaused, DaysPass(29), Comes(1000, 0), DaysPass(1)]
+cc 3131d80e0829ef290428bb667a9c0175a710ad8176c261d0b393988334e40aa9 # shrinks to is_by_name = false, story = [IsPaused, DaysPass(5), Comes(1000, 0), AnotherBill]

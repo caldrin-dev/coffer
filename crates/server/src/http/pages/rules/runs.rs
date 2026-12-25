@@ -76,6 +76,8 @@ impl From<Ran> for RuleApplied {
                 zero_amount: ran.zero_amount,
                 earlier_rule: ran.earlier_rule,
             },
+            // A person's own run leaves none.
+            kept_for_bills: 0,
         }
     }
 }
@@ -108,6 +110,8 @@ impl From<TakenBack> for RuleUndone {
             categorized: back.categorized,
             assigned: back.assigned,
             reviewed: back.reviewed,
+            // A person leaves none.
+            kept_for_bills: 0,
         }
     }
 }

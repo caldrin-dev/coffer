@@ -15,7 +15,7 @@ use coffer_domain::ids::TransactionId;
 use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
     BillAnswerRecord, BillItemAnswer, BillItemSaid, BillPaymentRecord, BillRecords, ItemBills,
-    LinkMadeBy, SaidBy,
+    LinkMadeBy, OpenedBills, SaidBy,
 };
 use jiff::civil::Date;
 
@@ -137,6 +137,31 @@ fn in_the_way(about: About) -> LedgerError {
          leave it as it is and tell the member"
     );
     LedgerError::BillConflict(ProblemCode::AnsweredByMember, why)
+}
+
+/// What an agent is told whose write would open bills that members closed, whatever it wrote. One
+/// that doesn't read every account can't read the plan, so it isn't told which.
+pub(crate) fn opens(opened: &OpenedBills) -> String {
+    let named = opened.bills.first().filter(|_| opened.may_be_named);
+    let (which, others) = match named {
+        Some(one) => {
+            let on = one.bill.on;
+            let paid = one.paid_by.first();
+            let paid = paid.map(|paid| format!(", which payment {paid} pays,"));
+            let paid = paid.unwrap_or_default();
+            (format!("the bill of {on}{paid}"), opened.bills.len() - 1)
+        }
+        None => ("a bill".to_owned(), 0),
+    };
+    let others = match others {
+        0 => String::new(),
+        1 => ", and so for 1 other bill".to_owned(),
+        _ => format!(", and so for {others} other bills"),
+    };
+    format!(
+        "a member said that what was paid of {which} was all of it, and this would leave it \
+         unpaid{others}. An agent can't open it again: leave this as it is and tell the member"
+    )
 }
 
 fn is_a_members(by: SaidBy) -> bool {

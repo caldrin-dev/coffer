@@ -214,7 +214,8 @@ plan, and 100 paid of 112 looks the same whether the plan was raised before the 
 kept only while something closes the bill. If the payment goes later, or the word that closed it is taken back or replaced, its row in
 `bill_amounts` goes too: the bill is open again at what the plan says now, and coffer's links to it are judged again. That comes before any payment is offered to it:
 1,000 were planned and the bill was "paid another way", 1,200 is planned since, and a payment of 1,000 came. Once the answer is taken back, 1,200 is owed and that payment
-pays none of it by itself. The same holds when the matching itself takes off the link that closed the bill, as when its payment is filed elsewhere. A payment that only
+pays none of it by itself. The same holds when the matching itself takes off the link that closed the bill, as when its payment is filed elsewhere, and of a bill
+paid where coffer can't see whose day is to come again, as the household chose a zone where it isn't over: it costs what is planned, and is paid at that once its day is over. A payment that only
 doesn't count for now still closes it (§7), and a bill whose date is gone keeps its amount for when the date comes back.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
@@ -288,7 +289,15 @@ listed with a way to undo it, and a member's word stands above theirs:
 - **What a member's answer rests on is theirs too.** "That was all of it" makes theirs the links that count on the bill, coffer's and an
   agent's: no agent refuses one, moves it or makes it less, for whichever item, and nothing has coffer judge it again. So is a
   payment that coffer links as the same request is matched. One that coffer links to the bill later, once hers count no more, stays coffer's, and goes if hers count again. Whoever made
-  it, no agent's answer, nor taking one back, opens a bill that a member closed so: a 409 `answered_by_member`. "Still owed" makes
+  it, no write of an agent's opens a bill that a member closed so and that was paid until then: a 409 `answered_by_member`, with nothing written. That holds for whatever the write is of: a
+  category, a merge, a deletion, a transfer, an account, a name, the plan. `StoreTx::commit` compares those bills before the agent wrote anything and once its payments are matched. A paused item's are compared as if it were taken up again that day, by the same writes, so the months of this pause and of those before owe nothing: what the matching would then make of its links, and of the payments that came since, is tried out and taken back. So an agent may pause the item and take it up again, and is refused to file the payment of its bill elsewhere meanwhile, as the bill would be open once somebody takes the item up.
+  The trial is of today's month, and that is a limit: a pause that ends in a later month forgives more months, and may so give a payment to the closed bill that today would be another month's. Until that month comes, an agent may still file or delete that payment.
+  Example: Alice said that 920 were all of November's rent, that payment turned out to be a transfer, and coffer linked the 1,000 of the 8th. An agent that calls those 1,000 a transfer too would leave the rent unpaid, and
+  only she knows whether it is. So a statement of fact is refused as well: closing the bill with nothing paid would hide a rent that is owed. A batch names the operation. A rule that an agent runs leaves such a payment
+  alone, counts it in `kept_for_bills` and files the others; the dry run says how many it would leave, by trying the run's own batches and taking each back, and taking a rule back does the same. A later batch of the dry run doesn't see what an earlier one would have changed.
+  While the item of such a bill is paused, its bills are compared after every write, whatever that is of, and nothing is kept in memory: no link tells which payment would pay them. If the matching fails in an agent's transaction, or while it is tried out, the write ends with a server error and nothing is written, as nobody could say how the bills stand. Reserving an idempotency key looks at no bill and matches none.
+  Of an item that isn't paused only what the write reached is compared. Links say what pays its bills, so a payment without one matters only once it gets one, which is noted. Reached are: the items and payments that the triggers noted, before and after the matching, the items that share a payment with those, and deleted items; all of them if the write chose a
+  zone where today is another day, as a payment pays nothing before its day. How the bills stood is kept in memory between two writes of agents, for as long as the household's number of changes and its day are the same. What somebody else's write left to be matched is matched before the agent's own change and isn't held against it. What a bank or the server does opens the bill as §7 says. "Still owed" makes
   theirs what agents refused of the payments that could pay the bill, those from 7 days before it on. Taking the answer back
   takes these back with it, and coffer matches again.
 - **A member who settles a month says their newest word about it.** It becomes theirs, the settlement and its answers, even if an agent had said

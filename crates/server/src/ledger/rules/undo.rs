@@ -39,6 +39,9 @@ pub struct RuleUndone {
     pub assigned: u32,
     /// How many it left, because someone has reviewed them: that is for a person to change.
     pub reviewed: u32,
+    /// How many it left, because each pays a bill of which a member said that what was paid was all
+    /// of it, and emptying it would open that bill again. Only an agent leaves any: tell the member.
+    pub kept_for_bills: u32,
 }
 
 impl Ledger {
@@ -150,6 +153,7 @@ impl Ledger {
                 result.categorized += done.categorized;
                 result.assigned += done.assigned;
                 result.reviewed += done.reviewed;
+                result.kept_for_bills += done.kept_for_bills;
                 tokio::time::sleep(PAUSE_BETWEEN_BATCHES).await;
             }
             after = page.last().map(|record| record.id);
@@ -166,6 +170,27 @@ impl Ledger {
     ///
     /// As [`Self::undo_rule`].
     pub async fn undo_rule_batch(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+        batch: &[TransactionId],
+    ) -> Result<RuleUndone, LedgerError> {
+        let mut batch = super::kept::Batch::of(batch.iter().copied());
+        loop {
+            match self.undo_rule_once(actor, id, &batch.ids).await {
+                Ok(done) => {
+                    return Ok(RuleUndone {
+                        kept_for_bills: batch.count_kept(),
+                        ..done
+                    });
+                }
+                Err(refused) => batch.leave_out(refused)?,
+            }
+        }
+    }
+
+    /// [`Self::undo_rule_batch`], all of `batch` or, if that opens a bill, nothing.
+    async fn undo_rule_once(
         &self,
         actor: &Actor,
         id: RuleId,

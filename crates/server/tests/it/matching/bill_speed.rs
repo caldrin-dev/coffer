@@ -7,6 +7,8 @@
     reason = "integration test: helpers outside #[test] functions panic to fail the test"
 )]
 
+mod agents;
+
 use std::time::{Duration, Instant};
 
 use coffer_domain::bills::{BillName, BillSaid};

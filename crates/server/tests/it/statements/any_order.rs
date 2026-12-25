@@ -580,7 +580,7 @@ impl Story<'_> {
             }
         }
         match chance.below(23) {
-            0..=6 | 22 => self.share(chance, card).await,
+            0..=6 | 22 => Box::pin(self.share(chance, card)).await,
             7 | 8 => self.work_on(chance, card).await,
             9 | 10 | 21 => self.settle(chance, card).await,
             11 | 18 | 19 => self.mistake(chance, card).await,

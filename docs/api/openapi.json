@@ -633,6 +633,16 @@
               }
             }
           },
+          "409": {
+            "description": "`answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A submitted value is not acceptable.",
             "content": {
@@ -7967,6 +7977,16 @@
               }
             }
           },
+          "409": {
+            "description": "`answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A submitted value is not acceptable.",
             "content": {
@@ -9588,7 +9608,7 @@
             }
           },
           "409": {
-            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), an item settled for this month becoming a budget or income in it, or a payment that a member or an agent linked to a bill that would lose that bill or pay another, also because the item becomes a budget or income in that month: unlink it first, or make the change from next month. Or somebody answered for a bill, paid or not, whose day another bill would take: choose another day, or make the change from next month.",
+            "description": "A new currency on a goal with linked splits, a later start or due date on a goal already spent (completed with anything counted on it, or spent up to its amount), an item settled for this month becoming a budget or income in it, or a payment that a member or an agent linked to a bill that would lose that bill or pay another, also because the item becomes a budget or income in that month: unlink it first, or make the change from next month. Or somebody answered for a bill, paid or not, whose day another bill would take: choose another day, or make the change from next month. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11294,7 +11314,7 @@
             }
           },
           "409": {
-            "description": "`conflict` when the provider account is not bound, or bound to another account than `account`.",
+            "description": "`conflict` when the provider account is not bound, or bound to another account than `account`. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14324,7 +14344,7 @@
             }
           },
           "409": {
-            "description": "`conflict`: a transaction isn't the `expected_revision` of its patch any more. `detail` gives the operation's index and the transaction's id, and nothing was applied. Read it again and decide again.",
+            "description": "`conflict`: a transaction isn't the `expected_revision` of its patch any more. `detail` gives the operation's index and the transaction's id, and nothing was applied. Read it again and decide again. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14803,7 +14823,7 @@
             }
           },
           "409": {
-            "description": "A bank's record explains the transaction, one it holds or one held for it, or it is in a transfer link, or it isn't the `expected_revision` any more.",
+            "description": "A bank's record explains the transaction, one it holds or one held for it, or it is in a transfer link, or it isn't the `expected_revision` any more. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14979,7 +14999,7 @@
             }
           },
           "409": {
-            "description": "`conflict`: the transaction isn't the `expected_revision` any more, and nothing was changed. Read it again and decide again.",
+            "description": "`conflict`: the transaction isn't the `expected_revision` any more, and nothing was changed. Read it again and decide again. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15157,7 +15177,7 @@
             }
           },
           "409": {
-            "description": "`conflict`: `candidates` are not the transaction's `duplicate_candidates` as they are now. Read it again and answer that question.",
+            "description": "`conflict`: `candidates` are not the transaction's `duplicate_candidates` as they are now. Read it again and answer that question. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15335,7 +15355,7 @@
             }
           },
           "409": {
-            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. Or somebody said which bill the duplicate paid, or that it isn't an item's, and the one kept says otherwise or pays less: an agent can't discard a member's word, nor a token without `everything` anyone's. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again.",
+            "description": "`merge_conflict`: the duplicate has user state, or was entered by hand as this one was, and `discard_duplicate_state` is not `true`. Or only the duplicate was entered by hand and this one has user state, which only a merge into the one entered by hand can discard, with `discard_duplicate_state`. Or somebody said which bill the duplicate paid, or that it isn't an item's, and the one kept says otherwise or pays less: an agent can't discard a member's word, nor a token without `everything` anyone's. `conflict`: one of the two isn't the revision expected of it any more; `detail` names it. Read both again and decide again. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15690,7 +15710,7 @@
             }
           },
           "409": {
-            "description": "The record is the only one of a transaction that wasn't entered by hand, or a request with this `Idempotency-Key` is still in progress.",
+            "description": "The record is the only one of a transaction that wasn't entered by hand, or a request with this `Idempotency-Key` is still in progress. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15871,7 +15891,7 @@
             }
           },
           "409": {
-            "description": "A transaction is already in a link, or a request with this `Idempotency-Key` is still in progress.",
+            "description": "A transaction is already in a link, or a request with this `Idempotency-Key` is still in progress. Or `answered_by_member`: an agent's change would leave a bill unpaid that a member said was paid in full. Tell the member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26554,7 +26574,8 @@
           "changed",
           "categorized",
           "assigned",
-          "left_alone"
+          "left_alone",
+          "kept_for_bills"
         ],
         "properties": {
           "assigned": {
@@ -26573,6 +26594,12 @@
             "type": "integer",
             "format": "int32",
             "description": "How many transactions it changed.",
+            "minimum": 0
+          },
+          "kept_for_bills": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions it would have changed and left as they are, since each pays a bill of which a\nmember said that what was paid was all of it, and filing it would open that bill again.\nOnly an agent's run leaves any: tell the member.",
             "minimum": 0
           },
           "left_alone": {
@@ -26644,6 +26671,7 @@
           "would_categorize",
           "would_assign",
           "left_alone",
+          "kept_for_bills",
           "complete"
         ],
         "properties": {
@@ -26657,6 +26685,12 @@
           "complete": {
             "type": "boolean",
             "description": "Whether it read every open transaction. `false` past 20,000 of them: the counts then\ncover the oldest 20,000, and running the rule reaches them all."
+          },
+          "kept_for_bills": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Transactions a run of yours would leave as they are, as its own `kept_for_bills` says, and\nthat are in no other count here. 0 for a token that can't run the rule.",
+            "minimum": 0
           },
           "left_alone": {
             "$ref": "#/components/schemas/RuleLeftAlone"
@@ -26953,7 +26987,8 @@
           "changed",
           "categorized",
           "assigned",
-          "reviewed"
+          "reviewed",
+          "kept_for_bills"
         ],
         "properties": {
           "assigned": {
@@ -26972,6 +27007,12 @@
             "type": "integer",
             "format": "int32",
             "description": "How many transactions it changed.",
+            "minimum": 0
+          },
+          "kept_for_bills": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many it left, because each pays a bill of which a member said that what was paid was all\nof it, and emptying it would open that bill again. Only an agent leaves any: tell the member.",
             "minimum": 0
           },
           "reviewed": {

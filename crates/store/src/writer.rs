@@ -7,7 +7,7 @@ use coffer_domain::identity::{Actor, Role, Via};
 use jiff::Timestamp;
 
 use crate::convert::parsed;
-use crate::{Store, StoreError, StoreTx};
+use crate::{IdempotencyOwner, Quiet, Reservation, Store, StoreError, StoreTx};
 
 /// Whose changes a transaction may record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +54,37 @@ impl Store {
     /// [`StoreError::ActorGone`] and [`StoreError::NoLongerAdmin`] when they don't; those of
     /// [`Store::begin`].
     pub async fn begin_for(&self, actor: &Actor, now: Timestamp) -> Result<StoreTx, StoreError> {
+        let mut tx = self.begin_checked(actor, now).await?;
+        if actor.agent().is_some() {
+            // Boxed, as every write's future holds this one.
+            Box::pin(tx.note_whole_bills(*actor, self.whole_bills.clone())).await?;
+        }
+        Ok(tx)
+    }
+
+    /// Reserves `key` for the request of `actor` whose hash is `hash`, as one of `owner`'s keys, in
+    /// a transaction of its own that moves no number of changes. It matches nothing that somebody
+    /// else left to be matched, as that would go uncounted, and looks at no bill: it writes nothing
+    /// but the key.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Store::begin_for`], and a stored key that no longer parses.
+    pub async fn reserve_key(
+        &self,
+        actor: &Actor,
+        owner: IdempotencyOwner,
+        (key, hash): (&str, [u8; 32]),
+        now: Timestamp,
+    ) -> Result<Reservation, StoreError> {
+        let mut tx = self.begin_checked(actor, now).await?;
+        let reservation = tx.reserve_idempotency(owner, key, hash, now).await?;
+        tx.commit_quietly(Quiet::IdempotencyKey).await?;
+        Ok(reservation)
+    }
+
+    /// What is written in it isn't held to the bills that members closed, so it stays in here.
+    async fn begin_checked(&self, actor: &Actor, now: Timestamp) -> Result<StoreTx, StoreError> {
         let (writer, credential) = (Writer::Actor(actor.into()), (&actor.via).into());
         let mut tx = self.begin_as(writer, Some(credential)).await?;
         let now = now.as_millisecond();
