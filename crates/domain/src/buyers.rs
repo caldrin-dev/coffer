@@ -266,8 +266,10 @@ mod tests {
             BuyerIs::Member(bea),
         );
         let key = name("ada b").key();
-        assert!(links.of(card, Some(&key)) == BankSays::Someone(BuyerIs::Member(bea)));
-        assert!(links.of(other, Some(&key)) == BankSays::Someone(BuyerIs::Member(ada)));
+        for (case, account, member) in [("its own", card, bea), ("the household's", other, ada)] {
+            let is = BankSays::Someone(BuyerIs::Member(member));
+            assert!(links.of(account, Some(&key)) == is, "{case}");
+        }
         assert_eq!(links.of(card, Some("b/ada")), BankSays::AnUnknownName);
         assert_eq!(links.of(card, None), BankSays::Nothing);
     }

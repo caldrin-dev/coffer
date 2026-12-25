@@ -239,7 +239,8 @@ impl World {
                     set_at: at(2),
                 };
                 tx.put_buyer_link(&link).await.unwrap();
-                assert!(tx.buyer_link(scope, &buyer).await.unwrap() == Some(link));
+                let read = tx.buyer_link(scope, &buyer).await.unwrap();
+                assert!(read == Some(link), "a link reads back as written");
             }
         }
         let mut holders = Vec::new();
@@ -255,7 +256,8 @@ impl World {
             tx.replace_account_holders(*account, &history)
                 .await
                 .unwrap();
-            assert!(tx.account_holders(*account).await.unwrap() == history);
+            let read = tx.account_holders(*account).await.unwrap();
+            assert!(read == history, "a history reads back as written");
             holders.push(history);
         }
         tx.commit().await.unwrap();

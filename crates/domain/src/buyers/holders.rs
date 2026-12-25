@@ -208,14 +208,14 @@ mod tests {
             .handed_over(date(2026, 6, 1), all(&[cleo]))
             .unwrap();
         let again = history.handed_over(date(2026, 3, 1), all(&[cleo])).unwrap();
-        assert!(again.sole(date(2026, 2, 1)) == Some(ada));
-        assert!(again.sole(date(2026, 4, 1)) == Some(cleo));
+        assert!(again.sole(date(2026, 2, 1)) == Some(ada), "before it");
+        assert!(again.sole(date(2026, 4, 1)) == Some(cleo), "after it");
         assert_eq!(again.periods().len(), 2);
         // Handed over to who held it: nothing to say.
         let back = history.handed_over(date(2026, 3, 1), all(&[ada])).unwrap();
-        assert!(back == HolderHistory::always(all(&[ada])));
+        assert!(back == HolderHistory::always(all(&[ada])), "hers again");
         let nobodys = HolderHistory::default().handed_over(date(2026, 3, 1), all(&[]));
-        assert!(nobodys.unwrap() == HolderHistory::default());
+        assert!(nobodys.unwrap() == HolderHistory::default(), "nobody's");
     }
 
     #[test]
