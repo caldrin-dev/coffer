@@ -938,6 +938,8 @@ into another it was told apart from, asks about each side left with its next nea
 - Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
   with the day, amount, description and memo that were entered, and what it was told apart from, by an
   answer that waits for held records too.
+  A question left between two that are both manual again is dropped: they can't be merged, and an open
+  question keeps each from being asked about with what a bank or a statement reports next.
 - Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
   first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
   imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank
@@ -1085,7 +1087,9 @@ the question or by un-merging them, is an answer about the provider records each
   purchase back without what the person did to it. It can be deleted once the bank withdraws that record or
   the connection is removed, after which no bind can bring it back. The check is made under the write lock,
   so a sync or a bind that gives it a record first wins. What a person entered by hand is theirs to delete
-  even while the bank's record is held: that record then comes in as the bank's own.
+  even while the bank's record is held: that record then comes in as the bank's own. One that holds records
+  of card statements only is deleted with them once every import that lists one is undone
+  ([statement import](2026-12-24-coffer-statement-import-design.md) §6).
 - **A hold that posts while unbound** is found as in a bound account's fetch. A record naming the
   hold takes its place. One naming nothing takes it if the usual rules place it on that hold alone,
   among the holds the same fetch takes back, so that the next bind puts it in the transaction the

@@ -129,7 +129,7 @@ impl World {
     }
 
     /// An agent of Alice's that may do whatever she may.
-    async fn agent(&self) -> Actor {
+    pub(super) async fn agent(&self) -> Actor {
         let scope = Scope::Admin;
         let new = NewToken {
             name: TokenName::parse("helper").unwrap(),

@@ -142,9 +142,15 @@ impl Ledger {
             changes = changes.set("orders_stayed_on", kept);
         }
         let by = attribution(actor, now);
-        let changes = match kept_fields {
-            Some(fields) => apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?,
-            None => return_to_person(&mut tx, &current, &apart, changes, &by).await?,
+        let mut looked_at = vec![current.id, created.id];
+        let changes = if let Some(fields) = kept_fields {
+            apply_imported_fields(&mut tx, &current, &fields, changes, &by).await?
+        } else {
+            let who = actor.into();
+            let (changes, asked_with) =
+                return_to_person(&mut tx, &who, &current, &apart, changes, &by).await?;
+            looked_at.extend(asked_with);
+            changes
         };
         tx.forget_hold(current.id).await?;
         let of_created = made(&created, current.id, moving);
@@ -154,7 +160,7 @@ impl Ledger {
         ] {
             audit(&mut tx, now, actor, action, "transaction", id, changes).await?;
         }
-        look_again(&mut tx, now, moving, told, &[current.id, created.id]).await?;
+        look_again(&mut tx, now, moving, told, &looked_at).await?;
         let record = tx.get_transaction(created.id).await?;
         let view = view_in_tx(&mut tx, &access, &record).await?;
         complete_created(&mut tx, slot, &view).await?;

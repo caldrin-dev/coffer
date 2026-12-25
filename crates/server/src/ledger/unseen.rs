@@ -35,6 +35,16 @@ pub(super) struct Reader {
     is_person: bool,
 }
 
+impl Reader {
+    /// A person with `access`, for work that refuses every token.
+    pub(super) fn a_person(access: AccountAccess) -> Self {
+        Self {
+            access,
+            is_person: true,
+        }
+    }
+}
+
 impl Readers {
     /// As [`AccessResolver::resolve`].
     pub(super) fn resolve(

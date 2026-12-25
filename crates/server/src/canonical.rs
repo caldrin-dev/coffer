@@ -25,6 +25,7 @@ use jiff::Timestamp;
 pub(crate) mod by_hand;
 pub(crate) mod orders;
 pub(crate) mod side_by_side;
+pub(crate) mod untouched;
 
 use side_by_side::{Question, reported_as_two};
 

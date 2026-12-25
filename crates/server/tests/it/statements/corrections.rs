@@ -48,7 +48,7 @@ impl World {
     }
 
     /// Takes `record` out of `purchase`.
-    async fn part(&self, purchase: TransactionId, record: SourceRecordId) {
+    pub(super) async fn part(&self, purchase: TransactionId, record: SourceRecordId) {
         let ledger = &self.server.ledger;
         let parted = ledger.unmerge(&self.alice, purchase, record, None).await;
         parted.unwrap();

@@ -26,6 +26,7 @@ macro_rules! shown {
              > (COALESCE(s.import_number, 0), s.last_seen_at, s.posted_on, s.id))"
     };
 }
+pub(super) use shown;
 
 /// A statement record, as much as says which line it is and whose.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +65,7 @@ pub enum StatementProof {
 }
 
 /// The record of a row that has the columns `id`, `provider_txn_id`, `transaction_id` and `shown`.
-fn record(row: &SqliteRow) -> Result<StatementRecord, StoreError> {
+pub(super) fn record(row: &SqliteRow) -> Result<StatementRecord, StoreError> {
     let id = text(row, "provider_txn_id")?;
     let (print, number) = id
         .rsplit_once(':')

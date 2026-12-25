@@ -7,6 +7,7 @@
 )]
 
 mod any_order;
+mod asked_again;
 mod bills;
 mod corrections;
 mod guards;
@@ -15,8 +16,13 @@ mod large;
 mod limits;
 mod merged;
 mod proven;
+mod proves_nothing;
 mod races;
 mod stale;
+mod taken_back;
+mod undo;
+mod undo_orders;
+mod wrong_answers;
 
 use std::time::Duration;
 

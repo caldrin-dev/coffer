@@ -106,6 +106,7 @@ id is `s1:<digest in hex>:<number>`, where the number fits 32 bits: 78 character
 
 - **The card is preselected:** the account of the latest import that wasn't undone, among the open ones in the file's
   currency; before any, a new credit card account named "Apple Card". The list has every open credit card in the file's currency that takes statements.
+  If every import there was undone, it is the account of the latest of them, so undoing a file and sharing it again never proposes a second "Apple Card".
 - **The file never proves which card it is,** so its name is always shown and the tap always asked for. One hint, when the
   account has statement entries on the file's days and the file lists none: "Apple Card has others. Is it the right card?"
 - **Lines another card already holds are told:** "Old card has 2 of these entries."
@@ -257,13 +258,49 @@ For each purchase with a record that this import lists and no other does, the fi
   file later finds it "already there". The undone import's receipt lists it. **It can be deleted by hand,** with its records,
   when none of them is listed: one more case in `refusal` (`ledger/transactions/deleting.rs`). A transfer leg is unlinked
   first, as today.
-- **The preview** says each number: "Undo removes 2 purchases. 1 stays because someone worked on it." It carries a `plan`, a
-  digest of each purchase's revision and outcome, which the undo sends back. If it differs by then: 409 `conflict`.
+- **The preview** says each number: "Undo removes 2 purchases. 1 stays because someone worked on it." It also says how many pairs will be asked
+  about again, but for those with a purchase entered by hand that no line shows. It carries a `plan`, a
+  digest of the revision and outcome of each purchase the import lists, those that another file keeps included, and of these
+  pairs, which the undo sends back. If it differs by then: 409 `conflict`.
 - An undo is worked out under the write lock, by code of its own. From unbinding it shares only `delete_untouched`, made to
   take the purchases rather than a `Plan`. What a deleted one was asked about with is asked about again (M9).
 - **A line of another file may have stood for a record that goes.** That line then gets a record its own import lists and
   none of its lines stands for: there is always one, since it lists as many as it has lines. The schema refuses to delete
-  the record before, so an undo that forgets this fails and loses nothing.
+  the record before, so an undo that forgets this fails and loses nothing. The new record is chosen as an import chooses
+  (§5): one that its purchase shows first. If no purchase shows it, the undo's preview says so: "Another file lists 1
+  entry only as it was before it was merged", with the purchase, where un-merging makes it one of its own again.
+- **A question ends with a line that moves, if its file now lists both** (§5.1): the line is about a purchase it wasn't about
+  before. An undo and a deletion by hand look at the questions about each purchase that a line moved to.
+- **Two purchases that are both the person's own again are no question.** 12.00 and 14.00 were entered by hand, merged with
+  the lines of two files, and asked about as one. Once both files are undone, neither a merge nor a file could answer, and an
+  open question keeps a purchase from being compared with the next file's lines, so 12.00 would count twice, unseen. The
+  question is dropped, and the next file's lines are asked about as at a first import. The same goes for a record taken out
+  by an un-merge or an unbinding.
+- **The receipt of an undone import says what it kept,** and nothing more of its lines: it proves nothing any more.
+- **An undone file proves nothing, so the undo asks again** about two purchases that it listed both, each as it is, when both
+  stay, resemble each other (§5) and another file lists one of them: that file and the other purchase may be about one. Files A {12.00}, B {12.00, 14.40} and C {14.40}, imported as B, A, C: once B is undone,
+  12.00 and 14.40 stay and are asked about, as when only A and C were ever imported. Not asked about: two that another file
+  lists both, by the lines as they stand after the undo; two that a person told apart; two that are on the list already.
+  - Two that no file left lists aren't asked about either. Both were lines of one file and stay only because somebody worked on
+    them, and nothing left could be counting one of them twice. Twelve coffees of one day, each with a note, leave no question.
+  - Whether a file had a reason to list the other (§5) goes by the files left that list one of the two.
+  - Each purchase is listed with 8 earlier ones at most, the nearest first. The questions are audited like those of an import.
+    Sharing the file again ends them, as any import does.
+  - Many purchases alike can still leave many questions: of twelve coffees of one day, each with a note, another file lists
+    nine, and each of the three others is asked about with 8 of these, 24 in all. The preview says how many before anything
+    happens.
+- **An answer that two purchases are apart doesn't keep one of them.** It goes with the purchase, and the same file later
+  asks again.
+- **One gap is accepted.** B {12.00, 14.40} is undone with a note on each purchase, so nothing is asked, and only then A
+  {12.00} and C {14.40} are shared. Both lines are there already, so nothing is asked then either. Both were lines of one
+  file: if the files say the truth, nothing counts twice.
+- **Orders do as at an unbinding** (order links design §2). A person's, or their word that there is none, keep the purchase.
+  An agent's go with a purchase that nobody else worked on, and its `transaction.delete` entry says which. A purchase given
+  back keeps its orders. The `plan` covers them, as part of each purchase's revision.
+- **A deletion by hand that moves a line of another file says so** in its audit entry: `lines_moved`, how many, and
+  `lines_moved_in`, the imports.
+- **A closed account's imports can be undone,** as its purchases can be deleted.
+- A line asked about with 8 purchases that all go isn't asked about a ninth: nothing works out again what a line resembles, but for two that the undone file listed both.
 
 ## 7. What happens on "Add"
 

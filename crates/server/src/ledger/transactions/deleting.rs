@@ -2,6 +2,8 @@
 //! or an imported one that no bank record explains any more. [`refusal`] alone decides, for the
 //! deletion and for the page that offers it.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::ids::TransactionId;
@@ -15,6 +17,7 @@ use crate::bills::SaidOfBills;
 use crate::canonical::by_hand::ask_about_entered;
 use crate::canonical::drop_candidate;
 use crate::canonical::orders::unset_orders;
+use crate::canonical::side_by_side::drop_proven_by_moved;
 use crate::http::problem::ProblemCode;
 use crate::ledger::transfer_links::refuse_deleting_leg;
 use crate::ledger::{Ledger, LedgerError, audit};
@@ -26,13 +29,17 @@ const MEMBERS_ORDERS: &str = "a member decided which orders this transaction pai
 
 const NOT_MANUAL: &str = "only manual transactions can be deleted, and others once no \
                           bank's record explains them any more";
+const LISTED: &str = "a statement that was imported lists this transaction: it can be deleted once \
+                      every import that lists it is undone";
 const RECORD_HELD: &str = "a bank's record of this transaction is held and returns to it when its \
                            provider account is bound again: it can be deleted once the bank \
                            withdraws that record or its connection is removed";
 
 /// Why `transaction` can't be deleted by hand, if it can't, its transfer link aside.
 ///
-/// While it holds a bank's record it never can. Without one, what a person entered is theirs
+/// While it holds a bank's record it never can. One that holds records of statements can once no
+/// import lists any of them, since undoing those kept it for a person. Without a record, what a
+/// person entered is theirs
 /// to delete: a held record of it comes in as the bank's own at the next bind. An imported one
 /// must be flagged `SourceRemoved`, and no held record may be waiting to go back to it, or that
 /// bind would bring the purchase back without what a person did to it.
@@ -40,8 +47,12 @@ async fn refusal(
     tx: &mut StoreTx,
     transaction: &TransactionRecord,
 ) -> Result<Option<&'static str>, StoreError> {
-    if !transaction.sources.is_empty() {
-        return Ok(Some(NOT_MANUAL));
+    if let Some(source) = transaction.sources.first() {
+        if tx.no_statement_lists(transaction.id).await? {
+            return Ok(None);
+        }
+        let of_a_statement = tx.takes_statements(source.provider_account).await?;
+        return Ok(Some(if of_a_statement { LISTED } else { NOT_MANUAL }));
     }
     if transaction.entered_by_hand {
         return Ok(None);
@@ -137,7 +148,27 @@ impl Ledger {
             return Err(LedgerError::Conflict(ProblemCode::Conflict, MEMBERS_ORDERS));
         }
         let mut asking = tx.listed_as_candidate(id).await?;
-        let changes = unset_orders(&mut tx, &current, said.unset(AuditChanges::new())).await?;
+        let mut changes = unset_orders(&mut tx, &current, said.unset(AuditChanges::new())).await?;
+        let mut moved = Vec::new();
+        if !current.sources.is_empty() {
+            // Those of statements that no import lists. A line may still stand for one.
+            let going: Vec<_> = current.sources.iter().map(|one| one.id).collect();
+            moved = tx.statement_lines_without(&going, None).await?;
+            tx.move_statement_lines(&moved).await?;
+            tx.delete_statement_records(&going).await?;
+            let going: Vec<String> = going.iter().map(ToString::to_string).collect();
+            changes = changes.unset("sources", going.join(","));
+        }
+        if !moved.is_empty() {
+            let files: BTreeSet<_> = moved.iter().map(|line| line.import).collect();
+            let files: Vec<String> = files.iter().map(ToString::to_string).collect();
+            changes = changes
+                .set(
+                    "lines_moved",
+                    i64::try_from(moved.len()).unwrap_or(i64::MAX),
+                )
+                .set("lines_moved_in", files.join(","));
+        }
         tx.delete_transaction(id).await?;
         let changes = changes
             .unset("account", current.account)
@@ -159,6 +190,7 @@ impl Ledger {
         for one in &asking {
             drop_candidate(&mut tx, now, &actor.into(), *one, id).await?;
         }
+        drop_proven_by_moved(&mut tx, now, &moved).await?;
         asking.extend(&current.duplicate_candidates);
         let by = crate::sync::apply::sync_actor();
         ask_about_entered(&mut tx, now, &by, current.account, &asking, &[]).await?;

@@ -11,13 +11,15 @@
 //! id it had given up. So once a person was asked, only one answer that lists both says they are
 //! two.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use coffer_domain::ids::{ProviderAccountId, SourceRecordId};
+use coffer_domain::ids::{ProviderAccountId, SourceRecordId, StatementImportId, TransactionId};
 use coffer_domain::matching::DATE_TOLERANCE_DAYS;
-use coffer_store::{SourceRecord, StatementProof, StoreError, StoreTx};
+use coffer_store::{MovedLine, SourceRecord, StatementProof, StoreError, StoreTx};
+use jiff::Timestamp;
 
-use super::posted_by;
+use super::{drop_candidates, posted_by};
+use crate::sync::apply::sync_actor;
 
 /// Whether a person was asked if two transactions are one purchase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +93,37 @@ pub(crate) async fn forget_renamed(
     }
     for one in naming {
         tx.forget_renamed(one).await?;
+    }
+    Ok(())
+}
+
+/// Forgets each question that a statement answers since its lines `moved` to other records: one of
+/// the two shows such a record, and the other shows the record of another line of that file.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(crate) async fn drop_proven_by_moved(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    moved: &[MovedLine],
+) -> Result<(), StoreError> {
+    let mut by_file: BTreeMap<StatementImportId, HashSet<TransactionId>> = BTreeMap::new();
+    for line in moved.iter().filter(|line| line.shown) {
+        by_file
+            .entry(line.import)
+            .or_default()
+            .insert(line.purchase);
+    }
+    for (file, about) in by_file {
+        let lines = tx.statement_import_lines(file).await?.into_iter();
+        let shown: Vec<TransactionId> = lines
+            .filter(|line| line.record.shown)
+            .map(|line| line.record.transaction)
+            .collect();
+        let mut proven = tx.questions_among(&shown).await?;
+        proven.retain(|(one, other)| about.contains(one) || about.contains(other));
+        drop_candidates(tx, now, &sync_actor(), &proven).await?;
     }
     Ok(())
 }
