@@ -101,7 +101,7 @@ A bill paid from there never shows a payment. The existing `paid_outside_from` s
 
 | Case | What happens |
 |---|---|
-| Unknown or closed when said | 422 `invalid`: "`paid_from` names no open account", the same words for both, as for a hint today (`check_hint`) |
+| Unknown or closed when said | 422 `invalid`: "`paid_from` names no open account", the same words for both, as for a hint today (`check_hint`). So it is even where the account was said before and is closed since, though nothing would be written |
 | Closed later | The word stays, and shows that the account is closed. Its bills are listed (§5.2) |
 | Unbound | Nothing changes. Payments stop coming, which §5.1 takes into account |
 | Isn't the household's, or is left out of the forecast | Allowed, because it is true: an employer's card may pay the phone. Its payments don't count for bills today, and the bill's caution says so |
@@ -126,6 +126,7 @@ a bill of which a member said only that it is on autopay. If one of the two is r
 > Go back from the item's latest bill due today or earlier, one bill after another, three at most. Stop at the first that payments that count didn't close by themselves (`is_closed_by_payments(bill, None)`), that has a payment from another account than the bills before it, or that shares a payment with one of them. If at least two bills were passed and their account is open, it is that account and how many they were, 2 or 3. Otherwise it is `null`.
 
 - So a bill closed by a word, skipped, or paid outside ends it: three payments of last year say nothing once the next bills were paid elsewhere. "That was all of it" of 92 out of 100 is a word too.
+- A bill paid from two accounts ends it too. The `revision` doesn't cover it: it covers each payment and the account it left.
 - A latest bill that is still open makes it `null` until its payment comes. When it names another account than `paid_from`, the card has probably changed.
 - **It changes nothing:** no amount, no state, no list, and nothing is filled in beforehand on the page.
 
@@ -216,6 +217,8 @@ every account at `write`. So nobody who reads either fact has an account hidden 
 
 The item's `revision` covers all of its words, with days, values, account ids and who said each. It covers neither an account's name nor whether it is closed, so they are put into the answer after the digest is made.
 
+**A word that can't be read** is left out of the list and logged, so it reads as not said. Saying anything of how that item is paid is then a 409 `conflict`, and an agent can't delete the item, as nobody can tell whose word it was.
+
 `view=compact` leaves out what is `null` or was never said, and keeps `autopay: false`. Its `left_out` says that a bill without `autopay` or `paid_from` is one of which nobody knows.
 
 ### 7.2 Writing: `PUT /api/v1/plan-items/{item}/bills`
@@ -227,12 +230,12 @@ It gains one field beside `paid_outside_from`:
 ```
 
 - A fact left out stays as it is, and `null` says that it isn't known. `from` is one day for both, and is a 422 with neither fact or for a one-off. Two days are two requests.
-- **Each fact given, `null` too, is one of the 1 to 500 things** that `check` counts. `from` isn't one.
+- **Each fact given, `null` too, is one of the 1 to 500 things** that `check` counts. `from` isn't one, and `how_paid: {}` alone says nothing: a 422.
 - All or nothing with the rest of the request. The answer has `how_paid` as it is then, with what still waits and the days used.
 
 **How a request with facts alone is written.** Today `answer_bills` (`ledger/bill_answers.rs`) returns before the audit and the commit when nothing was matched again (`let Some(before) = before else`). So:
 
-1. The facts are written first, once the revision was checked, and before links and answers. Whatever has the bills read again (`StoredBills::again`) then reads them too.
+1. The facts are written first, once the revision was checked, and before links and answers. The words are read beside the bills, not by `StoredBills::again`, and read again only once one was written.
 2. If nothing was matched again and no word was written, it returns what was shown, as today.
 3. If nothing was matched again and a word was, only the item's words are read again. The request is audited and committed, and the answer has the new `revision`. `match_bills` isn't called, and
    `closes_none_for_less` has nothing to compare.
