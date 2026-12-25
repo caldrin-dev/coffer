@@ -9,19 +9,14 @@ use coffer_domain::accounts::{AccountKind, AccountName, BelongsTo, LiquidityClas
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::transactions::{Description, TransactionFlag, TransactionOrigin};
-use coffer_store::{NewAccount, NewTransaction, Store, StoreError, StoreTx};
+use coffer_store::{NewAccount, NewTransaction, StoreError, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::date;
-use tempfile::TempDir;
+
+use crate::fresh::open;
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000 + seconds).unwrap()
-}
-
-pub(crate) async fn open() -> (TempDir, Store) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("coffer.db")).await.unwrap();
-    (dir, store)
 }
 
 pub(crate) async fn new_account(tx: &mut StoreTx, name: &str) -> AccountId {
