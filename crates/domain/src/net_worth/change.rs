@@ -12,7 +12,6 @@ mod links;
 mod pieces;
 mod stay;
 mod types;
-mod unlinked;
 
 use std::collections::BTreeMap;
 
@@ -24,7 +23,6 @@ pub use types::{
     InvestmentChange, InvestmentsChange, InvestmentsTotal, NetWorthChange, NetWorthChangeCaution,
     NetWorthChangeInput, NetWorthChangeParts, NetWorthDay, UnexplainedAmount, UnexplainedReason,
 };
-pub use unlinked::NEARBY_DAYS;
 
 use self::pieces::{Pieces, Settled, Split, settle};
 use self::stay::{Class, Place, Stay, places};
@@ -232,21 +230,16 @@ fn moved(input: &NetWorthChangeInput, last: Date) -> Result<Moved, NetWorthError
     for line in &input.lines {
         lines.entry(line.account).or_default().push(*line);
     }
-    let lines_of = |account| lines.get(&account).map_or(&[][..], Vec::as_slice);
-    // In the accounts' own order, as every other list of them.
-    let mut settled: Vec<(&Stay<'_>, Settled)> = Vec::new();
-    for account in &input.report.accounts {
-        if let Some(Place::In(stay)) = places.get(&account.id) {
-            let legs = legs.get(&account.id).map_or(&[][..], Vec::as_slice);
-            settled.push((stay, settle(stay, lines_of(account.id), legs)));
-        }
-    }
-    unlinked::place_transfers(&mut settled, input, &places, last);
-
     let mut moved = Moved::default();
-    for (stay, one) in &settled {
-        let account = stay.holder;
-        let cautions = cautions_of(stay, lines_of(account.id), input.report.from);
+    // In the accounts' own order, as every other list of them.
+    for account in &input.report.accounts {
+        let Some(Place::In(stay)) = places.get(&account.id) else {
+            continue;
+        };
+        let lines = lines.get(&account.id).map_or(&[][..], Vec::as_slice);
+        let legs = legs.get(&account.id).map_or(&[][..], Vec::as_slice);
+        let one = settle(stay, lines, legs);
+        let cautions = cautions_of(stay, lines, input.report.from);
         for (&reason, &minor) in &one.pieces.unexplained {
             moved.unexplained.push(UnexplainedAmount {
                 account: account.id,
@@ -257,7 +250,7 @@ fn moved(input: &NetWorthChangeInput, last: Date) -> Result<Moved, NetWorthError
         let sums = moved.by_currency.entry(account.currency).or_default();
         sums.pieces.add(&one.pieces);
         if stay.class == Class::Invested {
-            let answer = investment(stay, one, !cautions.is_empty())?;
+            let answer = investment(stay, &one, !cautions.is_empty())?;
             sums.paid_in += one.split.map_or(0, |split| split.paid_in);
             sums.not_split += i128::from(answer.not_split.minor_units);
             sums.investments_added_or_closed += one.pieces.added_or_closed;
@@ -318,8 +311,7 @@ fn cautions_of(stay: &Stay<'_>, lines: &[ChangeLine], from: Date) -> Vec<NetWort
     {
         cautions.push(NetWorthChangeCaution::TransactionsBeginLate { account, first_on });
     }
-    let doubted = |line: &ChangeLine| line.doubted && line.posted != ChangePosted::Nearby;
-    if split_by_payments && lines.iter().any(doubted) {
+    if split_by_payments && lines.iter().any(|line| line.doubted) {
         cautions.push(NetWorthChangeCaution::PossibleDuplicate { account });
     }
     if stay.details.posted_since {
@@ -348,6 +340,10 @@ fn converted(
     for (&currency, one) in sums {
         for (into, minor) in [
             (&mut all.pieces.saved, one.pieces.saved),
+            (
+                &mut all.pieces.paid_in_unlinked,
+                one.pieces.paid_in_unlinked,
+            ),
             (&mut all.pieces.paid_down, one.pieces.paid_down),
             (&mut all.pieces.earned, one.pieces.earned),
             (&mut all.pieces.revalued, one.pieces.revalued),
@@ -379,6 +375,7 @@ fn converted(
     let parts = NetWorthChangeParts {
         total: shown(total)?,
         saved: shown(all.pieces.saved)?,
+        paid_in_unlinked: shown(all.pieces.paid_in_unlinked)?,
         paid_down: shown(all.pieces.paid_down)?,
         earned: shown(all.pieces.earned)?,
         revalued: shown(all.pieces.revalued)?,
@@ -403,6 +400,7 @@ fn in_one_currency(currency: Currency, pieces: &Pieces) -> Result<CurrencyChange
     Ok(CurrencyChange {
         total: shown(pieces.total())?,
         saved: shown(pieces.saved)?,
+        paid_in_unlinked: shown(pieces.paid_in_unlinked)?,
         paid_down: shown(pieces.paid_down)?,
         earned: shown(pieces.earned)?,
         revalued: shown(pieces.revalued)?,

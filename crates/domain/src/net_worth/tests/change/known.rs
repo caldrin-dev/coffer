@@ -1,5 +1,5 @@
-//! Households made from events whose meaning is known: with every link and filing in place each
-//! part is what was made, and with some taken away no part claims what didn't happen.
+//! Households made from events whose meaning is known. Some lack a link or a filing: then the
+//! parts those would have told lack exactly that, and every other part is still what was made.
 
 use proptest::prelude::{Strategy, any, prop_assert, proptest};
 
@@ -80,21 +80,20 @@ fn any_event() -> impl Strategy<Value = Event> {
     )
 }
 
-/// What the events did to the parts, in cents of USD.
+/// What the answer can say of the events, in cents of USD: what is still filed or linked.
 #[derive(Debug, Default)]
 struct Truth {
-    /// By what is still filed or linked, without the unlinked transfers of investments.
-    saved_for_sure: i64,
-    /// By transfers of investments that are filed: contributions less withdrawals.
-    contributed: i64,
     saved: i64,
+    paid_in_unlinked: i64,
     paid_down: i64,
-    /// On the brokerage and on the pension.
-    earned: [i64; 2],
     exchange_rates: i64,
     on_its_way: i64,
-    /// Every amount whose link or filing is missing.
-    uncertain: i64,
+    /// On the brokerage and on the pension, as the next two.
+    paid_in: [i64; 2],
+    /// What they did earn, whether or not a filing says so.
+    earned: [i64; 2],
+    /// Every amount that isn't filed there, whichever way it went.
+    unsure: [i64; 2],
 }
 
 #[derive(Debug, Default)]
@@ -133,14 +132,35 @@ impl Made {
         }
     }
 
+    /// What the last payment says of the investment it is on, if it is on one.
+    fn tell(&mut self, linked: bool) {
+        let payment = self.payments[self.payments.len() - 1];
+        let which = match payment.at {
+            BROKERAGE => 0,
+            PENSION => 1,
+            _ => return,
+        };
+        if !is_shown(payment.on) {
+            return;
+        }
+        let truth = &mut self.truth;
+        match payment.filed {
+            _ if linked => truth.paid_in[which] += payment.minor,
+            Some(Transfer) => {
+                truth.paid_in[which] += payment.minor;
+                truth.paid_in_unlinked += payment.minor;
+            }
+            None => truth.unsure[which] += payment.minor.abs(),
+            Some(Income | Expense) => {}
+        }
+    }
+
     /// One transaction of its own, whose filing may be missing.
     fn alone(&mut self, event: Event, at: usize, minor: i64, filed: CategoryKind, inside: bool) {
         let on = day(event.left.clamp(1, 31));
         let filed = (!event.lost).then_some(filed);
-        if event.lost {
-            self.truth.uncertain += minor.abs();
-        }
         self.pay(paid(at, on, minor, filed), inside);
+        self.tell(false);
     }
 
     /// Two sides of one move, linked unless that is what is missing.
@@ -148,18 +168,18 @@ impl Made {
         let filed = |unfiled: bool| (!(event.lost && unfiled)).then_some(Transfer);
         let (left, arrived) = (day(event.left), day(event.left + event.lag));
         self.pay(paid(out.0, left, -out.1, filed(event.unfiled.0)), false);
+        self.tell(!event.lost);
         self.pay(paid(into.0, arrived, into.1, filed(event.unfiled.1)), false);
+        self.tell(!event.lost);
         if event.lost {
-            self.truth.uncertain += out.1 + into.1;
-        } else {
-            let place = self.payments.len();
-            self.links.push((place - 2, place - 1));
-            self.fees.push(-fee);
+            return;
         }
-        let on_its_way = [(left, -out.1), (arrived, into.1)];
+        let place = self.payments.len();
+        self.links.push((place - 2, place - 1));
+        self.fees.push(-fee);
         if is_shown(left) != is_shown(arrived) {
-            let shown = on_its_way.iter().filter(|(on, _)| is_shown(*on));
-            self.truth.on_its_way += shown.map(|(_, minor)| minor).sum::<i64>();
+            let shown = if is_shown(left) { -out.1 } else { into.1 };
+            self.truth.on_its_way += shown;
         }
     }
 
@@ -171,24 +191,14 @@ impl Made {
         match event.kind {
             Kind::Pay => {
                 self.alone(event, CHECKING, minor, Income, false);
-                self.truth.saved += minor;
-                self.truth.saved_for_sure += known * minor;
+                self.truth.saved += known * minor;
             }
             Kind::Food => {
                 self.alone(event, CHECKING, -minor, Expense, false);
-                self.truth.saved -= minor;
-                self.truth.saved_for_sure -= known * minor;
+                self.truth.saved -= known * minor;
             }
-            Kind::Contribution => {
-                self.alone(event, invested, minor, Transfer, false);
-                self.truth.saved += minor;
-                self.truth.contributed += known * minor;
-            }
-            Kind::Withdrawal => {
-                self.alone(event, invested, -minor, Transfer, false);
-                self.truth.saved -= minor;
-                self.truth.contributed -= known * minor;
-            }
+            Kind::Contribution => self.alone(event, invested, minor, Transfer, false),
+            Kind::Withdrawal => self.alone(event, invested, -minor, Transfer, false),
             Kind::Growth => {
                 let grown = if small % 2 == 0 { minor } else { -minor };
                 self.moved[invested] += grown;
@@ -217,8 +227,7 @@ impl Made {
                 self.pay(paid(LOAN, on, -small, Some(Expense)), false);
                 if is_shown(on) {
                     self.truth.paid_down += minor - small;
-                    self.truth.saved -= minor;
-                    self.truth.saved_for_sure -= known * minor;
+                    self.truth.saved -= known * minor;
                 }
             }
             Kind::Exchange => {
@@ -230,32 +239,25 @@ impl Made {
                 };
                 let on = day(left);
                 let usd_later = |euros| across(euros, "EUR", "USD", LAST, book);
-                let fee = if event.other {
+                let (fee, by_rates) = if event.other {
                     let arrived = across(minor - small, "EUR", "USD", on, book);
                     self.two(event, (EUROS, minor), (BROKERAGE, arrived), small);
                     // The fee is what the USD that arrived lack, on that day.
                     let missing = across(small, "EUR", "USD", on, book);
-                    self.truth.exchange_rates += arrived + missing - usd_later(minor);
-                    missing
+                    (missing, arrived + missing - usd_later(minor))
                 } else {
                     let arrived = across(minor - small, "USD", "EUR", on, book);
                     self.two(event, (CHECKING, minor), (EUROS, arrived), small);
                     // The fee is filed on the USD that left, and falls on the euros missing.
                     let missing = usd_later(across(small, "USD", "EUR", on, book));
                     let sent = usd_later(across(minor, "USD", "EUR", on, book));
-                    self.truth.exchange_rates += sent - minor;
-                    missing
+                    (missing, sent - minor)
                 };
-                self.truth.saved -= fee;
-                self.truth.saved_for_sure -= known * fee;
+                self.truth.saved -= known * fee;
+                self.truth.exchange_rates += known * by_rates;
             }
         }
     }
-}
-
-/// `answer` is `truth` or nearer zero, on its side of it; cents of rounding aside.
-fn claims_no_more(answer: i64, truth: i64, rounding: i64) -> bool {
-    answer >= truth.min(0) - rounding && answer <= truth.max(0) + rounding
 }
 
 fn answered(made: &Made, book: &RateBook) -> NetWorthChange {
@@ -309,39 +311,38 @@ proptest! {
         let answer = answered(&made, &book);
 
         let truth = &made.truth;
+        let accounts = &answer.investments.accounts;
+        for (which, one) in accounts.iter().enumerate() {
+            let was = truth.earned[which];
+            prop_assert!(minor(one.paid_in) == truth.paid_in[which], "paid in");
+            let said = minor(one.earned);
+            let (low, high) = (one.earned_from.map_or(said, |from| from.minor_units),
+                one.earned_to.map_or(said, |to| to.minor_units));
+            prop_assert!(low <= was && was <= high, "what was earned is out of its bounds");
+            prop_assert!(high - low == truth.unsure[which], "the bounds are too wide or too narrow");
+            prop_assert!(said == 0.clamp(low, high), "earned isn't the amount nearest zero");
+        }
         let all = answer.change.unwrap();
-        // Each exchange rounds a few times.
-        let rounding = 4 * i64::try_from(events.len()).unwrap();
-        // An amount in euros is worth more in USD.
-        let uncertain = truth.uncertain * 13 / 10 + rounding;
-        for (name, said, was) in [
-            ("saved", all.saved, truth.saved),
-            ("paid_down", all.paid_down, truth.paid_down),
-            ("earned", all.earned, truth.earned.iter().sum()),
-            ("exchange_rates", all.exchange_rates, truth.exchange_rates),
-            ("on_its_way", all.on_its_way, truth.on_its_way),
-            ("revalued", all.revalued, 0),
-            ("added_or_closed", all.added_or_closed, 0),
+        let earned = accounts.iter().map(|one| minor(one.earned)).sum();
+        // Each exchange rounds a few times, in the parts its rate or its fee is in.
+        let exchanges = events.iter().filter(|event| matches!(event.kind, Kind::Exchange));
+        let rounding = 4 * i64::try_from(exchanges.count()).unwrap();
+        for (name, said, was, rounding) in [
+            ("saved", all.saved, truth.saved, rounding),
+            ("paid_in_unlinked", all.paid_in_unlinked, truth.paid_in_unlinked, 0),
+            ("paid_down", all.paid_down, truth.paid_down, 0),
+            ("earned", all.earned, earned, 0),
+            ("exchange_rates", all.exchange_rates, truth.exchange_rates, rounding),
+            ("on_its_way", all.on_its_way, truth.on_its_way, 0),
+            ("revalued", all.revalued, 0, 0),
+            ("added_or_closed", all.added_or_closed, 0, 0),
         ] {
             let apart = (said.minor_units - was).abs();
-            prop_assert!(apart <= uncertain, "{name} is further off than what isn't known");
+            prop_assert!(apart <= rounding, "{name} isn't what is known of it");
         }
         if everything_known {
             let left = all.not_explained.minor_units.abs();
             prop_assert!(left <= rounding, "all is known and something isn't explained");
         }
-        let accounts = &answer.investments.accounts;
-        for (one, was) in accounts.iter().zip(truth.earned) {
-            let said = minor(one.earned);
-            prop_assert!(claims_no_more(said, was, 0), "earned what nothing did");
-            let (low, high) = (one.earned_from.map_or(said, |from| from.minor_units),
-                one.earned_to.map_or(said, |to| to.minor_units));
-            prop_assert!(low <= was && was <= high, "what was earned is out of its bounds");
-        }
-        let contributed = all.saved.minor_units - truth.saved_for_sure;
-        prop_assert!(
-            claims_no_more(contributed, truth.contributed, rounding),
-            "saved what nobody did"
-        );
     }
 }

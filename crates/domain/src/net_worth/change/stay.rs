@@ -56,16 +56,17 @@ pub struct ChangeWindow {
     pub arrived_on: Option<Date>,
     /// The day of the last balance that counts here.
     pub shown: Date,
-    /// The last day that counts: `shown` or, for an account that closed, its closing day, so
-    /// that what emptied it is seen.
+    /// The last day that counts: `shown` or, for an account that closed since, its closing
+    /// day, so that what emptied it is seen.
     pub until: Date,
     /// It stopped counting by the last day.
     pub closed: bool,
 }
 
 /// What the change from the end of `from` to the end of `last` reads of `account`, by its
-/// `rows`: those of the two days and, when it closed between them, of its closing day. `None`
-/// when it has no balance by the last day, or stopped counting by the first.
+/// `rows`: those of the two days and, when it had closed by the last, of the first day since,
+/// after `from`, that it owed nothing. `None` when it has no balance by the last day, or
+/// counted on neither side of its closing.
 #[must_use]
 pub fn change_window(
     (from, last): (Date, Date),
@@ -77,7 +78,9 @@ pub fn change_window(
     let (opening, end) = ends((from, last), account, closed_on, rows)?;
     let closed = !counts_while_open(closed_on, end);
     let counted_before = opening.is_some_and(|row| counts_while_open(closed_on, row));
-    if closed && !counted_before && closed_on.is_some_and(|on| on <= from) {
+    // Without a balance by its closing day it never counted.
+    let never = |closed_on| closed_on <= from || first_on.is_none_or(|first| first > closed_on);
+    if closed && !counted_before && closed_on.is_some_and(never) {
         return None;
     }
     let (after, arrived_on) = match opening {
@@ -87,7 +90,7 @@ pub fn change_window(
     let shown = end.balance_on;
     let until = closed_on
         .filter(|_| closed)
-        .map_or(shown, |on| on.min(last).max(shown));
+        .map_or(shown, |on| on.max(shown));
     Some(ChangeWindow {
         after,
         arrived_on,
@@ -98,28 +101,24 @@ pub fn change_window(
 }
 
 /// The rows the change starts from, if any, and ends at. An account that closed ends on its
-/// closing day: a balance entered since isn't what it closed with.
+/// closing day or, when it still owed then, on the day that was paid: a balance entered since
+/// isn't what it closed with.
 fn ends(
     (from, last): (Date, Date),
     account: AccountId,
     closed_on: Option<Date>,
     rows: &[DailyValue],
 ) -> Option<(Option<&DailyValue>, &DailyValue)> {
-    let row = |on: Date| {
-        rows.iter()
-            .find(|row| row.account == account && row.on == on)
-    };
+    let own = || rows.iter().filter(|row| row.account == account);
+    let row = |on: Date| own().find(|row| row.on == on);
     let latest = row(last)?;
-    let closing_day = closed_on.filter(|on| *on > from && !counts_while_open(closed_on, latest));
-    let end = match closing_day {
-        None => latest,
-        Some(on) => {
-            // Without a balance by then it never counted.
-            let at_closing = row(on)?;
-            // One that still owed went on counting until it was paid.
-            let owed = counts_while_open(closed_on, at_closing);
-            if owed { latest } else { at_closing }
-        }
+    let end = if counts_while_open(closed_on, latest) {
+        latest
+    } else {
+        own()
+            .filter(|row| row.on > from && row.on <= last && !counts_while_open(closed_on, row))
+            .min_by_key(|row| row.on)
+            .unwrap_or(latest)
     };
     Some((row(from), end))
 }

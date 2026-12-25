@@ -358,6 +358,70 @@ async fn a_linked_copy_is_the_one_that_counts() {
     assert_eq!(split(investment(&answer, brokerage)), [50_000, 0, 0]);
 }
 
+/// 500 arrived once, is listed twice, and each copy is linked with a payment of its own: the
+/// second link holds only if the copy is real. Whichever copy the sync flagged, and whether or
+/// not a linked transaction has a category.
+#[tokio::test]
+async fn two_linked_copies_of_a_contribution_count_once() {
+    for (flag_second, categorized) in [(true, true), (false, true), (true, false)] {
+        let story = story().await;
+        let checking = story
+            .holding("checking", "USD", &[(FROM, 200_000), (LAST, 100_000)])
+            .await;
+        let brokerage = story
+            .holding("brokerage", "USD", &[(FROM, 100_000), (LAST, 150_000)])
+            .await;
+        let category = categorized.then_some(&story.transfer);
+        let mut copies = Vec::new();
+        for day in ["2026-10-10", "2026-10-11"] {
+            let sent = story.pay(checking, day, -50_000, category).await;
+            let arrived = story.pay(brokerage, day, 50_000, category).await;
+            story.link(&sent, &arrived).await;
+            copies.push(arrived);
+        }
+        let (flagged, other) = if flag_second { (1, 0) } else { (0, 1) };
+        story.doubted(&copies[flagged], &copies[other]).await;
+
+        let answer = story.change(OCTOBER).await;
+
+        assert_parts(&answer, &[("total", -50_000), ("not_explained", -50_000)]);
+        assert_eq!(
+            reasons(&answer),
+            ["transfer_not_linked", "possible_duplicate"]
+        );
+        assert_eq!(cautions(&answer), ["possible_duplicate"]);
+        let line = investment(&answer, brokerage);
+        assert_eq!(split(line), [50_000, 0, 0]);
+        assert_eq!(earned_between(line), [-50_000, 0]);
+    }
+}
+
+/// A card closed owing 500, in the period or before it, and paid on the 10th. It stopped
+/// counting then, so a purchase and its refund after that are in no part.
+#[tokio::test]
+async fn a_closed_card_counts_until_it_is_paid() {
+    for closed_on in ["2026-10-05", "2026-09-20"] {
+        let story = story().await;
+        let checking = story
+            .holding("checking", "USD", &[(FROM, 100_000), (LAST, 50_000)])
+            .await;
+        let paid = "2026-10-10";
+        let balances = [(EARLIER, -50_000), (paid, 0), ("2026-10-20", 0)];
+        let card = story.holding("credit_card", "USD", &balances).await;
+        story.moved((checking, paid), (card, paid), 50_000).await;
+        let food = Some(&story.food);
+        story.pay(card, "2026-10-12", -20_000, food).await;
+        story.pay(card, "2026-10-13", 20_000, None).await;
+        story.close(card, closed_on).await;
+
+        let answer = story.change(OCTOBER).await;
+
+        assert_parts(&answer, &[]);
+        assert_eq!(reasons(&answer), Vec::<&str>::new());
+        assert_eq!(cautions(&answer), ["posted_after_closing"]);
+    }
+}
+
 /// A 50 purchase listed twice took 50 off the balance: it is spent once.
 #[tokio::test]
 async fn a_purchase_that_may_be_listed_twice_is_spent_once() {

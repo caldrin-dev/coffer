@@ -120,7 +120,7 @@ impl Story {
 /// Every part of `answer`'s change: those of `expected`, and zero for all the others.
 fn assert_parts(answer: &Value, expected: &[(&str, i64)]) {
     let parts = answer["change"].as_object().unwrap();
-    assert_eq!(parts.len(), 9, "a part this test doesn't know");
+    assert_eq!(parts.len(), 10, "a part this test doesn't know");
     for (name, amount) in parts {
         let wanted = expected
             .iter()

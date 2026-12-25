@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::accounts::BelongsTo;
 use coffer_domain::fx::RateBook;
-use coffer_domain::ids::AccountId;
+use coffer_domain::ids::{AccountId, TransferLinkId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::net_worth::{
-    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, ChangeWindow, NEARBY_DAYS,
+    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, ChangeWindow, NetWorthInterval,
     change_window,
 };
 use coffer_domain::policy::AccountScope;
@@ -19,7 +19,7 @@ use jiff::tz::TimeZone;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection};
 
-use super::reads::{fetch_on_days, push_list};
+use super::reads::{fetch_net_worth, fetch_rows, push_list};
 use crate::convert::{int, parsed, parsed_opt, text};
 use crate::fx::load_rate_book;
 use crate::spending_sql::{count, summed};
@@ -29,7 +29,8 @@ use crate::{AccountRecord, NetWorthData, Store, StoreError};
 /// Everything the change between two days reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetWorthChangeData {
-    /// What a report reads, with the rows of the two days and of each closing day between.
+    /// What a report reads, with the rows
+    /// [`coffer_domain::net_worth::NetWorthChangeInput::report`] asks for.
     pub net_worth: NetWorthData,
     pub details: BTreeMap<AccountId, ChangeAccount>,
     pub lines: Vec<ChangeLine>,
@@ -69,60 +70,69 @@ struct Span {
     since: Date,
     shown: Date,
     until: Date,
-    /// Every day read, those near the period included.
-    low: Date,
-    high: Date,
 }
 
 impl Span {
-    /// Without a window, only what posted near the period is read.
-    fn new(account: AccountId, window: Option<ChangeWindow>, near: (Date, Date)) -> Self {
-        let (low, high) = near;
-        let Some(window) = window else {
-            return Self {
-                account,
-                after: low,
-                since: low,
-                shown: low,
-                until: low,
-                low,
-                high,
-            };
-        };
-        let since = window.arrived_on.unwrap_or(window.after);
-        // A balance older than the period, on both days, shows nothing of what posted since.
-        let nothing = since >= window.until;
+    fn new(account: AccountId, window: ChangeWindow) -> Self {
         Self {
             account,
             after: window.after,
-            since,
+            since: window.arrived_on.unwrap_or(window.after),
             shown: window.shown,
             until: window.until,
-            low: if nothing { low } else { since.min(low) },
-            high: high.max(window.until),
         }
     }
 }
 
 /// Starts a query with `spans` as a table.
 fn with_spans(spans: &[Span]) -> QueryBuilder<Sqlite> {
-    let mut query = QueryBuilder::new(
-        "WITH spans(account, after, since, shown, until, low, high) AS MATERIALIZED (",
-    );
+    let mut query =
+        QueryBuilder::new("WITH spans(account, after, since, shown, until) AS MATERIALIZED (");
     if spans.is_empty() {
-        query.push("SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL WHERE 0");
+        query.push("SELECT NULL, NULL, NULL, NULL, NULL WHERE 0");
     } else {
         query.push_values(spans, |mut row, span| {
             row.push_bind(span.account.to_string());
-            for day in [
-                span.after, span.since, span.shown, span.until, span.low, span.high,
-            ] {
+            for day in [span.after, span.since, span.shown, span.until] {
                 row.push_bind(day.to_string());
             }
         });
     }
     query.push(") ");
     query
+}
+
+/// The first day after `from` that each account closed by then ended a day owing nothing, up
+/// to `last`: where its change ends.
+async fn fetch_settled_days(
+    conn: &mut SqliteConnection,
+    closed: &[(AccountId, Date)],
+    (from, last): (Date, Date),
+) -> Result<Vec<Date>, StoreError> {
+    if closed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let after_first = from.saturating_add(1.day());
+    let mut query = QueryBuilder::<Sqlite>::new("WITH closed(account, since) AS (");
+    query.push_values(closed, |mut row, (account, closed_on)| {
+        row.push_bind(account.to_string());
+        row.push_bind(after_first.max(*closed_on).to_string());
+    });
+    query.push(
+        ") SELECT (SELECT v.on_date FROM account_daily_values v \
+         WHERE v.account_id = closed.account AND v.on_date >= closed.since \
+         AND v.balance_minor >= 0 AND v.on_date <= ",
+    );
+    query.push_bind(last.to_string());
+    query.push(" ORDER BY v.on_date LIMIT 1) AS on_date FROM closed");
+    query
+        .build()
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .filter_map(|row| parsed_opt(row, "on_date").transpose())
+        .collect()
 }
 
 /// The first balance of each account and, for those of `spans`, its first posted transaction
@@ -178,67 +188,111 @@ async fn fetch_details(
         .collect()
 }
 
-/// `lo` and `li`, the sides of a link `lk` that stands, both on accounts of `readable`. A link
-/// with a side elsewhere is as good as none: whoever asks can't see it. Read from the link on,
+/// Which transfer links are read.
+struct Seen<'a> {
+    /// Both sides are on these. A link with a side elsewhere is as good as none: whoever asks
+    /// can't see it.
+    readable: &'a [AccountId],
+    /// Those of [`fetch_links_in_doubt`], left out, as a JSON array.
+    in_doubt: String,
+}
+
+/// `lo` and `li`, the sides of a link `lk` that stands and is `seen`. Read from the link on,
 /// so what is pushed next says which.
-fn push_seen_links(query: &mut QueryBuilder<Sqlite>, readable: &[AccountId]) {
+fn push_links(query: &mut QueryBuilder<Sqlite>, seen: &Seen<'_>) {
     query.push(
         " FROM transfer_links lk CROSS JOIN transactions lo ON lo.id = lk.outflow_id \
          CROSS JOIN transactions li ON li.id = lk.inflow_id WHERE ",
     );
     query.push(link_stands!());
-    query.push(" AND lo.account_id IN");
-    push_list(query, readable);
-    query.push(" AND li.account_id IN");
-    push_list(query, readable);
+    for side in [" AND lo.account_id IN", " AND li.account_id IN"] {
+        query.push(side);
+        push_list(query, seen.readable);
+    }
+    query.push(" AND lk.id NOT IN (SELECT value FROM json_each(");
+    query.push_bind(seen.in_doubt.clone());
+    query.push("))");
 }
 
 /// Whether the transaction `id`, a column, is a side of such a link.
-fn push_is_linked(query: &mut QueryBuilder<Sqlite>, readable: &[AccountId], id: &'static str) {
+fn push_is_linked(query: &mut QueryBuilder<Sqlite>, seen: &Seen<'_>, id: &'static str) {
     query.push("EXISTS (SELECT 1");
-    push_seen_links(query, readable);
+    push_links(query, seen);
     query.push(format_args!(
         " AND (lk.outflow_id = {id} OR lk.inflow_id = {id}))"
     ));
+}
+
+/// The links that are real only if one of their sides isn't another transaction listed again,
+/// which nobody said yet, while that other one is linked too. The first of two such links
+/// stands, so what may be one movement counts once.
+async fn fetch_links_in_doubt(
+    conn: &mut SqliteConnection,
+    readable: &[AccountId],
+) -> Result<Vec<TransferLinkId>, StoreError> {
+    let every = Seen {
+        readable,
+        in_doubt: "[]".to_owned(),
+    };
+    let mut query = QueryBuilder::new(
+        "SELECT DISTINCT MAX(a.id, b.id) AS link FROM duplicate_candidates d \
+         CROSS JOIN transactions f ON f.id = d.transaction_id \
+         AND f.flag_possible_duplicate = 1 AND f.pending = 0 \
+         CROSS JOIN transactions o ON o.id = d.candidate_id AND o.pending = 0 \
+         CROSS JOIN transfer_links a ON a.outflow_id = f.id OR a.inflow_id = f.id \
+         CROSS JOIN transfer_links b ON b.outflow_id = o.id OR b.inflow_id = o.id \
+         WHERE a.id <> b.id",
+    );
+    for link in ["a.id", "b.id"] {
+        query.push(" AND EXISTS (SELECT 1");
+        push_links(&mut query, &every);
+        query.push(format_args!(" AND lk.id = {link})"));
+    }
+    query
+        .build()
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?
+        .iter()
+        .map(|row| parsed(row, "link"))
+        .collect()
 }
 
 /// What posted in the days of `spans` and isn't linked, summed by what the calculation goes
 /// by. One its provider took back never happened, and one still pending isn't in a balance yet.
 ///
 /// Of two that may be one, the one flagged is in doubt, unless a member linked it: then it is
-/// the other.
+/// the other. A side of a link in doubt is filed as a transfer when it has no category.
 async fn fetch_lines(
     conn: &mut SqliteConnection,
-    readable: &[AccountId],
+    seen: &Seen<'_>,
     spans: &[Span],
-    (near_first, near_last): (Date, Date),
 ) -> Result<Vec<ChangeLine>, StoreError> {
     let mut query = with_spans(spans);
     query.push(
-        "SELECT t.account_id AS account, c.kind AS filed, \
-         CASE WHEN t.posted_on <= p.since OR t.posted_on > p.until THEN 2 \
-         WHEN t.posted_on <= p.shown THEN 0 ELSE 1 END AS posted, \
+        "SELECT t.account_id AS account, COALESCE(c.kind, (SELECT 'transfer' \
+          FROM transfer_links k WHERE (k.outflow_id = t.id OR k.inflow_id = t.id) \
+          AND k.id IN (SELECT value FROM json_each(",
+    );
+    query.push_bind(seen.in_doubt.clone());
+    query.push(
+        ")))) AS filed, t.posted_on > p.shown AS swept, \
          (t.flag_possible_duplicate = 1 OR EXISTS (SELECT 1 FROM duplicate_candidates d \
           CROSS JOIN transactions f ON f.id = d.transaction_id \
           WHERE d.candidate_id = t.id AND f.flag_possible_duplicate = 1 AND ",
     );
-    push_is_linked(&mut query, readable, "f.id");
+    push_is_linked(&mut query, seen, "f.id");
     query.push(
         ")) AS doubted, \
          SUM(MAX(COALESCE(s.minor_units, t.amount_minor), 0)) AS minor_in, \
          SUM(MIN(COALESCE(s.minor_units, t.amount_minor), 0)) AS minor_out, COUNT(*) AS many \
          FROM spans p CROSS JOIN transactions t ON t.account_id = p.account \
-         AND t.posted_on > p.low AND t.posted_on <= p.high \
+         AND t.posted_on > p.since AND t.posted_on <= p.until \
          LEFT JOIN transaction_splits s ON s.transaction_id = t.id \
          AND t.flag_split_mismatch = 0 LEFT JOIN categories c ON c.id = s.category_id \
-         WHERE t.pending = 0 AND t.flag_source_removed = 0 \
-         AND ((t.posted_on > p.since AND t.posted_on <= p.until) OR (t.posted_on > ",
+         WHERE t.pending = 0 AND t.flag_source_removed = 0 AND NOT ",
     );
-    query.push_bind(near_first.to_string());
-    query.push(" AND t.posted_on <= ");
-    query.push_bind(near_last.to_string());
-    query.push(")) AND NOT ");
-    push_is_linked(&mut query, readable, "t.id");
+    push_is_linked(&mut query, seen, "t.id");
     query.push(" GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4");
     query
         .build()
@@ -250,10 +304,10 @@ async fn fetch_lines(
             Ok(ChangeLine {
                 account: parsed(row, "account")?,
                 filed: parsed_opt(row, "filed")?,
-                posted: match int(row, "posted")? {
-                    0 => ChangePosted::Shown,
-                    1 => ChangePosted::Swept,
-                    _ => ChangePosted::Nearby,
+                posted: if int(row, "swept")? == 0 {
+                    ChangePosted::Shown
+                } else {
+                    ChangePosted::Swept
                 },
                 doubted: int(row, "doubted")? != 0,
                 minor_in: summed(row, "minor_in")?,
@@ -278,11 +332,11 @@ fn leg_from_row(row: &SqliteRow, columns: [&str; 6]) -> Result<ChangeLeg, StoreE
     })
 }
 
-/// The links with both sides on `readable` and one of them in its own account's days. Read
-/// from the transactions of those days, so a long history costs a short period nothing.
+/// The links `seen` with a side in its own account's days. Read from the transactions of those
+/// days, so a long history costs a short period nothing.
 async fn fetch_links(
     conn: &mut SqliteConnection,
-    readable: &[AccountId],
+    seen: &Seen<'_>,
     spans: &[Span],
 ) -> Result<Vec<ChangeLink>, StoreError> {
     /// What the splits of a side file as income or spending, if they still add up to it.
@@ -311,7 +365,7 @@ async fn fetch_links(
         filed!("li"),
         " AS in_filed"
     ));
-    push_seen_links(&mut query, readable);
+    push_links(&mut query, seen);
     query.push(
         " AND lk.id IN (SELECT k.id FROM own CROSS JOIN transfer_links k ON k.outflow_id = own.id \
          UNION SELECT k.id FROM own CROSS JOIN transfer_links k ON k.inflow_id = own.id) \
@@ -353,23 +407,21 @@ async fn fetch_links(
         .collect()
 }
 
-/// The rates of `last` for every currency here, those the two sides of each link across
-/// currencies are compared at and, with accounts in several, those since `near_first`.
+/// The rates of `last` for every currency here, and those the two sides of each link across
+/// currencies are compared at.
 async fn fetch_rates(
     conn: &mut SqliteConnection,
     data: &NetWorthData,
     links: &[ChangeLink],
-    near_first: Date,
     last: Date,
 ) -> Result<RateBook, StoreError> {
-    let held: BTreeSet<Currency> = data.accounts.iter().map(|one| one.currency).collect();
-    let earliest = if held.len() > 1 { near_first } else { last };
     let first = links
         .iter()
         .filter(|link| link.outflow.amount.currency != link.inflow.amount.currency)
         .map(|link| link.outflow.on.max(link.inflow.on))
-        .fold(earliest, Date::min);
-    let currencies: BTreeSet<Currency> = held.into_iter().chain(data.display).collect();
+        .fold(last, Date::min);
+    let held = data.accounts.iter().map(|one| one.currency);
+    let currencies: BTreeSet<Currency> = held.chain(data.display).collect();
     let currencies: Vec<Currency> = currencies.into_iter().collect();
     load_rate_book(conn, &currencies, first, last).await
 }
@@ -398,20 +450,8 @@ impl Store {
         // One read transaction: a sync committing midway can't split the balances from the
         // transactions that explain them.
         let mut tx = self.pool.begin().await.map_err(StoreError::from_sqlx)?;
-        let net_worth = fetch_on_days(&mut tx, balances, |through, accounts| {
-            let last = to.min(through);
-            if from > last {
-                return Ok(Vec::new());
-            }
-            let closing_days = accounts
-                .iter()
-                .filter(|one| counts(one))
-                .filter_map(|one| closed_on(one, zone))
-                .filter(|on| from < *on && *on < last);
-            let days: BTreeSet<Date> = closing_days.chain([from, last]).collect();
-            Ok(days.into_iter().collect())
-        })
-        .await?;
+        let month = NetWorthInterval::Month;
+        let net_worth = fetch_net_worth(&mut tx, balances, from, from, month).await?;
         let mut data = NetWorthChangeData {
             net_worth,
             details: BTreeMap::new(),
@@ -425,10 +465,17 @@ impl Store {
             .current_through()
             .map(|through| to.min(through));
         if let Some(last) = last.filter(|last| from <= *last) {
-            let near = (
-                from.saturating_sub((NEARBY_DAYS + 1).days()),
-                last.saturating_add(NEARBY_DAYS.days()),
-            );
+            let counted = || data.net_worth.accounts.iter().filter(|one| counts(one));
+            let closed: Vec<(AccountId, Date)> = counted()
+                .filter_map(|one| Some((one.id, closed_on(one, zone)?)))
+                .filter(|(_, on)| *on <= last)
+                .collect();
+            let settled = fetch_settled_days(&mut tx, &closed, (from, last)).await?;
+            let days: BTreeSet<Date> = settled.into_iter().chain([from, last]).collect();
+            let days: Vec<Date> = days.into_iter().collect();
+            let ids: Vec<AccountId> = counted().map(|one| one.id).collect();
+            data.net_worth.rows = fetch_rows(&mut tx, &ids, &days, data.net_worth.display).await?;
+
             let readable = readable(&data.net_worth, transactions);
             let first_on: BTreeMap<_, _> = data.net_worth.first_on.iter().copied().collect();
             let spans: Vec<Span> = data
@@ -436,19 +483,24 @@ impl Store {
                 .accounts
                 .iter()
                 .filter(|one| counts(one) && readable.contains(&one.id))
-                .map(|one| {
+                .filter_map(|one| {
                     let first_on = first_on.get(&one.id).copied();
                     let (closed_on, rows) = (closed_on(one, zone), &data.net_worth.rows);
-                    let window = change_window((from, last), one.id, closed_on, first_on, rows);
-                    Span::new(one.id, window, near)
+                    let window = change_window((from, last), one.id, closed_on, first_on, rows)?;
+                    Some(Span::new(one.id, window))
                 })
                 .collect();
             data.details = fetch_details(&mut tx, &data.net_worth, &readable, &spans, last).await?;
             if !spans.is_empty() {
-                data.lines = fetch_lines(&mut tx, &readable, &spans, near).await?;
-                data.links = fetch_links(&mut tx, &readable, &spans).await?;
+                let in_doubt = fetch_links_in_doubt(&mut tx, &readable).await?;
+                let seen = Seen {
+                    readable: &readable,
+                    in_doubt: serde_json::to_string(&in_doubt).map_err(StoreError::backend)?,
+                };
+                data.lines = fetch_lines(&mut tx, &seen, &spans).await?;
+                data.links = fetch_links(&mut tx, &seen, &spans).await?;
             }
-            data.rates = fetch_rates(&mut tx, &data.net_worth, &data.links, near.0, last).await?;
+            data.rates = fetch_rates(&mut tx, &data.net_worth, &data.links, last).await?;
         }
         tx.commit().await.map_err(StoreError::from_sqlx)?;
         Ok(data)

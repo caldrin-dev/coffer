@@ -11,9 +11,9 @@ mod types;
 
 pub use change::{
     ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, ChangeWindow, CurrencyChange,
-    InvestmentChange, InvestmentsChange, InvestmentsTotal, NEARBY_DAYS, NetWorthChange,
-    NetWorthChangeCaution, NetWorthChangeInput, NetWorthChangeParts, NetWorthDay,
-    UnexplainedAmount, UnexplainedReason, change_window, net_worth_change,
+    InvestmentChange, InvestmentsChange, InvestmentsTotal, NetWorthChange, NetWorthChangeCaution,
+    NetWorthChangeInput, NetWorthChangeParts, NetWorthDay, UnexplainedAmount, UnexplainedReason,
+    change_window, net_worth_change,
 };
 pub use daily::{DailyValue, MIN_VALUE_DATE, SnapshotPoint, daily_values};
 pub use periods::{MAX_POINTS, NetWorthInterval, PeriodEnd, period_ends};

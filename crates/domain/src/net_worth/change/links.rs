@@ -153,7 +153,7 @@ fn meaning(
 }
 
 /// `money` in `to` at the rates for `on`; `None` when there are none.
-pub(super) fn at_rate(money: Money, to: Currency, on: Date, rates: &RateBook) -> Option<i128> {
+fn at_rate(money: Money, to: Currency, on: Date, rates: &RateBook) -> Option<i128> {
     match convert(money.minor_units, money.currency, to, on, rates) {
         Conversion::Same { minor } | Conversion::Converted { minor, .. } => Some(i128::from(minor)),
         Conversion::Missing { .. } | Conversion::TooLarge => None,

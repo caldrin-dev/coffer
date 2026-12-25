@@ -384,7 +384,8 @@ the tests state each part's amount, and make random households from known events
 
 | Part | From | Sure? |
 |---|---|---|
-| Saved | Income less spending outside investments and loans, less what loans were paid by a link, plus what reached investments without passing through another account, see below | As sure as the filing |
+| Saved | Income less spending outside investments and loans, less what loans were paid by a link | As sure as the filing |
+| Paid into investments, not linked to where it came from (`paid_in_unlinked`) | Transfers with no link that reached investments, less those that left them | Yes; where it came from isn't known |
 | Paid down | Change of what loans and mortgages owe, without money borrowed that a link shows arriving in another account: it only moved | Yes |
 | Earned | Investments' change less what was paid in, as far as it is sure | An estimate, see below |
 | Revalued | Change of homes, vehicles and the like, entered by hand, less what a link moved in | Yes, on the days entered |
@@ -401,14 +402,14 @@ The answer says so.
 last, and its transactions are read between those two balances. One dated after the last balance isn't in the change
 shown, so it is in no part, and `balance_behind` says so: counting it would make a false loss. After an account closed
 nothing counts, neither a transaction (`posted_after_closing`) nor a balance; what emptied it by that day does. One that
-may be another listed again counts once. Pending transactions and
+may be another listed again counts once, also when both are linked: the first link stands. An account that
+closed owing money counts until its first balance that owes nothing. Pending transactions and
 those a provider took back don't count. Flags, class and whose money it is apply as they stand now, to both days.
 
 **Transfers nobody linked.** A contribution from pay and an unlinked move from checking look alike on the investment. So
-it is saved only beyond what the other accounts leave unexplained the other way: unlinked transfers, transactions that
-aren't filed, up to 5 days outside the period, and changes no transaction says. Between currencies, that is at the best
-rate of those days and 5% more. 10,000 from checking to a brokerage: 0 saved, −10,000 and +10,000 not explained. With
-4,000 of it seen leaving checking, 6,000 is saved.
+neither is *saved*: they are a part of their own. 10,000 from checking to a brokerage with no link: 0 saved, 10,000 paid
+into investments and −10,000 not explained, on checking. Linked, it is in no part. A contribution of 1,500 from pay stays
+there, and is new money. Nothing guesses which it is.
 
 **A limited token** gets the change of the accounts it sees at `balances`. Without `transactions` on one, its change is
 *not explained*, whatever the account is; only a home's or a car's stays *revalued*. A link with a side it can't see is as if it weren't there.

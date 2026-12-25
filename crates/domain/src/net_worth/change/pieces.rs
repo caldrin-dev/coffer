@@ -12,6 +12,7 @@ use crate::transactions::CategoryKind;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Pieces {
     pub(super) saved: i128,
+    pub(super) paid_in_unlinked: i128,
     pub(super) paid_down: i128,
     pub(super) earned: i128,
     pub(super) revalued: i128,
@@ -31,6 +32,7 @@ impl Pieces {
     /// Everything here added up.
     pub(super) fn total(&self) -> i128 {
         self.saved
+            + self.paid_in_unlinked
             + self.paid_down
             + self.earned
             + self.revalued
@@ -43,6 +45,7 @@ impl Pieces {
 
     pub(super) fn add(&mut self, other: &Self) {
         self.saved += other.saved;
+        self.paid_in_unlinked += other.paid_in_unlinked;
         self.paid_down += other.paid_down;
         self.earned += other.earned;
         self.revalued += other.revalued;
@@ -55,22 +58,22 @@ impl Pieces {
         }
     }
 
-    pub(super) fn leave(&mut self, reason: UnexplainedReason, minor: i128) {
+    fn leave(&mut self, reason: UnexplainedReason, minor: i128) {
         *self.unexplained.entry(reason).or_default() += minor;
     }
 }
 
 /// Money in and money out, apart, since the two together can hide each other.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Flow {
-    pub(super) into: i128,
+struct Flow {
+    into: i128,
     /// Negative.
-    pub(super) out: i128,
-    pub(super) count: u32,
+    out: i128,
+    count: u32,
 }
 
 impl Flow {
-    pub(super) fn of(line: &ChangeLine) -> Self {
+    fn of(line: &ChangeLine) -> Self {
         Self {
             into: i128::from(line.minor_in),
             out: i128::from(line.minor_out),
@@ -78,29 +81,15 @@ impl Flow {
         }
     }
 
-    /// One amount, whichever way it went.
-    pub(super) fn one(minor: i128) -> Self {
-        Self {
-            into: minor.max(0),
-            out: minor.min(0),
-            count: 1,
-        }
-    }
-
-    pub(super) fn add(&mut self, other: Self) {
+    fn add(&mut self, other: Self) {
         self.into += other.into;
         self.out += other.out;
         self.count = self.count.saturating_add(other.count);
     }
 
-    pub(super) fn net(self) -> i128 {
+    fn net(self) -> i128 {
         self.into + self.out
     }
-}
-
-/// The amount claimed of what lies between `low` and `high`: the one nearest zero.
-pub(super) fn nearest_zero(low: i128, high: i128) -> i128 {
-    0_i128.clamp(low, high)
 }
 
 /// An investment's change, split.
@@ -115,16 +104,11 @@ pub(super) struct Split {
 }
 
 /// One account's change.
+#[derive(Default)]
 pub(super) struct Settled {
     pub(super) pieces: Pieces,
     /// `None` when its transactions aren't known.
     pub(super) split: Option<Split>,
-    /// Transfers on an investment that no link explains: paid in, and in no piece yet, since
-    /// they are saved only if no other account of the household sent them.
-    pub(super) sent: Flow,
-    /// What its balances say that no transaction does. Money another account shows arriving
-    /// may have come from here, and the reverse.
-    pub(super) untold: Flow,
 }
 
 /// The transactions of one account that no link explains, by how they are filed.
@@ -139,7 +123,7 @@ struct Filed {
 }
 
 impl Filed {
-    fn new<'a>(lines: impl Iterator<Item = &'a ChangeLine>, class: Class) -> Self {
+    fn new(lines: &[ChangeLine], class: Class) -> Self {
         let mut filed = Self::default();
         for line in lines {
             let flow = Flow::of(line);
@@ -161,23 +145,16 @@ impl Filed {
 
 /// What `stay` changed by, and why: `lines` and `legs` are its own.
 pub(super) fn settle(stay: &Stay<'_>, lines: &[ChangeLine], legs: &[JudgedLeg]) -> Settled {
-    let counted = || {
-        let counted = |line: &&ChangeLine| line.posted != ChangePosted::Nearby;
-        lines.iter().filter(counted)
-    };
     // Net worth keeps the last balance of an account that closed, so what left it afterwards
     // is taken off here: an account emptied by its last transfer held nothing.
-    let swept_lines = counted().filter(|line| line.posted == ChangePosted::Swept);
+    let swept_lines = lines
+        .iter()
+        .filter(|line| line.posted == ChangePosted::Swept);
     let swept_legs = legs.iter().filter(|leg| leg.on > stay.window.shown);
     let swept: i128 = swept_lines.map(|line| Flow::of(line).net()).sum::<i128>()
         + swept_legs.map(|leg| leg.minor).sum::<i128>();
 
-    let mut settled = Settled {
-        pieces: Pieces::default(),
-        split: None,
-        sent: Flow::default(),
-        untold: Flow::default(),
-    };
+    let mut settled = Settled::default();
     let pieces = &mut settled.pieces;
     let (mut linked, mut early, mut repaid) = (0_i128, 0_i128, 0_i128);
     let mut outside = Vec::new();
@@ -204,16 +181,13 @@ pub(super) fn settle(stay: &Stay<'_>, lines: &[ChangeLine], legs: &[JudgedLeg]) 
 
     let (start, end) = (i128::from(stay.start), i128::from(stay.end) + swept);
     if stay.opening.is_none() {
-        let arrived = start - early;
-        pieces.added_or_closed += arrived;
-        settled.untold.add(Flow::one(arrived));
+        pieces.added_or_closed += start - early;
     }
     if stay.closing.is_none() {
         pieces.added_or_closed -= end;
-        settled.untold.add(Flow::one(-end));
     }
     let rest = end - start - (linked - early);
-    let filed = Filed::new(counted(), stay.class);
+    let filed = Filed::new(lines, stay.class);
     place_rest(&mut settled, stay, rest, &filed, &outside);
     if let Some(split) = &mut settled.split {
         split.paid_in += linked;
@@ -263,7 +237,10 @@ fn place_rest(
             return;
         }
         _ if !stay.details.readable => Some(UnexplainedReason::TransactionsNotVisible),
-        Class::Loan => None,
+        Class::Loan => {
+            pieces.paid_down += rest;
+            return;
+        }
         Class::Everyday | Class::Invested => {
             (!stay.is_covered()).then_some(UnexplainedReason::BalancesOnly)
         }
@@ -271,15 +248,6 @@ fn place_rest(
     if let Some(reason) = unknown {
         if rest != 0 {
             pieces.leave(reason, rest);
-            settled.untold.add(Flow::one(rest));
-        }
-        return;
-    }
-    if stay.class == Class::Loan {
-        pieces.paid_down += rest;
-        // Without transactions, nothing says where money borrowed went.
-        if !stay.is_covered() {
-            settled.untold.add(Flow::one(rest.min(0)));
         }
         return;
     }
@@ -297,12 +265,12 @@ fn place_rest(
     }
     let rest = rest - crossed - filed.transfers.net();
     if stay.class == Class::Invested {
-        settled.sent = filed.transfers;
+        pieces.paid_in_unlinked += filed.transfers.net();
         // Each of these may be money that crossed the account's border, or its own doing.
         let mut unsure = filed.nowhere;
         unsure.add(filed.doubted);
         let (earned_from, earned_to) = (rest - unsure.into, rest - unsure.out);
-        let earned = nearest_zero(earned_from, earned_to);
+        let earned = 0_i128.clamp(earned_from, earned_to);
         pieces.earned += earned;
         if unsure.count > 0 {
             let reason = if filed.nowhere.count > 0 {
@@ -334,6 +302,5 @@ fn place_rest(
     let differs = rest - filed.nowhere.net() - filed.doubted.net() - filed.named;
     if differs != 0 {
         pieces.leave(UnexplainedReason::BalanceDiffers, differs);
-        settled.untold.add(Flow::one(differs));
     }
 }

@@ -19,19 +19,18 @@ use crate::transactions::CategoryKind;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetWorthChangeInput {
     /// What a report of these accounts reads, whose `rows` hold the two days compared, `from`
-    /// and the earliest of `to`, today and `through`, and each closing day between them.
+    /// and the earliest of `to`, today and `through`, and between them, for each account that
+    /// closed, the first day since that it owed nothing.
     pub report: NetWorthInput,
     /// What the report doesn't read of each of its accounts.
     pub details: BTreeMap<AccountId, ChangeAccount>,
-    /// What posted in each account's [`super::ChangeWindow`] or near the period, and isn't in
-    /// `links`, summed.
+    /// What posted in each account's [`super::ChangeWindow`] and isn't in `links`, summed.
     pub lines: Vec<ChangeLine>,
     /// The transfer links that stand with both sides on accounts whose transactions may be
-    /// read, and one in its account's window. No other link may be here: such a transaction is
-    /// in `lines`, as if not linked.
+    /// read, and one in its account's window. No other link may be here, nor the second of two
+    /// that may be one movement listed again: such a transaction is in `lines`, as if not linked.
     pub links: Vec<ChangeLink>,
-    /// The rates of the last day and of the days the links across currencies posted; with
-    /// accounts in several currencies, of every day of the period and near its start.
+    /// The rates of the last day and of the days the links across currencies posted.
     pub rates: RateBook,
 }
 
@@ -71,9 +70,6 @@ pub enum ChangePosted {
     Shown,
     /// After the last balance of an account that closed, and by its closing day.
     Swept,
-    /// Outside the window, and at most [`super::NEARBY_DAYS`] outside the period. It is in no
-    /// part: it may be the other side of a transfer that is.
-    Nearby,
 }
 
 /// Two transactions a member linked as one movement of money.
@@ -153,8 +149,12 @@ pub struct NetWorthChangeParts {
     /// What the parts below add up to: the closing total less the opening one.
     pub total: Money,
     /// Income less spending outside investments, loans, homes and the like, less what loans
-    /// were paid by a link, plus what reached investments that no other account can have sent.
+    /// were paid by a link.
     pub saved: Money,
+    /// Paid into investments, not linked to where it came from: what transfers without a link
+    /// brought into them less what such transfers took out. Pay sent straight there is new
+    /// money; a move from another account is in that one's `not_explained` too, the other way.
+    pub paid_in_unlinked: Money,
     /// How much less loans and mortgages owe; negative when they owe more.
     pub paid_down: Money,
     /// What investments are sure to have earned, or lost: their change less what was paid in
@@ -181,6 +181,7 @@ pub struct NetWorthChangeParts {
 pub struct CurrencyChange {
     pub total: Money,
     pub saved: Money,
+    pub paid_in_unlinked: Money,
     pub paid_down: Money,
     pub earned: Money,
     pub revalued: Money,
@@ -212,8 +213,8 @@ pub enum UnexplainedReason {
     NotFiled,
     /// Transactions that may be others listed again.
     PossibleDuplicate,
-    /// Filed as a transfer without a link. On an investment, only as much as other accounts
-    /// can't explain either: it may have come from them or gone to them.
+    /// Filed as a transfer without a link, or linked to what may be another transaction listed
+    /// again. Never on an investment, where it is `paid_in_unlinked`.
     TransferNotLinked,
     /// Linked to an account net worth doesn't count.
     MovedOutside,

@@ -15,9 +15,9 @@ use crate::fx::{Conversion, RateBook, convert};
 use crate::ids::{AccountId, TransferLinkId};
 use crate::money::Money;
 use crate::net_worth::{
-    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, ChangeWindow, NEARBY_DAYS,
-    NetWorthChange, NetWorthChangeCaution, NetWorthChangeInput, NetWorthChangeParts,
-    NetWorthStatus, UnexplainedReason, change_window, net_worth_change,
+    ChangeAccount, ChangeLeg, ChangeLine, ChangeLink, ChangePosted, ChangeWindow, NetWorthChange,
+    NetWorthChangeCaution, NetWorthChangeInput, NetWorthChangeParts, NetWorthStatus,
+    UnexplainedReason, change_window, net_worth_change,
 };
 
 mod known;
@@ -124,22 +124,19 @@ fn change_input(
         .filter(|(place, _)| !is_linked(*place))
         .filter_map(|(_, payment)| {
             let held = &holdings[payment.at];
-            let near =
-                FROM.saturating_sub(NEARBY_DAYS.days())..=LAST.saturating_add(NEARBY_DAYS.days());
-            let posted = windows[payment.at].and_then(|window| {
-                let since = window.arrived_on.unwrap_or(window.after);
-                let own = payment.on > since && payment.on <= window.until;
-                own.then_some(if payment.on <= window.shown {
-                    ChangePosted::Shown
-                } else {
-                    ChangePosted::Swept
-                })
-            });
-            let nearby = near.contains(&payment.on).then_some(ChangePosted::Nearby);
+            let window = windows[payment.at]?;
+            let since = window.arrived_on.unwrap_or(window.after);
+            if payment.on <= since || payment.on > window.until {
+                return None;
+            }
             Some(ChangeLine {
                 account: held.line.id,
                 filed: payment.filed,
-                posted: posted.or(nearby)?,
+                posted: if payment.on <= window.shown {
+                    ChangePosted::Shown
+                } else {
+                    ChangePosted::Swept
+                },
                 doubted: false,
                 minor_in: payment.minor.max(0),
                 minor_out: payment.minor.min(0),
@@ -191,10 +188,11 @@ fn parts(change: &NetWorthChange) -> Vec<(&'static str, i64)> {
         .collect()
 }
 
-fn named(all: &NetWorthChangeParts) -> [(&'static str, i64); 9] {
+fn named(all: &NetWorthChangeParts) -> [(&'static str, i64); 10] {
     [
         ("total", all.total),
         ("saved", all.saved),
+        ("paid_in_unlinked", all.paid_in_unlinked),
         ("paid_down", all.paid_down),
         ("earned", all.earned),
         ("revalued", all.revalued),
@@ -540,8 +538,8 @@ proptest! {
         }
         for one in &answer.by_currency {
             let sum = [
-                one.saved, one.paid_down, one.earned, one.revalued, one.exchanged,
-                one.added_or_closed, one.on_its_way, one.not_explained,
+                one.saved, one.paid_in_unlinked, one.paid_down, one.earned, one.revalued,
+                one.exchanged, one.added_or_closed, one.on_its_way, one.not_explained,
             ]
             .iter()
             .map(|part| part.minor_units)

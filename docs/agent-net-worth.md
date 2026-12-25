@@ -389,7 +389,8 @@ known is in `not_explained` and never in another part:
 
 | Part | What it is |
 |---|---|
-| `saved` | Income less spending as filed, less what loans were paid by a transfer link, plus contributions to investments that no other account can have sent |
+| `saved` | Income less spending as filed, less what loans were paid by a transfer link |
+| `paid_in_unlinked` | Paid into investments, not linked to where it came from: transfers with no link that came in, less those that went out |
 | `paid_down` | How much less loans and mortgages owe |
 | `earned` | What investments changed by, less what was paid in, as far as it is sure. An estimate |
 | `revalued` | Homes, vehicles and the like |
@@ -399,10 +400,15 @@ known is in `not_explained` and never in another part:
 | `not_explained` | The rest, listed in `unexplained` by account and `reason` |
 
 - `saved` isn't the monthly saving of `GET /api/v1/future`, which can count loan payments as saved.
+- An ordinary month: a salary of 5,000, 1,000 spent on a card, 500 sent to a brokerage and linked, a
+  dividend of 20, and a mortgage payment of 2,000 of which 1,500 is principal. `saved` is 2,000,
+  `paid_down` 1,500 and `earned` 20, with nothing in `not_explained`.
+- **`paid_in_unlinked` isn't in `saved`:** money went in, and no link says from where. 10,000 moved from
+  checking to a brokerage with no link is 10,000 there and −10,000 in `not_explained`, on checking.
+  Link the two and both are gone. A contribution taken from pay stays there, and is new money.
 - `unexplained` says what would settle each amount. `not_filed`: give the transaction a category or
-  a link. `transfer_not_linked`: link it. 10,000 that left checking and reached a brokerage
-  with no link is on both of them, as 10,000 and −10,000, and nothing is `saved`; with several
-  investments, which one it reached isn't known. `possible_duplicate`: merge it or dismiss it.
+  a link. `transfer_not_linked`: link it, or
+  settle the possible duplicate it is linked to. `possible_duplicate`: merge it or dismiss it.
   `moved_outside`: it went to, or came from, an account that isn't counted. `linked_sides_differ`
   and `exchange_sides_differ`: file the difference as a fee on what left (1,250 USD that arrived as
   960 EUR at 1.25 lost 40 EUR). `exchange_not_checked`: check the link. `balance_differs`: a
