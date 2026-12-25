@@ -207,6 +207,59 @@ async fn a_receipt_lists_the_names_nobody_knows() {
     assert_eq!(asked(&undone), [("Ada B", 2, 3)]);
 }
 
+/// A receipt asks of a name only while its own purchases wait for an answer, whatever waits on
+/// another card, and never where another card's digits can be answered.
+#[tokio::test]
+async fn a_receipt_asks_nothing_for_another_card() {
+    let world = world().await;
+    let rows = |date: &str| {
+        let row = |shop: &str, buyer: &str| {
+            format!("2026-11-{date},2026-11-{date},{shop},,Bought,8.00,{buyer}")
+        };
+        file(&[&*row("BOOKS", "1234"), &row("COFFEE", "Ada B")])
+    };
+    let mut receipts = Vec::new();
+    for (name, date) in [("First card", "20"), ("Second card", "28")] {
+        let (operation, into) = (
+            StatementOperationId::new(),
+            Target::New { name: name.into() },
+        );
+        let done = world.try_import(operation, &rows(date), &into).await;
+        receipts.push(done.unwrap().receipt);
+    }
+    let [first, second] = [receipts[0].account, receipts[1].account];
+    // The name in the household and on both cards, the digits on the second alone.
+    assert_eq!(asked(&receipts[1]), [("Ada B", 2, 3), ("1234", 1, 1)]);
+
+    let read_again = async |date: &str, account| {
+        let into = Target::Account(account);
+        world.import(&rows(date), &into).await.receipt
+    };
+    let alice = &world.alice;
+    for (name, first_asks, second_asks) in [
+        (
+            "1234",
+            vec![("Ada B", 2, 3), ("1234", 1, 1)],
+            vec![("Ada B", 2, 3)],
+        ),
+        ("Ada B", vec![("1234", 1, 1), ("Ada B", 1, 2)], vec![]),
+    ] {
+        let (scope, buyer) = (BuyerScope::Account(second), Buyer::parse(name).unwrap());
+        let is = Some(BuyerIs::Member(alice.member));
+        let said = world
+            .server
+            .ledger
+            .set_buyer(alice, scope, &buyer, is, None);
+        said.await.unwrap();
+        assert_eq!(asked(&read_again("20", first).await), first_asks, "{name}");
+        assert_eq!(
+            asked(&read_again("28", second).await),
+            second_asks,
+            "{name}"
+        );
+    }
+}
+
 fn buyer(one: &TransactionRecord) -> Option<&str> {
     one.buyer.as_ref().map(Buyer::as_str)
 }

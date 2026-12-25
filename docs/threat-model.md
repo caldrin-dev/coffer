@@ -557,11 +557,13 @@
       `buyers` and `write` on that account, or on every account for the household. No token had that area before the
       upgrade that brought it, but `everything` covers it. Such a token changes who every past and later purchase with
       the name is shown to be by, and so spending by person, but no purchase, amount or permission. It never replaces
-      or takes back what a member said, gives again what a member took back (for the household neither, if it was one
+      or takes back what a member said, gives again what a member took back or replaced (for the household neither, if it was one
       account's), or answers for one account what a member answered for the household. Each change is audited with the token, listed (`by=agents`), and undone by one call.
       Purchases are narrowed to the accounts a token reads at `transactions` before names are grouped, counted, ordered
-      or cut, and a hidden name answers as a missing one, so two households that differ only in a hidden account answer
-      alike. A name's id is made with a random key kept in the database, since it is sent in URLs: without the key,
+      or cut, a token that may answer nowhere is refused before any name is read, and a hidden name answers as a missing one, so two households that differ only in a hidden account answer
+      alike. For a name on no purchase it reads, a limited token gives no answer (404), or a 409 would tell what a member
+      said for the household. On a name it does read, that 409 tells it that a member answered or took back the same
+      somewhere it counts for these purchases, never what. A name's id is made with a random key kept in the database, since it is sent in URLs: without the key,
       guessed names can't be tried against it. The key opens nothing.
     - *Orders.* A token with `review` can give a purchase up to 10 shop orders, an https address coffer doesn't
       check among them, so injected text can plant an address there. This is accepted: only a person is served
@@ -823,7 +825,7 @@
   account. No log line or error holds it. The type coffer reads it into hides it in `Debug`. Two things hold it as plain
   text, the audit entry and the line that spending by person answers, and neither is ever logged.
   Saying who a name is puts it in one more entry (`buyer.set`), and taking the answer back in another.
-  Entries written from this version on have a U+FFFD in place of characters that hide or turn text. Older ones are served as written.
+  Entries written from this version on have a U+FFFD in place of characters that hide, turn text or look like the ordinary space. Letters of another alphabet that look the same stay, and no agent is told it may answer about such a name without asking. Older ones are served as written.
 - **An agent may say by itself who a name is, in one case coffer marks and can't enforce.** `without_asking` is `true`
   where the bank's whole name is two words or more, equals one active member's full name, no other member's is close, and
   the answer is for one account. Everywhere else an agent is told to ask a person first, but coffer can't know whether it

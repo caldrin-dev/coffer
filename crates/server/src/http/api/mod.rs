@@ -103,7 +103,7 @@ fn routes() -> ApiRouter {
         .op(Write, routes!(accounts::set_balance))
         .op(Write, routes!(accounts::remove_balance))
         .op(Report, routes!(buyers::list))
-        .op(Write, routes!(buyers::set))
+        .op(ReportingWrite, routes!(buyers::set))
         .op(Write, routes!(buyers::set_holders))
         .op(Read, routes!(categories::list))
         .op(Write, routes!(categories::create))

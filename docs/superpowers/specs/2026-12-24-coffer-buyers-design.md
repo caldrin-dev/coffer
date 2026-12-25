@@ -169,7 +169,11 @@ comparison. "Close" is the same first word, or the same words in another order.
 - An agent's answer for the household changes no answer given for an account.
 - An answer a member took back, no agent gives again in that place, nor for any account if it was the household's,
   nor for the household if it was an account's: it would show on that account again. `without_asking` is `false` there
-  after it. Another answer it may give.
+  after it. Another answer it may give. **One that a member replaced counts as taken back,** so for the household an agent
+  can't give it even while the account has another answer of its own.
+- An agent limited to some accounts gives no answer to a name on no purchase it reads there: 404. Its account may still
+  have an earlier answer, which it can take back. What a member said for the household is hidden from it then, and a 409
+  would tell.
 - A member who repeats an agent's answer, or its holders, makes it theirs.
 - Holders have one author, who said last whose the account is. After a member, no agent changes them.
 - A disabled member whose name is close still makes an agent ask, and is never in `maybe`.
@@ -180,8 +184,8 @@ another Ada B's. So the link stays on one account, is audited, is listed with it
 ## 7. Seeing and answering
 
 `GET /api/v1/needs-a-look` gets an entry per unlinked name, 20 at most, then `more_buyers_unknown` with the count of
-the rest. A statement's receipt
-lists its names the same way.
+the rest. A statement's receipt lists the names that wait for an answer on its own purchases the same way, with every
+place each can be answered in, but one with a digit only for its own account.
 
 ```json
 { "kind": "buyer_unknown", "name": "ADA B", "purchases": 12, "candidates": [
@@ -208,9 +212,13 @@ and a `from`, in the compact view too. Accounts gain their holder periods.
 - Purchases are narrowed to the accounts it reads at `transactions` **before** names are grouped, counted, ordered or
   cut to 20. Ada bought once there and 11 times elsewhere: it reads 1.
 - A hidden candidate answers 404, as a missing one does, before any answer is read. A 409 never says the answer.
+- A token that may answer nowhere gets the same 403 for every candidate, before any name is read. Any other candidate is
+  looked for under the write lock, by its id alone, so a name whose last purchase went meanwhile is a 404.
 - `needs-a-look` still needs every account at `transactions`. Holders are read at `balances`.
 
-**A name is served harmless:** each control, format or blank-looking character is a U+FFFD, in the audit log too.
+**A name is served harmless:** each character that hides or misleads is a U+FFFD, in the audit log too: controls, format
+and blank-looking characters, marks that are ignored where they are shown, spaces other than the ordinary one, private
+and unassigned characters. An agent always asks about a name with one. A letter that looks like another stays.
 Names never reach a log, an error or a URL. Each change is audited, before and after: `buyer.set`, `account.holders`.
 
 **Tools:** two new ones, `set_buyer` and `set_account_holders`. Their 1,500 characters (estimated) are taken out of

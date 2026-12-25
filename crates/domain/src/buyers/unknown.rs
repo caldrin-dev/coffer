@@ -7,16 +7,16 @@ use serde::Serialize;
 
 use crate::audit::AuditValue;
 use crate::ids::{AccountId, MemberId};
-use crate::text::{is_blank_looking, is_format_char};
+use crate::text::hides_or_misleads;
 use crate::transactions::{Buyer, name_key};
 
 /// The most names listed among what needs a look, and in a statement's receipt.
 pub const MOST_UNKNOWN_LISTED: usize = 20;
 
 /// A bank's name for a buyer as every answer has it: at most as long as it is stored, with a
-/// U+FFFD in place of each character that hides, that is blank, or that makes text read in another
-/// order. So a name that only looks like another doesn't look like it here. Its `Debug` holds none
-/// of it.
+/// U+FFFD in place of each character that [`hides_or_misleads`]. So a name with something hidden in
+/// it doesn't look like the one without. One with a letter of another alphabet that looks the same
+/// still does. Its `Debug` holds none of it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct ShownBuyer(String);
@@ -46,11 +46,7 @@ impl Buyer {
     #[must_use]
     pub fn shown(&self) -> ShownBuyer {
         let harmless = |c: char| {
-            let harms = c.is_control()
-                || is_format_char(c)
-                || is_blank_looking(c)
-                || matches!(c, '\u{2028}' | '\u{2029}');
-            if harms {
+            if hides_or_misleads(c) {
                 char::REPLACEMENT_CHARACTER
             } else {
                 c
@@ -74,8 +70,8 @@ pub struct MemberNamed {
 pub struct Likeness {
     /// The active members whose name it equals, then those it is close to.
     pub maybe: Vec<MemberId>,
-    /// Whether it has two words or more, equals the name of exactly one active member, and is
-    /// close to nobody else's, disabled members included.
+    /// Whether it has two words or more and nothing hidden in it, equals the name of exactly one
+    /// active member, and is close to nobody else's, disabled members included.
     pub is_one_members: bool,
 }
 
@@ -97,6 +93,7 @@ pub fn likeness(buyer: &Buyer, members: &[MemberNamed]) -> Likeness {
         }
     }
     let is_one_members = words.len() >= 2
+        && !buyer.as_str().chars().any(hides_or_misleads)
         && close.is_empty()
         && matches!(equal.as_slice(), [only] if only.is_active);
     let active = equal.into_iter().chain(close).filter(|one| one.is_active);
@@ -227,10 +224,43 @@ mod tests {
             ("A\u{3164}B", "A\u{fffd}B"),
             ("A\u{2028}B", "A\u{fffd}B"),
             ("\u{c9}lo\u{ef}se", "\u{c9}lo\u{ef}se"),
+            ("E\u{301}lo\u{905}\u{93f}", "E\u{301}lo\u{905}\u{93f}"),
         ] {
             let name = Buyer::parse(stored).unwrap().shown();
             assert_eq!(name.as_str(), shown);
             assert_eq!(format!("{name:?}"), "ShownBuyer(<redacted>)");
+        }
+    }
+
+    /// Each inside "Ada B", where it draws nothing, or what looks like an ordinary space.
+    #[test]
+    fn a_name_that_only_looks_like_a_members_is_shown_otherwise_and_asked_about() {
+        for hides in [
+            '\u{34f}',
+            '\u{fe0f}',
+            '\u{e0100}',
+            '\u{180b}',
+            '\u{17b4}',
+            '\u{e000}',
+            '\u{f0000}',
+            '\u{378}',
+            '\u{2065}',
+            '\u{a0}',
+            '\u{3000}',
+            '\u{2009}',
+        ] {
+            let case = format!("U+{:04X}", u32::from(hides));
+            for stored in [format!("Ada B{hides}x"), format!("Ada{hides} B")] {
+                let name = Buyer::parse(&stored).unwrap();
+                assert_eq!(name.as_str(), stored, "{case}: stored as it came");
+                let shown = stored.replace(hides, "\u{fffd}");
+                assert_eq!(name.shown().as_str(), shown, "{case}");
+                // Asked about even if a member's own name holds the same.
+                for theirs in ["Ada B", &stored] {
+                    let found = likeness(&name, &[member(theirs, true)]);
+                    assert!(!found.is_one_members, "{case}");
+                }
+            }
         }
     }
 

@@ -31,6 +31,9 @@ CREATE TABLE buyer_answers_taken_back (
 CREATE UNIQUE INDEX buyer_answers_taken_back_one
     ON buyer_answers_taken_back (buyer_key, ifnull(account_id, ''), ifnull(member_id, ''));
 
+-- What was said for some accounts is read without walking what was said for the others.
+CREATE INDEX buyer_links_account ON buyer_links (account_id) WHERE account_id IS NOT NULL;
+
 -- What the opaque ids of names are made with. An id is sent in URLs, where no name may be: without
 -- the key, nobody who reads one there can try names until one fits. It opens nothing.
 CREATE TABLE buyer_id_key (

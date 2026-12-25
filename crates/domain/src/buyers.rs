@@ -7,6 +7,7 @@ mod holders;
 mod unknown;
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -131,8 +132,15 @@ pub enum BankSays {
 }
 
 /// What people said of the banks' names, by scope and [`Buyer::key`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct BuyerLinks(BTreeMap<(BuyerScope, String), BuyerIs>);
+
+/// How many alone: a key is the bank's name in lowercase.
+impl fmt::Debug for BuyerLinks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "BuyerLinks({})", self.0.len())
+    }
+}
 
 impl BuyerLinks {
     /// Says that `key` is `is` in `scope`, in place of what was said there.
@@ -280,6 +288,7 @@ mod tests {
         }
         assert_eq!(links.of(card, Some("b/ada")), BankSays::AnUnknownName);
         assert_eq!(links.of(card, None), BankSays::Nothing);
+        assert_eq!(format!("{links:?}"), "BuyerLinks(2)", "it holds a name");
     }
 
     #[test]

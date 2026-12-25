@@ -7,7 +7,7 @@ mod said;
 use std::collections::{BTreeSet, HashMap};
 
 pub(crate) use said::read_names;
-pub use said::{AccountHolding, BuyerNames, SeenBuyer, TakenBack};
+pub use said::{AccountHolding, BuyerNames, FoundBuyer, SeenBuyer, TakenBack};
 
 use coffer_domain::buyers::{BuyerIs, BuyerScope, HolderHistory, HolderPeriod, Person, PersonFrom};
 use coffer_domain::ids::{AccountId, AgentTokenId, BuyerLinkId, MemberId};

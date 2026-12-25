@@ -141,6 +141,24 @@ async fn what_a_member_took_back_for_one_account_comes_back_through_no_answer_fo
     home.says(&home.agent, None, &is_ada).await;
 }
 
+/// Replaced for one account by a member, an answer is taken back there: an agent gives it for the
+/// household neither, even while the account's own answer would win there.
+#[tokio::test]
+async fn what_a_member_replaced_for_one_account_an_agent_gives_for_all_neither() {
+    let home = family().await;
+    let (is_ada, nobody) = (member(home.ada), json!("not_a_member"));
+    home.says(&home.agent, Some(home.card), &is_ada).await;
+    home.says(&home.phone, Some(home.card), &nobody).await;
+    let written = home.world.audit_count().await;
+    let refused = home.answer(&home.agent, None, &is_ada).await;
+    assert_eq!(refusal(&refused), A_MEMBERS);
+    assert_eq!(home.world.audit_count().await, written);
+    assert_eq!(home.listed(Some(home.card)).await["is"], nobody);
+    // Another account has nothing to do with it.
+    home.says(&home.agent, Some(home.other), &is_ada).await;
+    assert_eq!(home.shown().await, [Value::Null, json!(home.ada)]);
+}
+
 #[tokio::test]
 async fn agents_answers_for_single_accounts_go_when_a_member_answers_for_all() {
     // A new answer, another in place of an agent's, and an agent's made the member's.

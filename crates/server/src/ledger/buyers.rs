@@ -13,7 +13,10 @@ use coffer_domain::audit::AuditChanges;
 use coffer_domain::buyers::{BuyerIs, BuyerScope, HolderError, HolderHistory, HolderPeriod};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, AgentTokenId, BuyerLinkId, MemberId};
-use coffer_domain::policy::{WriteArea, authorize_account_change, authorize_every_account_change};
+use coffer_domain::policy::{
+    AccountAccess, AccountLevel, AccountScope, Action, Denied, WriteArea, authorize_account_change,
+    authorize_change, authorize_every_account_change,
+};
 use coffer_domain::transactions::Buyer;
 use coffer_store::{AccountHolding, BuyerLinkRecord, SaidBy, StoreError, StoreTx};
 use jiff::Timestamp;
@@ -165,14 +168,108 @@ fn word(link: &BuyerLinkRecord) -> SaidBy {
     }
 }
 
+/// Refuses an actor who may not say who a name is in `scope`.
+fn authorize_place(actor: &Actor, access: &AccountAccess, scope: BuyerScope) -> Result<(), Denied> {
+    let area = WriteArea::Buyers;
+    match scope {
+        BuyerScope::Account(account) => authorize_account_change(actor, access, account, area),
+        BuyerScope::Household => authorize_every_account_change(actor, access, area),
+    }
+}
+
+/// Writes what an actor who may says of `buyer` in `scope`, as [`Ledger::set_buyer`], and commits.
+async fn write_answer(
+    mut tx: StoreTx,
+    now: Timestamp,
+    actor: &Actor,
+    scope: BuyerScope,
+    buyer: &Buyer,
+    is: Option<BuyerIs>,
+    was: Option<BuyerIs>,
+) -> Result<Option<BuyerLinkRecord>, LedgerError> {
+    let speaker = Speaker::of(actor);
+    let answered = |why| LedgerError::Conflict(ProblemCode::AnsweredByMember, why);
+    if let BuyerScope::Account(account) = scope {
+        tx.get_account(account).await?;
+    }
+    let current = tx.buyer_link(scope, buyer).await?;
+    let before = current.as_ref().map(|link| link.is);
+    if before != was {
+        return Err(LedgerError::Conflict(ProblemCode::Conflict, ANSWER_CHANGED));
+    }
+    let says_the_same = before == is;
+    let their_word = current.as_ref().map(word);
+    if says_the_same && !their_word.is_some_and(|word| speaker.takes_over(word)) {
+        return Ok(current);
+    }
+    if their_word.is_some_and(|word| !speaker.may_change(word)) {
+        return Err(answered(MEMBERS_ANSWER));
+    }
+    if scope != BuyerScope::Household {
+        let household = tx.buyer_link(BuyerScope::Household, buyer).await?;
+        if household.is_some_and(|link| !speaker.may_change(word(&link))) {
+            return Err(answered(MEMBERS_FOR_ALL));
+        }
+    }
+    if let Some(is) = is {
+        if let Some(member) = is.member() {
+            check_active(&mut tx, member).await?;
+        }
+        if speaker.is_member() {
+            tx.note_buyer_taken_back(scope, buyer, is, false).await?;
+        } else if tx.is_buyer_taken_back(scope, buyer, is).await? {
+            return Err(answered(MEMBER_TOOK_BACK));
+        }
+    }
+    if let (Some(before), true, false) = (before, speaker.is_member(), says_the_same) {
+        tx.note_buyer_taken_back(scope, buyer, before, true).await?;
+    }
+    let by = speaker.said_by();
+    let id = current
+        .as_ref()
+        .map_or_else(BuyerLinkId::new, |link| link.id);
+    let link = is.map(|is| BuyerLinkRecord {
+        id,
+        scope,
+        buyer: buyer.clone(),
+        is,
+        set_by_member: by.member,
+        set_by_agent: by.agent,
+        set_at: now,
+    });
+    match &link {
+        Some(link) => tx.put_buyer_link(link).await?,
+        None => tx.delete_buyer_link(id).await?,
+    }
+    let changes = taken_over(link_changes(current.as_ref(), link.as_ref()), says_the_same);
+    audit(&mut tx, now, actor, "buyer.set", "buyer", id, changes).await?;
+    if link.is_some() && scope == BuyerScope::Household && speaker.is_member() {
+        // It covers the name in every account, so what agents said for one goes.
+        for gone in tx.delete_agents_buyer_links(buyer).await? {
+            let changes = link_changes(Some(&gone), None);
+            audit(&mut tx, now, actor, "buyer.set", "buyer", gone.id, changes).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(link)
+}
+
 impl Ledger {
     /// Answers who the name behind `candidate`, an id [`Ledger::list_buyers`] gave, is, as
-    /// [`Ledger::set_buyer`].
+    /// [`Ledger::set_buyer`]. The name is looked for under the write lock, so that none gets an
+    /// answer which went meanwhile.
+    ///
+    /// **An actor who doesn't see every account gives no answer to a name on none of the purchases
+    /// they see there,** though the listing may still have an earlier answer, which can be taken
+    /// back. What a member said of that name for the household is hidden from them, and so
+    /// neither refusing nor allowing the answer because of it may tell them.
     ///
     /// # Errors
     ///
+    /// [`LedgerError::Denied`] for a token that may answer nowhere, before any name is read;
     /// [`LedgerError::NotFound`] for an id of no name the actor sees, hidden or missing, before
-    /// anything said is read; those of [`Ledger::set_buyer`].
+    /// anything said is read, and for an answer to a name as above; those of
+    /// [`Ledger::set_buyer`].
     pub async fn answer_buyer(
         &self,
         actor: &Actor,
@@ -180,9 +277,19 @@ impl Ledger {
         is: Option<BuyerIs>,
         was: Option<BuyerIs>,
     ) -> Result<BuyerSaid, LedgerError> {
-        let place = self.buyer_place(actor, candidate).await?;
-        let link = self.set_buyer(actor, place.scope, &place.buyer, is, was);
-        let link = link.await?;
+        authorize_change(actor, Action::WriteHousehold, WriteArea::Buyers)?;
+        let access = self.access.resolve(actor).await?;
+        let sees = access.scope(AccountLevel::Transactions);
+        let now = self.clock.now();
+        let mut tx = self.store.begin_for(actor, now).await?;
+        let place = tx.find_buyer(&sees, listed::is_id(candidate)).await?;
+        let place = place.ok_or(LedgerError::NotFound)?;
+        authorize_place(actor, &access, place.scope)?;
+        if is.is_some() && !place.is_on_purchases && sees != AccountScope::All {
+            return Err(LedgerError::NotFound);
+        }
+        let (scope, buyer) = (place.scope, &place.buyer);
+        let link = write_answer(tx, now, actor, scope, buyer, is, was).await?;
         Ok(BuyerSaid {
             candidate: candidate.to_owned(),
             is: link.as_ref().map(|link| link.is),
@@ -199,8 +306,9 @@ impl Ledger {
     /// for single accounts goes with it, each audited too, and no agent says or takes back anything
     /// of it there. What members said for an account stays, and wins there.
     ///
-    /// **What a member took back, no agent says again** in that place, for an account if it was the
-    /// household's, nor for the household if it was an account's: it would show there again.
+    /// **What a member took back, or replaced, no agent says again** in that place, for an account
+    /// if it was the household's, nor for the household if it was an account's: it would show there
+    /// again, or once the account's own answer goes.
     ///
     /// # Errors
     ///
@@ -218,84 +326,13 @@ impl Ledger {
         was: Option<BuyerIs>,
     ) -> Result<Option<BuyerLinkRecord>, LedgerError> {
         let access = self.access.resolve(actor).await?;
-        match scope {
-            BuyerScope::Account(account) => {
-                authorize_account_change(actor, &access, account, WriteArea::Buyers)?;
-            }
-            BuyerScope::Household => {
-                authorize_every_account_change(actor, &access, WriteArea::Buyers)?;
-            }
-        }
+        authorize_place(actor, &access, scope)?;
         if !scope.takes(buyer) {
             return Err(LedgerError::Invalid(DIGITS_ARE_ONE_ACCOUNTS));
         }
-        let speaker = Speaker::of(actor);
-        let answered = |why| LedgerError::Conflict(ProblemCode::AnsweredByMember, why);
         let now = self.clock.now();
-        let mut tx = self.store.begin_for(actor, now).await?;
-        if let BuyerScope::Account(account) = scope {
-            tx.get_account(account).await?;
-        }
-        let current = tx.buyer_link(scope, buyer).await?;
-        let before = current.as_ref().map(|link| link.is);
-        if before != was {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, ANSWER_CHANGED));
-        }
-        let says_the_same = before == is;
-        let their_word = current.as_ref().map(word);
-        if says_the_same && !their_word.is_some_and(|word| speaker.takes_over(word)) {
-            return Ok(current);
-        }
-        if their_word.is_some_and(|word| !speaker.may_change(word)) {
-            return Err(answered(MEMBERS_ANSWER));
-        }
-        if scope != BuyerScope::Household {
-            let household = tx.buyer_link(BuyerScope::Household, buyer).await?;
-            if household.is_some_and(|link| !speaker.may_change(word(&link))) {
-                return Err(answered(MEMBERS_FOR_ALL));
-            }
-        }
-        if let Some(is) = is {
-            if let Some(member) = is.member() {
-                check_active(&mut tx, member).await?;
-            }
-            if speaker.is_member() {
-                tx.note_buyer_taken_back(scope, buyer, is, false).await?;
-            } else if tx.is_buyer_taken_back(scope, buyer, is).await? {
-                return Err(answered(MEMBER_TOOK_BACK));
-            }
-        }
-        if let (Some(before), true, false) = (before, speaker.is_member(), says_the_same) {
-            tx.note_buyer_taken_back(scope, buyer, before, true).await?;
-        }
-        let by = speaker.said_by();
-        let id = current
-            .as_ref()
-            .map_or_else(BuyerLinkId::new, |link| link.id);
-        let link = is.map(|is| BuyerLinkRecord {
-            id,
-            scope,
-            buyer: buyer.clone(),
-            is,
-            set_by_member: by.member,
-            set_by_agent: by.agent,
-            set_at: now,
-        });
-        match &link {
-            Some(link) => tx.put_buyer_link(link).await?,
-            None => tx.delete_buyer_link(id).await?,
-        }
-        let changes = taken_over(link_changes(current.as_ref(), link.as_ref()), says_the_same);
-        audit(&mut tx, now, actor, "buyer.set", "buyer", id, changes).await?;
-        if link.is_some() && scope == BuyerScope::Household && speaker.is_member() {
-            // It covers the name in every account, so what agents said for one goes.
-            for gone in tx.delete_agents_buyer_links(buyer).await? {
-                let changes = link_changes(Some(&gone), None);
-                audit(&mut tx, now, actor, "buyer.set", "buyer", gone.id, changes).await?;
-            }
-        }
-        tx.commit().await?;
-        Ok(link)
+        let tx = self.store.begin_for(actor, now).await?;
+        write_answer(tx, now, actor, scope, buyer, is, was).await
     }
 
     /// Says whose `account` is, in place of `was`, the history read. A member who is disabled since

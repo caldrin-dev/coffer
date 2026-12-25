@@ -52,8 +52,15 @@ fn id_of(id_key: &[u8; 32], scope: BuyerScope, key: &str) -> String {
     URL_SAFE_NO_PAD.encode(kept)
 }
 
+/// Whether `candidate` is the id of a name in a place, for [`StoreTx::find_buyer`].
+///
+/// [`StoreTx::find_buyer`]: coffer_store::StoreTx::find_buyer
+pub(super) fn is_id(candidate: &str) -> impl Fn(&[u8; 32], BuyerScope, &str) -> bool {
+    move |id_key, scope, key| id_of(id_key, scope, key) == candidate
+}
+
 /// Every place of every name, by name, the household before the accounts.
-pub(super) fn places(names: &BuyerNames) -> Vec<Place> {
+fn places(names: &BuyerNames) -> Vec<Place> {
     let links = names.links.iter();
     let links: BTreeMap<(String, BuyerScope), &BuyerLinkRecord> = links
         .map(|link| ((link.buyer.key(), link.scope), link))
@@ -124,16 +131,29 @@ pub(super) fn places(names: &BuyerNames) -> Vec<Place> {
     places.collect()
 }
 
-/// The names nobody has said anything of, only those with a key in `among` if it is given.
+/// The names nobody has said anything of. With `among`, the accounts and keys of some purchases,
+/// only those that wait for an answer there, each with every place it can be answered in. A name
+/// with a digit is another one on another account, so it has none elsewhere.
 pub(crate) fn unknown_buyers(
     names: &BuyerNames,
-    among: Option<&BTreeSet<String>>,
+    among: Option<&BTreeSet<(AccountId, String)>>,
 ) -> UnknownBuyers {
+    let mut waiting: Vec<Place> = places(names);
+    waiting.retain(|place| place.unlinked);
+    if let Some(among) = among {
+        let is_among = |place: &Place| {
+            let account = place.scope.account();
+            account.is_some_and(|account| among.contains(&(account, place.key.clone())))
+        };
+        let asked = waiting.iter().filter(|place| is_among(place));
+        let asked: BTreeSet<String> = asked.map(|place| place.key.clone()).collect();
+        waiting.retain(|place| {
+            let is_everywhere_one = BuyerScope::Household.takes(&place.buyer);
+            asked.contains(&place.key) && (is_everywhere_one || is_among(place))
+        });
+    }
     let mut unknown: BTreeMap<String, UnknownBuyer> = BTreeMap::new();
-    for place in places(names) {
-        if !place.unlinked || among.is_some_and(|keys| !keys.contains(&place.key)) {
-            continue;
-        }
+    for place in waiting {
         let entry = unknown.entry(place.key).or_insert_with(|| UnknownBuyer {
             name: place.buyer.shown(),
             purchases: 0,
@@ -247,18 +267,6 @@ impl Ledger {
         let scope = access.scope(AccountLevel::Transactions);
         let mut tx = self.store.begin_read().await?;
         Ok(places(&tx.buyer_names(&scope).await?))
-    }
-
-    /// The place `candidate` is the id of, if `actor` sees it.
-    pub(super) async fn buyer_place(
-        &self,
-        actor: &Actor,
-        candidate: &str,
-    ) -> Result<Place, LedgerError> {
-        let places = self.buyer_places(actor).await?;
-        let mut places = places.into_iter();
-        let found = places.find(|place| place.candidate.id == candidate);
-        found.ok_or(LedgerError::NotFound)
     }
 
     /// The banks' names for buyers and what was said of them, a page at a time, narrowed to the

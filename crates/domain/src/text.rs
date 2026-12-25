@@ -1,6 +1,38 @@
 //! What text from outside may hold.
 
-use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
+use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory as _};
+
+/// Whether `c`, put into a name, would make it look like another or read in another order: it
+/// draws nothing, or nothing anyone agrees on, or it looks like the ordinary space and isn't it.
+/// Those are controls, format characters, letters that are blank, separators but U+0020, marks
+/// that are ignored where they are shown (the grapheme joiner, variation selectors and two Khmer
+/// vowels), and private and unassigned characters. A letter that looks like another one isn't
+/// among them.
+#[must_use]
+pub fn hides_or_misleads(c: char) -> bool {
+    use GeneralCategory as Is;
+    let is_ignored_mark = matches!(
+        c,
+        '\u{34f}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180d}'
+            | '\u{180f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    );
+    let by_category = match c.general_category() {
+        Is::Control
+        | Is::Format
+        | Is::LineSeparator
+        | Is::ParagraphSeparator
+        | Is::PrivateUse
+        | Is::Surrogate
+        | Is::Unassigned => true,
+        Is::SpaceSeparator => c != ' ',
+        _ => false,
+    };
+    by_category || is_ignored_mark || is_format_char(c) || is_blank_looking(c)
+}
 
 /// Whether `c` is a letter or symbol that shows nothing: the Hangul fillers, the blank Braille
 /// pattern, the blank hieroglyphs and the null notehead. They are neither spaces, controls nor

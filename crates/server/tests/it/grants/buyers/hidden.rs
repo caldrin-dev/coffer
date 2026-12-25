@@ -2,6 +2,10 @@
 //! design §7). Everything it can ask is compared byte for byte, status and headers included.
 
 use axum::http::HeaderMap;
+use coffer_domain::buyers::{BuyerIs, BuyerScope};
+use coffer_domain::ids::BuyerLinkId;
+use coffer_domain::policy::AccountScope;
+use coffer_store::BuyerLinkRecord;
 
 use super::*;
 
@@ -208,6 +212,97 @@ async fn what_is_hidden_answers_as_what_is_missing() {
     let missing = home.told(Method::PUT, &missing, Some(&body)).await;
     assert_eq!(missing.1, StatusCode::NOT_FOUND);
     assert!((there.1, there.3) == (missing.1, missing.3), "holders");
+}
+
+/// The readings for some accounts find their rows by an index, so they take no longer for what the
+/// other accounts hold.
+#[tokio::test]
+async fn a_limited_reading_walks_nothing_of_the_others() {
+    let world = world().await;
+    let scope = AccountScope::Only(vec![AccountId::new()]);
+    let store = &world.server.store;
+    let plans = store.explain_buyer_names_for_tests(&scope).await.unwrap();
+    let readings = ["the names", "answers", "taken back", "the places"];
+    for (reading, steps) in readings.into_iter().zip(plans) {
+        assert!(!steps.is_empty(), "{reading}");
+        for step in steps {
+            let walks = step.starts_with("SCAN") && !step.contains("json_each");
+            assert!(!walks, "{reading}: {step}");
+        }
+    }
+}
+
+const THOUSANDS: usize = 20_000;
+
+/// 20,000 purchases on `account`, each with a name of its own, answered for the household.
+async fn hide_thousands(world: &World, account: AccountId) {
+    let now = world.server.clock.now();
+    let mut tx = world.server.store.begin().await.unwrap();
+    for n in 0..THOUSANDS {
+        // Letters alone, or the name would have no place in the household.
+        let letter = |at: u32| b'a' + u8::try_from(n / 26_usize.pow(at) % 26).unwrap();
+        let letters: String = (0..4).map(|at| char::from(letter(at))).collect();
+        let buyer = Buyer::parse(&format!("Name {letters}")).unwrap();
+        let made = tx.insert_transaction(NewTransaction {
+            origin: TransactionOrigin::Imported,
+            account,
+            posted_on: date(2026, 10, 3),
+            transacted_on: None,
+            pending: false,
+            amount_minor: -2500,
+            currency: Currency::parse("USD").unwrap(),
+            raw_description: Description::from_provider("Shop"),
+            imported_payee: None,
+            memo: None,
+            buyer: Some(buyer.clone()),
+            notes: None,
+            created_at: now,
+        });
+        made.await.unwrap();
+        let link = BuyerLinkRecord {
+            id: BuyerLinkId::new(),
+            scope: BuyerScope::Household,
+            buyer,
+            is: BuyerIs::NotAMember,
+            set_by_member: world.alice.member,
+            set_by_agent: None,
+            set_at: now,
+        };
+        tx.put_buyer_link(&link).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// What a token of one small card waits for, alone and beside thousands of hidden names, and what
+/// one of every account does.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn a_limited_token_beside_thousands_measured() {
+    for hides in [false, true] {
+        let home = household(async |_| {}).await;
+        if hides {
+            let hidden = home.world.account("Hidden").await;
+            hide_thousands(&home.world, hidden).await;
+        }
+        let made_up = json!({"candidate": "made-up", "is": null, "was": null});
+        for (who, token) in [("one card", &home.narrow), ("every account", &home.wide)] {
+            for (method, body) in [(Method::GET, None), (Method::PUT, Some(&made_up))] {
+                let mut times = Vec::new();
+                for _ in 0..12 {
+                    let started = std::time::Instant::now();
+                    let (world, method) = (&home.world, method.clone());
+                    ask(world, method, BUYERS, token, &[], body).await;
+                    times.push(started.elapsed());
+                }
+                // The first also fills the caches.
+                times.remove(0);
+                times.sort_unstable();
+                let (median, fastest) = (times[5], times[0]);
+                println!("hides {hides}, {who}, {method}: {median:.2?}, fastest {fastest:.2?}");
+            }
+        }
+    }
 }
 
 /// Two households, where the hidden account is the older one: neither which spelling is shown nor

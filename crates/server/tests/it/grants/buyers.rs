@@ -1,10 +1,12 @@
 //! Saying who a bank's name for a buyer is and whose an account is, through the router: who may,
 //! when an agent need not ask, whose word stands, and how the names are listed (buyers design §6,
 //! §7). The phone app's session acts as its member here. What a limited token learns is in
-//! `buyers/hidden.rs`, what a member's answer for the household covers in `buyers/covering.rs`.
+//! `buyers/hidden.rs`, what a member's answer for the household covers in `buyers/covering.rs`,
+//! what is refused before anything is said in `buyers/refused.rs`.
 
 mod covering;
 mod hidden;
+mod refused;
 
 use coffer_domain::identity::{DisplayName, Username};
 use coffer_domain::ids::MemberId;
@@ -290,9 +292,6 @@ async fn a_change_names_what_it_replaces() {
         let answer = ada.to_string();
         assert!(!stale.body.contains(&answer), "{case}: it says the answer");
     }
-    let missing = json!({"candidate": place, "is": "not_a_member"});
-    let missing = ask(&world, Method::PUT, BUYERS, &agent, &[], Some(&missing)).await;
-    assert!(missing.status.is_client_error(), "without `was`");
     assert_eq!(world.audit_count().await, written, "nothing was written");
     let true_one = world.put_buyer(&agent, &place, &nobody, &member(ada)).await;
     assert_eq!(true_one.json()["is"], nobody);
