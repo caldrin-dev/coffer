@@ -73,10 +73,10 @@ pub use app_sessions::{
 pub use audit::{AuditEvent, AuditFilter};
 pub use balances::BalanceSnapshot;
 pub use bills::{
-    BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord, BillNameState,
-    BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords, BillRefusalRecord,
-    BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable, ReadableBills, SaidBy,
-    WhyJudged,
+    AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMatcher, BillNameRecord,
+    BillNameState, BillPauseRecord, BillPaymentRecord, BillPaymentScope, BillRecords,
+    BillRefusalRecord, BillsTouched, BriefPayment, ItemBills, LinkMadeBy, PaymentRow, Readable,
+    ReadableBills, SaidBy, WhyJudged,
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use categories::{
