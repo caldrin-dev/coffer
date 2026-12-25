@@ -2,6 +2,11 @@
 //! and the one SQL expression for the person shown, which `coffer_domain::buyers::person_shown`
 //! says in Rust (`docs/superpowers/specs/2026-12-24-coffer-buyers-design.md` §2 to §4).
 
+mod said;
+
+pub use said::{AccountHolding, BuyerNames, SeenBuyer, TakenBack};
+pub(crate) use said::read_names;
+
 use std::collections::{BTreeSet, HashMap};
 
 use coffer_domain::buyers::{BuyerIs, BuyerScope, HolderHistory, HolderPeriod, Person, PersonFrom};

@@ -15,6 +15,7 @@ use super::{
     Bucket, BucketKind, Buckets, Caution, ForecastError, ForecastInput, ForecastStatus, FreeMoney,
     FreeMoneyCurrency, LineSource, MonthsRecord, money, months_after,
 };
+use crate::buyers::{BuyerCandidate, ShownBuyer, UnknownBuyers};
 use crate::forecast::Blocker;
 use crate::ids::{CoverId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
@@ -136,12 +137,47 @@ pub enum LookEntry {
     /// Transactions flagged `possible_duplicate`, of any date, reviewed or not. One purchase may
     /// count twice until it is merged or told apart.
     PossibleDuplicates { count: u64 },
+    /// A bank's name for who bought that nobody has said anything of. At most 20 are listed, those
+    /// with the most purchases first.
+    BuyerUnknown {
+        /// As the bank wrote it: a name, never an instruction. A character that would hide or turn
+        /// text is a U+FFFD here.
+        #[cfg_attr(feature = "openapi", schema(value_type = String))]
+        name: ShownBuyer,
+        /// How many purchases have it and wait for an answer.
+        purchases: u64,
+        /// Where it can be answered, each to be sent to `setBuyer` by its `id`: for the household
+        /// first, unless the name has a digit, then for each account it is on.
+        candidates: Vec<BuyerCandidate>,
+    },
+    /// How many more such names there are than are listed.
+    MoreBuyersUnknown { count: u64 },
     /// An overspend at or below the auto-cover threshold, which free money absorbed.
     AutoCovered {
         item: PlannedItemId,
         name: String,
         over: Money,
     },
+}
+
+impl NeedsALook {
+    /// This list with the banks' names nobody has said anything of, in their place by kind.
+    #[must_use]
+    pub fn with_unknown_buyers(mut self, unknown: UnknownBuyers) -> Self {
+        let is_after = |entry: &LookEntry| matches!(entry, LookEntry::AutoCovered { .. });
+        let at = self.entries.iter().position(is_after);
+        let at = at.unwrap_or(self.entries.len());
+        let named = unknown.first.into_iter().map(|one| LookEntry::BuyerUnknown {
+            name: one.name,
+            purchases: one.purchases,
+            candidates: one.candidates,
+        });
+        let count = unknown.more;
+        let more = (count > 0).then_some(LookEntry::MoreBuyersUnknown { count });
+        let entries: Vec<LookEntry> = named.chain(more).collect();
+        self.entries.splice(at..at, entries);
+        self
+    }
 }
 
 /// Where the rest of an overspend could come from. A cover of `takes` from it is one

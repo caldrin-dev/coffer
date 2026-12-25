@@ -7,6 +7,7 @@ mod app_sessions;
 mod audit;
 mod bill_answers;
 mod bill_names;
+mod buyers;
 mod bills;
 mod buckets;
 mod categories;
@@ -101,6 +102,9 @@ fn routes() -> ApiRouter {
         .op(Read, routes!(accounts::list_balances))
         .op(Write, routes!(accounts::set_balance))
         .op(Write, routes!(accounts::remove_balance))
+        .op(Report, routes!(buyers::list))
+        .op(Write, routes!(buyers::set))
+        .op(Write, routes!(buyers::set_holders))
         .op(Read, routes!(categories::list))
         .op(Write, routes!(categories::create))
         .op(Write, routes!(categories::update))

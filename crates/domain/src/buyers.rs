@@ -56,9 +56,19 @@ pub struct Person {
     pub from: Option<PersonFrom>,
 }
 
-/// What somebody said a bank's name for a buyer is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+mod unknown;
+
+pub use unknown::{
+    BuyerCandidate, Likeness, MOST_UNKNOWN_LISTED, MemberNamed, ShownBuyer, UnknownBuyer,
+    UnknownBuyers, likeness,
+};
+
+/// What somebody said a bank's name for a buyer is: `{"member": "<id>"}`, or `"not_a_member"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum BuyerIs {
+    /// The member it is.
     Member(MemberId),
     /// Such as a child with a card: nobody is shown, whatever rules and holders say.
     NotAMember,

@@ -58,6 +58,7 @@ const fn label(area: WriteArea) -> &'static str {
         WriteArea::Plan => "Change the plan",
         WriteArea::Balances => "Record balances",
         WriteArea::Sync => "Ask for a sync",
+        WriteArea::Buyers => "Say who bought",
     }
 }
 
@@ -78,6 +79,10 @@ const fn hint(area: WriteArea) -> &'static str {
         }
         WriteArea::Balances => "Record an account's balance by hand, or take one back.",
         WriteArea::Sync => "Ask a bank connection to sync now.",
+        WriteArea::Buyers => {
+            "Say which member a bank's name is, and whose account it is. This changes who past and \
+             future purchases show."
+        }
     }
 }
 

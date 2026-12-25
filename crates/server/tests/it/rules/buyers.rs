@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 
 use axum::http::{Method, StatusCode};
 use coffer_domain::buyers::{BuyerIs, BuyerScope};
-use coffer_domain::identity::Scope;
+use coffer_domain::identity::{Actor, Scope, Via};
 use coffer_domain::ids::{AccountId, MemberId, TransactionId};
-use coffer_domain::policy::DenyReason;
+use coffer_domain::policy::{DenyReason, TokenAreas, WriteArea};
 use coffer_domain::transactions::Buyer;
+use coffer_server::http::problem::ProblemCode;
 use coffer_server::ledger::LedgerError;
-use coffer_server::ledger::buyers::HeldFrom;
+use coffer_server::ledger::buyers::{AccountHolders, HeldFrom, HoldersChange};
 use coffer_server::sync::apply::NormalizedTransaction;
 use coffer_store::{StoreError, TransactionRecord};
 use jiff::civil::{Date, date};
@@ -47,19 +48,39 @@ impl World {
         self.holding(feed, id).await
     }
 
+    /// What is said of a name in just this scope.
+    async fn answer(&self, scope: BuyerScope, text: &str) -> Option<BuyerIs> {
+        let mut tx = self.server.store.begin_read().await.unwrap();
+        let link = tx.buyer_link(scope, &name(text)).await.unwrap();
+        link.map(|link| link.is)
+    }
+
     async fn link(&self, scope: BuyerScope, text: &str, is: Option<BuyerIs>) {
+        let was = self.answer(scope, text).await;
         self.ledger
-            .set_buyer(&self.alice, scope, &name(text), is)
+            .set_buyer(&self.alice, scope, &name(text), is, was)
             .await
             .unwrap();
     }
 
+    /// Says whose `account` is as `actor`, on what is said now.
+    async fn try_hold(
+        &self,
+        actor: &Actor,
+        account: AccountId,
+        members: BTreeSet<MemberId>,
+        from: HeldFrom,
+    ) -> Result<AccountHolders, LedgerError> {
+        let was = self.server.store.account_holding(account).await.unwrap();
+        let change = HoldersChange::Held { members, from };
+        let was = was.history.periods();
+        self.ledger.set_holders(actor, account, change, was).await
+    }
+
     async fn hold(&self, account: AccountId, members: &[MemberId], from: HeldFrom) {
         let members: BTreeSet<MemberId> = members.iter().copied().collect();
-        self.ledger
-            .set_holders(&self.alice, account, members, from)
-            .await
-            .unwrap();
+        let held = self.try_hold(&self.alice, account, members, from).await;
+        held.unwrap();
     }
 
     /// Whether the listing narrowed to `assignee` has `id`.

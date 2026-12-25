@@ -13,6 +13,7 @@ use coffer_domain::transactions::TransactionFlag;
 use coffer_store::{NeedsALookData, TransactionFilter};
 
 use super::buckets::{Asked, gather, months_to_read, refused, unread};
+use super::buyers::unknown_buyers;
 use super::{Ledger, LedgerError};
 
 impl Ledger {
@@ -38,7 +39,9 @@ impl Ledger {
             .needs_a_look_data(today, months, &waiting, &duplicates)
             .await
             .map_err(unread)?;
-        listed(asked, data).map_err(refused)
+        let unknown = unknown_buyers(&data.buyers, None);
+        let list = listed(asked, data).map_err(refused)?;
+        Ok(list.with_unknown_buyers(unknown))
     }
 }
 
