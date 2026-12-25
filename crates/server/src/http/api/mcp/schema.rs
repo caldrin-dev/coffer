@@ -1,7 +1,12 @@
 //! A tool's JSON Schemas, read from the `OpenAPI` document, so a tool can't describe an
 //! operation differently from the API. `OpenAPI` 3.1 schemas are JSON Schema 2020-12, the
 //! dialect MCP assumes. All that changes is where they live: a tool's schema has to stand
-//! alone, so what it refers to moves under its own `$defs`.
+//! alone, so what it refers to moves under its own `$defs`. [`shorter()`] then writes it in fewer
+//! characters, for a model to read, accepting the same.
+
+mod shorter;
+mod worded;
+mod words;
 
 use std::sync::LazyLock;
 
@@ -161,11 +166,11 @@ impl Operation {
         Ok(input)
     }
 
-    /// Whether what the operation answers, its `200`, `201` or `202`, holds a money amount;
-    /// a `204` holds nothing.
-    pub(super) fn answers_amounts(&self) -> Result<bool, MissingFromDocument> {
+    /// What amounts the operation's answer holds, its `200`, `201` or `202`; a `204` holds
+    /// nothing.
+    pub(super) fn answers_amounts(&self) -> Result<Amounts, MissingFromDocument> {
         if !self.body["responses"]["204"].is_null() {
-            return Ok(false);
+            return Ok(Amounts::None);
         }
         let status = if self.creates() {
             "201"
@@ -178,11 +183,28 @@ impl Operation {
         if schema.is_null() {
             return Err(MissingFromDocument(format!("answer of {}", self.id)));
         }
-        let answer = standalone(schema.clone())?;
-        Ok(answer
-            .values()
-            .any(|part| part.to_string().contains("\"minor_units\"")))
+        let answer = Value::Object(standalone(schema.clone())?);
+        Ok(if !answer.to_string().contains("\"minor_units\"") {
+            Amounts::None
+        } else if answer["$defs"].get(PLANNED_ITEM).is_some() {
+            Amounts::WithPlannedItems
+        } else {
+            Amounts::Signed
+        })
     }
+}
+
+/// The schema of what every answer naming a planned item holds.
+const PLANNED_ITEM: &str = "PlannedItemId";
+
+/// The amounts of an answer, by how a model has to read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Amounts {
+    None,
+    /// None of them is about a planned item: negative is money out or owed.
+    Signed,
+    /// It names planned items, whose amounts are positive whichever way the money goes.
+    WithPlannedItems,
 }
 
 /// The arguments of a tool narrower than its operation, from a type of the tool's own.
@@ -197,6 +219,20 @@ pub(super) fn input_of<T: ToSchema>() -> Result<JsonObject, MissingFromDocument>
         serde_json::to_value(T::schema()).unwrap_or(Value::Null),
         &own,
     )
+}
+
+/// The arguments of `tool`, as `input` has them, in fewer characters. It can't fail: a shape
+/// it doesn't know stays as it is.
+pub(super) fn shorter(tool: &str, input: JsonObject) -> JsonObject {
+    worded::worded(tool, shorter::written_out(input))
+}
+
+/// What is wrong with the rows of `schema/words.rs`, for every tool with its arguments.
+#[cfg(test)]
+pub(super) fn wrong_words(tools: Vec<(&str, JsonObject)>) -> Vec<String> {
+    let written_out = |(tool, input)| (tool, shorter::written_out(input));
+    let schemas: Vec<_> = tools.into_iter().map(written_out).collect();
+    worded::wrong_rows(words::WORDS, &schemas)
 }
 
 /// `schema` as a schema of its own: an object at its root, as MCP asks, with what it

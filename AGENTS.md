@@ -120,7 +120,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the phone app's answers are
   tagged with: the number of changes, the household's day, who asks and a key made at each start); `held_questions` (the
-  places of the app's questions that wait for that state to move, at most 4 for each credential and 32 in all, and what ends a wait); `auth` (passkey
+  places of the app's questions that wait for that state to move, at most 4 for each credential and 32 in all, and what ends a wait; one reads in the places of a Read, which `api/changes.rs` takes and gives back before each wait); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
   username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
   a passkey approving the phone app, with the one address its code goes to),
@@ -137,7 +137,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs` and `plan.rs`, with what creates share in
   `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
-  arguments read from the OpenAPI document), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone, at once or once it moves), `api/explain.rs` (why a request was refused, from the
+  arguments read from the OpenAPI document, which `schema/shorter.rs` writes in fewer characters without changing what it
+  accepts, leaving as it is any shape it has no rule for; `schema/words.rs` is the one table of what a tool says in place of the
+  document's words, each row for the places it names, which `schema/worded.rs` puts there), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone, at once or once it moves), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),
@@ -455,7 +457,10 @@ a throwaway server and seed. What holds it together:
 - An MCP tool holds no rule of its own: it reads its arguments into the types its API handler
   takes, calls that handler and answers what it answers, and `tests/it/mcp/parity/` fails until a
   new one has a row comparing the two. Its description says what it does, when to use it and what
-  surprises, under 2,048 characters, and a writing tool has an example in `docs/agent-usage.md`
+  surprises, under 2,048 characters. Its schema keeps the document's words but for a row of
+  `mcp/schema/words.rs`, added only for what the agent still reads elsewhere: a test fails when the document's
+  words change under a row. A new tool's arguments have no row, so they say what the document says. What a schema
+  accepts is compared by `tools/inputs_tests/accepts.rs`, which takes nothing from `shorter.rs` and fails on a keyword it doesn't know. The list's limits (`tests/it/mcp/sizes.rs`, `parity/guide.rs`) are never raised. A writing tool has an example in `docs/agent-usage.md`
   (`tests/it/mcp/parity/guide.rs` runs them). No tool manages tokens, members or secrets. The MCP library
   (`rmcp`) stays silent in every log (`without_mcp_library` in `cli.rs`): it logs answers.
 - After any API change, regenerate the snapshot with
