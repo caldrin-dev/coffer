@@ -42,21 +42,27 @@ impl Store {
     ///
     /// Backend failures, including a stored name that is not a zone.
     pub async fn household_changes(&self) -> Result<HouseholdChanges, StoreError> {
-        let row = sqlx::query(
-            "SELECT c.number, s.timezone FROM household_changes c \
-             LEFT JOIN household_settings s ON s.id = 1 WHERE c.id = 1",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        let timezone: Option<String> = row.try_get("timezone").map_err(StoreError::backend)?;
-        Ok(HouseholdChanges {
-            number: row.try_get("number").map_err(StoreError::backend)?,
-            timezone: timezone
-                .map(|name| IanaZone::parse(&name).map_err(StoreError::backend))
-                .transpose()?,
-        })
+        read_changes(&self.pool).await
     }
+}
+
+pub(crate) async fn read_changes(
+    by: impl sqlx::SqliteExecutor<'_>,
+) -> Result<HouseholdChanges, StoreError> {
+    let row = sqlx::query(
+        "SELECT c.number, s.timezone FROM household_changes c \
+         LEFT JOIN household_settings s ON s.id = 1 WHERE c.id = 1",
+    )
+    .fetch_one(by)
+    .await
+    .map_err(StoreError::from_sqlx)?;
+    let timezone: Option<String> = row.try_get("timezone").map_err(StoreError::backend)?;
+    Ok(HouseholdChanges {
+        number: row.try_get("number").map_err(StoreError::backend)?,
+        timezone: timezone
+            .map(|name| IanaZone::parse(&name).map_err(StoreError::backend))
+            .transpose()?,
+    })
 }
 
 impl StoreTx {
@@ -71,6 +77,8 @@ impl StoreTx {
             tx,
             writer,
             matcher: Arc::clone(&store.matcher),
+            before_agent: None,
+            must_match_bills: false,
             bells: store.bells.clone(),
             changed_before,
         })
@@ -83,7 +91,9 @@ impl StoreTx {
     ///
     /// # Errors
     ///
-    /// Fails if the database rejects the commit, or half a matching can't be taken back.
+    /// Fails if the database rejects the commit, or half a matching can't be taken back;
+    /// [`StoreError::OpensBill`], with nothing written, when an agent's change would open a bill
+    /// that a member closed.
     pub async fn commit(mut self) -> Result<(), StoreError> {
         // The count takes SQLite's lock to write even when it finds nothing to count, and so may
         // the matching. A read has no turn for that: it would wait for a writer, or be refused
@@ -93,6 +103,7 @@ impl StoreTx {
         }
         // Before the count, which so holds the links it makes. Nothing may be written after it.
         self.match_bills().await?;
+        let unmoved = Box::pin(self.check_whole_bills()).await?;
         // Without its row nothing would ever say that something changed: the number is then
         // NULL, which the table refuses, and the commit fails.
         let count = format!(
@@ -102,7 +113,11 @@ impl StoreTx {
              ON CONFLICT (id) DO UPDATE SET number = excluded.number",
             self.changed_before
         );
-        self.tx.commit_after(count, &self.bells).await
+        self.tx.commit_after(count, &self.bells).await?;
+        if let Some(unmoved) = unmoved {
+            unmoved.keep();
+        }
+        Ok(())
     }
 
     /// Commit the transaction without counting it as a change, for the reason `_why`. Every
@@ -120,7 +135,7 @@ impl StoreTx {
 
 /// How many rows `connection` has changed since it was opened, by triggers and foreign keys
 /// too.
-async fn rows_changed(connection: &mut SqliteConnection) -> Result<i64, StoreError> {
+pub(crate) async fn rows_changed(connection: &mut SqliteConnection) -> Result<i64, StoreError> {
     sqlx::query_scalar("SELECT total_changes()")
         .fetch_one(connection)
         .await

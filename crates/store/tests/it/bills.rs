@@ -27,6 +27,7 @@ use crate::plan::{World, at, one_off, read_month, world};
 mod of_item;
 mod touched;
 mod upgrade;
+mod whole;
 
 const DUE: Date = date(2027, 3, 15);
 

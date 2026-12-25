@@ -246,6 +246,10 @@ pub(super) async fn get(
     request_body = AccountPatch,
     responses(
         (status = 200, description = "The account as it now is.", body = AccountView),
+        (status = 409, description = "`answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]

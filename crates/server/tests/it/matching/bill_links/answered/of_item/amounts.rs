@@ -163,6 +163,47 @@ async fn a_paid_bill_keeps_its_amount_until_its_payment_goes() {
     }
 }
 
+/// The rent of the 15th is paid where coffer can't see, and that day is over in Kiritimati. Where it
+/// is still the 15th nothing closes the bill yet, so it costs what is planned since, and once its
+/// day is over again it is paid at that.
+#[tokio::test]
+async fn a_bill_whose_day_comes_again_costs_what_is_planned() {
+    let rent = rent().await;
+    let on = "2026-11-15";
+    let lives_in = async |zone: &str| rent.world.settings(&json!({"timezone": zone})).await;
+    lives_in("Pacific/Kiritimati").await;
+    rent.change(&json!({"schedule": monthly(on)})).await;
+    rent.alice_tells(outside(NOVEMBER)).await;
+    rent.agent_plans(1_200).await;
+    assert_eq!(rent.stands(on).await, json!(["paid", 1_000, 0]));
+
+    lives_in("UTC").await;
+
+    assert_eq!(rent.stands(on).await, json!(["open", 1_200, 1_200]));
+    lives_in("Pacific/Kiritimati").await;
+    assert_eq!(rent.stands(on).await, json!(["paid", 1_200, 0]));
+}
+
+/// The account that the rent was paid from is left out for a while. That ends nothing: the bill is
+/// open meanwhile at the amount it was paid at, whatever is planned since, and is paid at it after.
+#[tokio::test]
+async fn a_bill_whose_payment_is_left_out_for_a_while_keeps_its_amount() {
+    let rent = rent().await;
+    rent.pay("2026-11-06", 1_000).await;
+    let uri = format!("/api/v1/accounts/{}", rent.checking);
+    let counts = async |is: bool| {
+        let body = json!({"include_in_forecast": is});
+        rent.world.admin_send(Method::PATCH, &uri, &body).await
+    };
+
+    counts(false).await;
+    rent.agent_plans(1_200).await;
+
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 1_000, 1_000]));
+    counts(true).await;
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+}
+
 /// 400 of 1,000 were paid. An agent that makes 400 the planned amount says as well that they were
 /// all of that bill, which is listed with the 600 nobody paid. A member needn't.
 #[tokio::test]

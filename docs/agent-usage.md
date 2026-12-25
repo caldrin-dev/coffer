@@ -801,7 +801,10 @@ account and one range of signed amounts, and sets a category, an assignee or bot
   `assignee`, `position` (lower first; by default after the last) and `enabled`.
 - `GET /api/v1/rules/{rule_id}/dry-run?limit=50` shows what running it would change now,
   and writes nothing: `changes` (up to `limit`), `would_change`, `would_categorize`,
-  `would_assign`, and `left_alone`, which counts what it matches but won't fill, and why.
+  `would_assign`, `left_alone`, which counts what it matches but won't fill, and why, and
+  `kept_for_bills`, the purchases your run would leave because a member closed the bill they pay.
+  Go by the run's own answer for that count: with more than 100 purchases it can differ, if two
+  that could pay the same bill are far apart.
 - `POST /api/v1/rules/{rule_id}/apply` does it and answers the same counts. It is safe to
   repeat. It goes on to its end if you leave before the answer, so let it end before you take it
   back; if the server stops partway, what it did stays, and calling again carries on. Four rules
@@ -1532,6 +1535,9 @@ Say only what the household told you or the payments show, never what a payment'
   said of those bills first.
 - 409 `conflict` naming payments that somebody linked to the same bill: together they would pay it more than it asks. Send at most what is left in `minor_units`, or name in
   `not_paid_by` what isn't the item's. An approximate bill takes one payment. What coffer linked by itself gives way without asking, and the answer tells what that changed.
+- 409 `answered_by_member` of any other change, such as filing a purchase, linking a transfer, merging, or changing an account: a member said that what was paid of a bill was all of it, and your change
+  would leave that bill unpaid. Nothing was written, and `outcome` says `not_started`: sending it again is refused again. A batch says which operation it was: send the others without it. `applyRule` leaves such a purchase as it is, files the others and counts it in `kept_for_bills`; the dry
+  run counts it there too, and not in `would_change`. `undoRule` leaves such a purchase filed in the same way. Tell the member what you found and let them make the change. `detail` names the bill only if your token sees every account.
 - 409 `conflict` to `ended_on` naming bills: they were paid, even in part, so the item hadn't ended. Say a day after them, or ask the member.
 - 409 `conflict` to `ended_on`, a day or `null`, saying that the item is settled for some months, also past ones: it would take bills from them or give them back. Say a later day, or ask the member
   whether to take the settlement back. If a member settled one, it is `answered_by_member`: tell them.

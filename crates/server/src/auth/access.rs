@@ -4,7 +4,7 @@
 
 use coffer_domain::identity::{Actor, Via};
 use coffer_domain::policy::{AccountAccess, account_access_for_scope, account_access_with_grants};
-use coffer_store::{Store, StoreError};
+use coffer_store::{Store, StoreError, StoreTx};
 use jiff::Timestamp;
 
 use super::AuthError;
@@ -94,6 +94,24 @@ impl AccessResolver {
                     let grants = store.token_grants(token).await?;
                     Ok(account_access_with_grants(&actor, &grants))
                 }
+            }
+        }
+    }
+
+    /// [`Self::resolve`] for work that holds the transaction `tx`, read in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`].
+    pub(crate) async fn resolve_in(
+        tx: &mut StoreTx,
+        actor: &Actor,
+    ) -> Result<AccountAccess, AuthError> {
+        match actor.via {
+            Via::Session(_) | Via::App(_) => Ok(account_access_for_scope(actor)),
+            Via::Agent { token, .. } => {
+                let grants = tx.token_grants(token).await?;
+                Ok(account_access_with_grants(actor, &grants))
             }
         }
     }

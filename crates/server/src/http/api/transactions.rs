@@ -451,7 +451,9 @@ pub(super) async fn get(
         (status = 200, description = "The transaction as it now is.", body = TransactionView),
         (status = 409, description = "`conflict`: the transaction isn't the `expected_revision` \
                                       any more, and nothing was changed. Read it again and \
-                                      decide again.",
+                                      decide again. Or `answered_by_member`: an agent's change \
+                                      would leave a bill unpaid that a member said was paid in \
+                                      full. Tell the member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -493,7 +495,10 @@ pub(super) async fn update(
         (status = 204, description = "The transaction is deleted."),
         (status = 409, description = "A bank's record explains the transaction, one it holds or \
                                       one held for it, or it is in a transfer link, or it isn't \
-                                      the `expected_revision` any more.",
+                                      the `expected_revision` any more. Or \
+                                      `answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -535,7 +540,9 @@ pub(super) async fn delete(
         (status = 409, description = "`conflict`: a transaction isn't the `expected_revision` of \
                                       its patch any more. `detail` gives the operation's index and \
                                       the transaction's id, and nothing was applied. Read it \
-                                      again and decide again.",
+                                      again and decide again. Or `answered_by_member`: an agent's \
+                                      change would leave a bill unpaid that a member said was \
+                                      paid in full. Tell the member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -606,7 +613,10 @@ pub(super) async fn batch(
                                       member's word, nor a token without `everything` anyone's. \
                                       `conflict`: one of the two \
                                       isn't the revision expected of it any more; `detail` names \
-                                      it. Read both again and decide again.",
+                                      it. Read both again and decide again. Or \
+                                      `answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
         (status = 422, description = "A submitted value is not acceptable. So is \
@@ -679,7 +689,9 @@ pub(super) async fn merge(
          body = Unmerged),
         (status = 409, description = "The record is the only one of a transaction that wasn't \
                                       entered by hand, or a request with this `Idempotency-Key` is still in \
-                                      progress.",
+                                      progress. Or `answered_by_member`: an agent's change would \
+                                      leave a bill unpaid that a member said was paid in full. \
+                                      Tell the member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
@@ -741,7 +753,9 @@ pub(super) async fn unmerge(
         (status = 200, description = "The transaction as it now is.", body = TransactionView),
         (status = 409, description = "`conflict`: `candidates` are not the transaction's \
                                       `duplicate_candidates` as they are now. Read it again \
-                                      and answer that question.",
+                                      and answer that question. Or `answered_by_member`: an \
+                                      agent's change would leave a bill unpaid that a member said \
+                                      was paid in full. Tell the member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

@@ -298,7 +298,10 @@ pub(super) async fn unbind_preview(
     responses(
         (status = 200, description = "What unbinding did.", body = UnbindView),
         (status = 409, description = "`conflict` when the provider account is not bound, or \
-                                      bound to another account than `account`.",
+                                      bound to another account than `account`. Or \
+                                      `answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

@@ -1,0 +1,149 @@
+//! What an agent's writes cost beside bills that members closed with "that was all of it", which no
+//! agent opens again (bill matching design §6): sent through the router, over five years of 60 bills
+//! and 20,000 purchases.
+
+use axum::body::Body;
+use axum::http::{Method, Request, header};
+use coffer_domain::bills::{BillAnswer, BillId, BillSaid};
+use coffer_domain::identity::{Scope, TokenName};
+use coffer_server::secrets::SecretToken;
+use coffer_store::BillAnswerRecord;
+use secrecy::ExposeSecret as _;
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+
+use super::super::{TransactionRecord, transactions};
+use super::*;
+
+const ITEMS: i32 = 60;
+const MONTHS: i32 = 60;
+const TIMES: usize = 21;
+
+/// Alice says of the `closed` latest bills, those of every item before those of the month before,
+/// that what paid them was all of them.
+async fn close(world: &World, plan: &[PlannedItemId], closed: usize) {
+    let now = world.server.clock.now();
+    let mut tx = world.server.store.begin().await.unwrap();
+    let months = (0..MONTHS).map(|ago| date(2026, 9, 5).checked_sub(ago.months()).unwrap());
+    let bills = months.flat_map(|on| plan.iter().map(move |&item| BillId { item, on }));
+    for bill in bills.take(closed) {
+        let said = BillAnswerRecord {
+            answer: BillAnswer {
+                bill,
+                said: BillSaid::PaidInFull,
+            },
+            by: SaidBy {
+                member: world.alice.member,
+                agent: None,
+            },
+            at: now,
+        };
+        tx.put_bill_answer(&said).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+async fn agent(world: &World) -> SecretToken {
+    let new = coffer_server::auth::NewToken {
+        name: TokenName::parse("claude").unwrap(),
+        scope: Scope::Admin,
+        lifetime: None,
+        grants: Vec::new(),
+        areas: coffer_server::testkit::unlimited_areas(Scope::Admin),
+    };
+    let check = coffer_server::auth::Check::AssumedForTests;
+    let tokens = &world.server.agent_tokens;
+    tokens.create(&world.alice, check, new).await.unwrap().1
+}
+
+/// How long `app` takes to do what `token` asks.
+async fn sent(
+    app: &axum::Router,
+    token: &SecretToken,
+    (method, uri): (Method, &str),
+    body: &Value,
+) -> Duration {
+    let bearer = format!("Bearer {}", token.expose_secret());
+    let request = Request::builder().method(method).uri(uri);
+    let request = request
+        .header(header::AUTHORIZATION, bearer)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let app = app.clone();
+    let started = Instant::now();
+    let response = app.oneshot(request).await.unwrap();
+    let took = started.elapsed();
+    assert!(response.status().is_success(), "{}", response.status());
+    took
+}
+
+/// A note right after a member wrote something, as then the bills are read again, and one after that;
+/// a purchase filed and a batch of 100 filed. None of them pays a bill.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn an_agents_writes_beside_bills_that_members_closed() {
+    for (closed, is_one_paused) in [
+        (0, false),
+        (50, false),
+        (50, true),
+        (500, false),
+        (500, true),
+    ] {
+        let world = world().await;
+        let checking = account(&world).await;
+        let bills = super::super::category(&world, "Bills").await;
+        let other = super::super::category(&world, "Other").await;
+        let plan = plan(&world, bills, ITEMS, false, date(2021, 11, 10)).await;
+        history_of(MONTHS, &world, checking.id, ITEMS, 20_000 / MONTHS + 1).await;
+        close(&world, &plan, closed).await;
+        if is_one_paused {
+            let pause = serde_json::from_value(json!({"active": false})).unwrap();
+            let paused = world
+                .ledger
+                .update_planned_item(&world.alice, plan[0], pause);
+            paused.await.unwrap();
+        }
+        let mut purchases = transactions(&world, checking.id).await;
+        purchases.retain(|one| one.raw_description.as_str().starts_with("SHOP"));
+        let bought = &purchases[purchases.len() - 101..];
+        let filed = |at: usize, one: &TransactionRecord| {
+            let category = if at.is_multiple_of(2) { other } else { bills };
+            json!([{"category": category, "minor_units": one.amount_minor}])
+        };
+        let token = agent(&world).await;
+        let app = world.server.app();
+        let one = format!("/api/v1/transactions/{}", bought[100].id);
+        let (mut notes, mut filings, mut batches) = (Vec::new(), Vec::new(), Vec::new());
+        let mut firsts = Vec::new();
+        for at in 0..TIMES {
+            let hers = serde_json::from_value(json!({"notes": format!("Shoes {at}")})).unwrap();
+            let hers = world
+                .ledger
+                .update_transaction(&world.alice, bought[0].id, hers);
+            hers.await.unwrap();
+            let note = json!({"notes": format!("A pair of socks {at}")});
+            firsts.push(sent(&app, &token, (Method::PATCH, &one), &note).await);
+            let note = json!({"notes": format!("Socks {at}")});
+            notes.push(sent(&app, &token, (Method::PATCH, &one), &note).await);
+            let file = json!({"splits": filed(at, &bought[100])});
+            filings.push(sent(&app, &token, (Method::PATCH, &one), &file).await);
+            let operations = bought[..100].iter();
+            let operations = operations
+                .map(|one| json!({"id": one.id, "patch": {"splits": filed(at, one)}}))
+                .collect::<Vec<_>>();
+            let batch = json!({"operations": operations});
+            let uri = "/api/v1/transactions/batch";
+            batches.push(sent(&app, &token, (Method::POST, uri), &batch).await);
+        }
+        println!(
+            "{closed} closed, one item paused {is_one_paused}: a note after a member's write {:.2?}, \
+             the next {:.2?}, one filed {:.2?}, 100 filed {:.2?}",
+            median(firsts),
+            median(notes),
+            median(filings),
+            median(batches)
+        );
+    }
+}

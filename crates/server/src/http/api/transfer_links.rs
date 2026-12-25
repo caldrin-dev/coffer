@@ -86,7 +86,10 @@ pub struct TransferLinkPath {
                                       `Idempotency-Key`.",
          body = TransferLinkView),
         (status = 409, description = "A transaction is already in a link, or a request with this \
-                                      `Idempotency-Key` is still in progress.",
+                                      `Idempotency-Key` is still in progress. Or \
+                                      `answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

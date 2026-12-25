@@ -11,7 +11,7 @@ use super::extract::{TypedJson, TypedPath};
 use super::openapi::tags;
 use crate::http::AppState;
 use crate::http::extract::ApiActor;
-use crate::http::problem::{CommonProblems, Problem};
+use crate::http::problem::{CommonProblems, Problem, ProblemBody};
 use crate::ledger::settings::{ForecastSettingsPatch, HouseholdSettings};
 use crate::ledger::thresholds::{ThresholdsInForce, ThresholdsPatch};
 
@@ -101,6 +101,10 @@ pub(super) async fn get(
     request_body = ForecastSettingsPatch,
     responses(
         (status = 200, description = "The settings as they now are.", body = HouseholdSettings),
+        (status = 409, description = "`answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]

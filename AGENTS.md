@@ -69,7 +69,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, and that an open one costs what is planned, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/whose.rs` whose word stands, the one place every write that a member's word can be in the way of asks, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
-  or deleted, `bills/stored.rs` the bills as the stored links and answers say, for whoever reads them (no calculation does before step 9 of the design), without coffer's own links to dates that are gone, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
+  or deleted, `bills/stored/whole.rs` whether the bills members closed stay paid over an agent's write, which `StoreTx::commit` asks (the store's `bills/whole.rs`), `bills/stored.rs` the bills as the stored links and answers say, for whoever reads them (no calculation does before step 9 of the design), without coffer's own links to dates that are gone, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
@@ -79,7 +79,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bill_items.rs`: what was said once of an item, that it ended or is paid outside; `bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
   answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, in
-  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through), the household settings (with the
+  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through and the items taken up again for the time being, to try out a matching), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
@@ -203,7 +203,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   what is audited of it; `transactions/view.rs` is a transaction as a
   caller is served it, with its revision, a digest of exactly that, and the one check of a revision a
   change expects), `review_count` (how many wait for a review, in the accounts
-  the actor reads), merging, un-merging and dismissing possible duplicates (`duplicates/asking_again.rs` says what an un-merge asks again, and its `carried.rs` alone what becomes of the questions that were open), `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two
+  the actor reads), merging, un-merging and dismissing possible duplicates (`duplicates/asking_again.rs` says what an un-merge asks again, and its `carried.rs` alone what becomes of the questions that were open), `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, `kept.rs` what both leave as an agent's change would open a bill that a member closed, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two
   transactions that are one movement of money); `unseen.rs` holds what a token with grants
   doesn't get of a transaction it can read: duplicate candidates and transfer links with a side in
   accounts it can't read and goal links it can't see); `fx` (the `RateProvider` interface,
@@ -399,7 +399,7 @@ a throwaway server and seed. What holds it together:
   them. What changes them is audited, and a rate an admin enters is (N16).
 - A write an actor asked for opens with `Store::begin_for(actor, now)`, never `Store::begin()`,
   which is the server's own work, nor `begin_ceremony()`, which is for enrolling, signing in and
-  signing out. `append_audit` refuses an actor the transaction didn't check, and
+  signing out. `Store::reserve_key` reserves an idempotency key, writes nothing else and looks at no bill. `append_audit` refuses an actor the transaction didn't check, and
   `tests/it/write_openings.rs` lists every other opening with its reason. Ask a provider for
   something only after `SyncService::asking_now`.
 - **Work that holds a transaction asks the database only through it**: never `self.store`, which

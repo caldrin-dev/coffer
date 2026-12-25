@@ -88,7 +88,8 @@ pub use bills::{
     BillMatcher, BillNameRecord, BillNameState, BillPauseRecord, BillPaymentRecord,
     BillPaymentScope, BillRecords, BillRefusalRecord, BillsTouched, BriefPayment, ItemBills,
     LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName,
-    SaidBy, WhyJudged,
+    SaidBy, TakenUpToTry, WhyJudged,
+    whole::{OpenedBills, WholeBill},
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use buyers::{AccountHolding, BuyerLinkRecord, BuyerNames, FoundBuyer, SeenBuyer, TakenBack};
@@ -187,6 +188,8 @@ pub struct Store {
     rebuild_claim: Arc<Path>,
     /// Who matches payments with bills before each commit.
     matcher: Matcher,
+    /// How the bills that members closed stood last, for the next write of an agent.
+    whole_bills: bills::whole::LastKnown,
     /// What rings after each commit that counted.
     bells: Bells,
 }
@@ -201,6 +204,9 @@ pub struct StoreTx {
     pub(crate) tx: OpenTx,
     writer: Writer,
     matcher: Matcher,
+    /// Set for an agent's transaction, while there are bills that members closed.
+    before_agent: Option<bills::whole::BeforeAgent>,
+    must_match_bills: bool,
     bells: Bells,
     /// What [`changes::rows_changed`] said when it began.
     changed_before: i64,
@@ -272,6 +278,7 @@ impl Store {
             write_line: WriteLine::new(),
             rebuild_claim: Path::new(&rebuild_claim).into(),
             matcher: Matcher::default(),
+            whole_bills: bills::whole::LastKnown::default(),
             bells: Bells::default(),
         })
     }

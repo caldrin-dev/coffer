@@ -209,7 +209,10 @@ pub(super) async fn get(
                                       becomes a budget or income in that month: unlink it first, \
                                       or make the change from next month. Or somebody answered for \
                                       a bill, paid or not, whose day another bill would take: \
-                                      choose another day, or make the change from next month.",
+                                      choose another day, or make the change from next month. Or \
+                                      `answered_by_member`: an agent's change would leave a bill \
+                                      unpaid that a member said was paid in full. Tell the \
+                                      member.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

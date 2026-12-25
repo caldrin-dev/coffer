@@ -37,7 +37,7 @@ use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
 use of_item::OfItem;
-use outcome::{ClosedByMembers, closes_none_for_less};
+use outcome::closes_none_for_less;
 use writer::Writer;
 
 /// The most that one request says.
@@ -242,7 +242,6 @@ impl Ledger {
         }
 
         let speaker = Speaker::of(actor);
-        let closed = ClosedByMembers::new(speaker, &stored);
         let found = (&stored, records);
         let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
         writer.write_payments(asked, &stored, today).await?;
@@ -277,7 +276,6 @@ impl Ledger {
             }
         }
         let (mut written, outcome) = writer.done(&asked.answers);
-        closed.check(&stored.bills)?;
         outcome.check(&stored.bills)?;
         let of_item = OfItem {
             tx: &mut tx,
@@ -294,7 +292,6 @@ impl Ledger {
             let (last, now) = stored.again(&mut tx, month).await?;
             before.get_or_insert(last);
             stored = now;
-            closed.check(&stored.bills)?;
             outcome.check(&stored.bills)?;
         }
         let Some(before) = before else {
@@ -335,7 +332,6 @@ impl Ledger {
         let (stored, records) = read(&mut tx, item, today, month).await?;
         let named = BTreeSet::from([on]);
         let speaker = Speaker::of(actor);
-        let closed = ClosedByMembers::new(speaker, &stored);
         let found = (&stored, records);
         let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
         writer.take_back(on).await?;
@@ -348,7 +344,6 @@ impl Ledger {
         audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
         tx.match_bills().await?;
         let (before, stored) = stored.again(&mut tx, month).await?;
-        closed.check(&stored.bills)?;
         closes_none_for_less(speaker, item, &before, &stored.bills)?;
         let shown = item_as_shown(&stored, item, &named, Some(&before))?;
         tx.commit().await?;
