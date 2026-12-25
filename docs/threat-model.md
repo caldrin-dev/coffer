@@ -187,7 +187,9 @@
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands, and a removal not saved after the provider disconnected is logged
-  with the connection's id. A long rule run stops at its next batch and keeps what is done; a
+  with the connection's id. A rule being run or taken back goes on when its client leaves, as a
+  connection being added does, at most 4 at once, and asks before each batch of 100 whether the
+  actor still may: ending the credential stops it at its next batch, and what is done stays. A
   sync already queued is the server's own work and goes on. What a request only reads isn't
   checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
   are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
@@ -246,6 +248,10 @@
   whose end isn't committed yet, to read what it could read a moment before: its writes are
   refused by `Store::begin_for`. The idle limit counts from the last use recorded, so a skipped
   one can only end a session earlier, never later.
+- **A secret shown once is made only when its page can be drawn.** All that the page needs is read
+  before an agent token, an invite or a re-enroll link is stored, so a failed read creates none.
+  *What remains:* an answer lost on its way leaves a live secret nobody saw. A token and an invite
+  are listed and can be revoked; a link works once and expires.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to

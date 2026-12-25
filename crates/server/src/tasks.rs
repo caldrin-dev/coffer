@@ -78,6 +78,11 @@ impl Outliving {
         self.closed.send_replace(true);
     }
 
+    /// Whether the places are closed, for work that can end early without harm.
+    pub(crate) fn is_closed(&self) -> bool {
+        *self.closed.borrow()
+    }
+
     /// Resolves once no work goes on. Call it when no request can start any.
     pub(crate) async fn finished(&self) {
         // Every place is free only when nobody works; they are given back at once.
@@ -109,7 +114,7 @@ impl Place {
             let _place = self;
             tracing::debug!(task, "goes on whether or not its request does");
             if let Err(result) = answer.send(run_apart(task, work).await) {
-                tracing::info!(task, "finished after its request went away");
+                tracing::info!(%task, "finished after its request went away");
                 unheard(result).await;
             }
         };

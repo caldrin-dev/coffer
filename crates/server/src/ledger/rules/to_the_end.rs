@@ -1,0 +1,57 @@
+//! Running a rule and taking back its work commit a batch at a time, so once begun they go on in
+//! a task of their own ([`crate::tasks::Outliving`]): a client that leaves doesn't stop them
+//! halfway (limits spec §5). The server lets the batch under way end before it stops, and starts
+//! no other.
+
+use coffer_domain::identity::Actor;
+
+use crate::ledger::{Ledger, LedgerError};
+use crate::tasks::Place;
+
+impl Ledger {
+    /// A place to run a rule or take back its work in, and `actor` as it stands once it came
+    /// free, since that may take seconds. Nothing is changed before it is given.
+    pub(super) async fn rule_place(&self, actor: &Actor) -> Result<(Place, Actor), LedgerError> {
+        let place = self.rule_work.place().await;
+        let place = place.ok_or(LedgerError::RulesBusy)?;
+        let actor = self.access.current(actor, self.clock.now()).await?;
+        Ok((place, actor))
+    }
+
+    /// Asked before each batch, whatever was done before.
+    pub(super) fn unless_stopping(&self) -> Result<(), LedgerError> {
+        if self.rule_work.is_closed() {
+            return Err(LedgerError::RuleCutShort);
+        }
+        Ok(())
+    }
+
+    /// Lets no rule start to run or be taken back any more, those that wait for a place
+    /// included, and ends those that go on at their next batch. The server calls it as soon as
+    /// it is told to stop.
+    pub(crate) fn close_rule_work(&self) {
+        self.rule_work.close();
+    }
+
+    /// Waits until no rule runs or is taken back. The server calls it once it answers no more
+    /// requests, before it stops.
+    pub(crate) async fn rule_work_settled(&self) {
+        self.rule_work.finished().await;
+    }
+}
+
+/// Performs `work`, called `task` in the log, to its end in `place`, and answers what it
+/// answers. Why it failed is logged when nobody waits for the answer any more.
+pub(super) async fn to_the_end<T: Send + 'static>(
+    place: Place,
+    task: &'static str,
+    work: impl Future<Output = Result<T, LedgerError>> + Send + 'static,
+) -> Result<T, LedgerError> {
+    let unheard = async move |result| {
+        if let Ok(Err(error)) = result {
+            tracing::warn!(task, ?error, "ended early after its request went away");
+        }
+    };
+    let ended = place.run(task, work, unheard).await;
+    ended.unwrap_or(Err(LedgerError::Internal("a rule's work panicked")))
+}

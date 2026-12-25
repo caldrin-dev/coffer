@@ -8445,7 +8445,7 @@
           "rules"
         ],
         "summary": "Runs a rule by hand.",
-        "description": "Runs the rule over the transactions already held, filling only what nobody has set, in short batches, each audited with its count. It never marks anything reviewed. Safe to repeat: what is filled isn't filled again, and if the call is cut short what it did stays, so calling again carries on. Needs `write`, and write on the accounts the rule is for.",
+        "description": "Runs the rule over the transactions already held, filling only what nobody has set, in short batches, each audited with its count. It never marks anything reviewed. It goes on to its end if you leave before the answer. Safe to repeat: what is filled isn't filled again, and if the server stops partway what it did stays, so calling again carries on. Needs `write`, and write on the accounts the rule is for.",
         "operationId": "applyRule",
         "parameters": [
           {
@@ -8531,6 +8531,16 @@
           },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: with `outcome` `not_started`, too many rules are being run or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8672,7 +8682,7 @@
           "rules"
         ],
         "summary": "Takes back what a rule filled.",
-        "description": "Takes back what the rule filled and nobody has changed since, in short batches, each audited with its count. Each field becomes empty and open again, as if no rule had run, so a corrected rule can fill it, which clearing it by hand would prevent. A reviewed transaction is left for a person. List what it would touch with `GET /api/v1/transactions?rule=`. It doesn't change the rule: turn it off or correct it first, or it files new arrivals again. Needs `write`, and write on the rule's account, or on every account for a rule without one. A rule since deleted needs write on every account.",
+        "description": "Takes back what the rule filled and nobody has changed since, in short batches, each audited with its count. Each field becomes empty and open again, as if no rule had run, so a corrected rule can fill it, which clearing it by hand would prevent. A reviewed transaction is left for a person. List what it would touch with `GET /api/v1/transactions?rule=`. It doesn't change the rule: turn it off or correct it first, or it files new arrivals again. It goes on to its end if you leave before the answer, and calling again carries on where the server stopped it. Needs `write`, and write on the rule's account, or on every account for a rule without one. A rule since deleted needs write on every account.",
         "operationId": "undoRule",
         "parameters": [
           {
@@ -8758,6 +8768,16 @@
           },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: with `outcome` `not_started`, too many rules are being run or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
             "content": {
               "application/problem+json": {
                 "schema": {

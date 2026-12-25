@@ -1,7 +1,7 @@
 //! What a failed request says of the change it asked for (limits spec §5): `unknown` when the
 //! server failed at a change, nothing at all for a read or an ordinary refusal. Where
 //! `not_started` is said, the test that it left nothing behind stands beside what is refused:
-//! the queue for a connection's place, the sync limits and a late body.
+//! the queue for a connection's place, the sync limits, a late body and a rule's run.
 
 #![expect(
     clippy::unwrap_used,
@@ -23,6 +23,7 @@ use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
 use coffer_server::secrets::SecretToken;
 use coffer_server::testkit::browser::{Browser, with_admin};
 use coffer_server::testkit::{TEST_PUBLIC_URL, TestServer, session_of, unlimited_areas};
+use coffer_store::{AuditFilter, PageRequest};
 use http_body_util::BodyExt as _;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
@@ -116,6 +117,18 @@ impl World {
             .body(Body::from(body.to_string()))
             .unwrap();
         answer(router(self.server.app_state()), request).await
+    }
+
+    /// How many audit entries say `action`.
+    async fn audited(&self, action: &str) -> usize {
+        let page = PageRequest {
+            after: None,
+            limit: 200,
+        };
+        let every = AuditFilter::default();
+        let entries = self.server.store.list_audit(&every, &page).await;
+        let entries = entries.unwrap().items;
+        entries.iter().filter(|one| one.action == action).count()
     }
 }
 
@@ -251,4 +264,78 @@ async fn a_panic_during_a_change_says_the_change_may_stand() {
     let page = page.as_str().unwrap();
     assert!(page.contains("Please try again"));
     assert!(!page.contains(IN_WORDS));
+}
+
+/// Its secret could only be shown on a page that can't be drawn, so it isn't made.
+#[tokio::test]
+async fn a_token_is_not_created_when_its_page_cannot_be_drawn() {
+    let mut world = world().await;
+    let csrf = world.browser.get("/account").await.csrf();
+    world.unreadable_account().await;
+    let before = world.audited("token.create").await;
+
+    let fields = [("csrf", &*csrf), ("name", "lost"), ("scope", "read")];
+    let refused = world.browser.submit("/account/tokens", &fields).await;
+
+    assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(refused.body.contains(IN_WORDS), "the error page says so");
+    let tokens = world.server.agent_tokens.list_own(&world.alice).await;
+    assert_eq!(tokens.unwrap().len(), 1, "the one the test began with");
+    assert_eq!(world.audited("token.create").await, before);
+}
+
+#[tokio::test]
+async fn a_re_enroll_link_is_not_created_when_its_page_cannot_be_drawn() {
+    let mut world = world().await;
+    let csrf = world.browser.get("/account").await.csrf();
+    world.unreadable_account().await;
+
+    let path = format!("/admin/members/{}/reenroll", world.alice.member);
+    let refused = world.browser.submit(&path, &[("csrf", &csrf)]).await;
+
+    assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
+    let invites = world.server.identity.list_pending_invites(&world.alice);
+    assert_eq!(invites.await.unwrap().len(), 0);
+    assert_eq!(world.audited("invite.create").await, 0);
+}
+
+#[tokio::test]
+async fn an_invite_is_not_created_when_its_page_cannot_be_drawn() {
+    let mut world = world().await;
+    let csrf = world.browser.get("/account").await.csrf();
+    let fields = [
+        ("csrf", &*csrf),
+        ("role", "member"),
+        ("display_name", "Bob"),
+    ];
+    let made = world.browser.submit("/admin/invites", &fields).await;
+    assert_eq!(made.status, StatusCode::OK);
+    assert!(made.body.contains("id=\"new-link\""));
+    assert!(made.body.contains("(Bob)"), "listed beside its link");
+    let before = world.audited("invite.create").await;
+    world.server.corrupt_invite_roles().await;
+
+    let refused = world.browser.submit("/admin/invites", &fields).await;
+
+    assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(world.audited("invite.create").await, before);
+}
+
+#[tokio::test]
+async fn a_new_token_is_listed_on_the_page_that_shows_its_secret() {
+    let mut world = world().await;
+    let csrf = world.browser.get("/account").await.csrf();
+    let fields = [("csrf", &*csrf), ("name", "fresh"), ("scope", "read")];
+    let made = world.browser.submit("/account/tokens", &fields).await;
+    assert_eq!(made.status, StatusCode::OK);
+    assert!(made.body.contains("id=\"new-token\""));
+    let listed = made.body.matches("item-title\">fresh<").count();
+    assert_eq!(listed, 1);
+    let list = world.browser.get("/account").await;
+    let revoke = |body: &str| body.matches("/revoke\"").count();
+    assert_eq!(
+        revoke(&made.body),
+        revoke(&list.body),
+        "as a reload lists it"
+    );
 }

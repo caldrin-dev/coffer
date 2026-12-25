@@ -464,6 +464,22 @@ impl TestServer {
             .expect("write an unchecked account name");
     }
 
+    /// Stores a role the schema would refuse (`owner`) in every new member's invite, as a
+    /// database edited with constraint checks off could hold, so listing the invites fails.
+    ///
+    /// # Panics
+    ///
+    /// If the write fails.
+    pub async fn corrupt_invite_roles(&self) {
+        self.store
+            .execute_unchecked_for_tests(
+                "UPDATE invites SET role = 'owner' WHERE kind = ?",
+                "new_member",
+            )
+            .await
+            .expect("write an unchecked role");
+    }
+
     /// Stores a colour scheme the schema would refuse (`purple`) for
     /// `member`, as a database edited with constraint checks off could hold.
     ///

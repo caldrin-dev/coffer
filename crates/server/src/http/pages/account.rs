@@ -19,7 +19,7 @@ use coffer_domain::policy::{
     AccountLevel, Action, EVERYTHING, TokenAreas, TokenGrant, authorize, grant_ceiling,
     validate_grants,
 };
-use coffer_store::{AgentTokenRecord, PasskeyRecord};
+use coffer_store::{AgentTokenRecord, AppSessionRecord, PasskeyRecord};
 use jiff::{SignedDuration, Timestamp};
 use maud::{Markup, html};
 use secrecy::ExposeSecret as _;
@@ -39,7 +39,7 @@ use crate::http::AppState;
 use crate::http::problem::Problem;
 use crate::ledger::accounts::AccountView;
 use crate::secrets::SecretToken;
-use crate::themes::{self, THEMES, Theme};
+use crate::themes::{self, Look, THEMES, Theme};
 
 /// Longest token lifetime the form accepts.
 const MAX_EXPIRY_DAYS: u32 = 3650;
@@ -93,7 +93,10 @@ async fn account(
     State(state): State<AppState>,
     session: PageSession,
 ) -> Result<Response, PageError> {
-    Ok(render(&state, &session, None).await?.into_response())
+    let shown = AccountPage::read(&state, &session).await?;
+    Ok(shown
+        .draw(&session, state.clock.now(), None)
+        .into_response())
 }
 
 /// A token just created, whose secret is shown on the response that
@@ -103,82 +106,103 @@ struct Created {
     secret: SecretToken,
 }
 
-async fn render(
-    state: &AppState,
-    session: &PageSession,
-    created: Option<Created>,
-) -> Result<Markup, PageError> {
-    let actor = session.actor();
-    authorize(&actor, Action::ManageOwnCredentials).map_err(AuthError::from)?;
-    let viewer = viewer(state, session).await;
-    let look = session.look(state).await;
-    let passkeys = state
-        .store
-        .list_passkeys(actor.member)
-        .await
-        .map_err(AuthError::from)?;
-    let mut tokens = Vec::new();
-    for token in state.agent_tokens.list_own(&actor).await? {
-        let grants = state
-            .store
-            .token_grants(token.id)
-            .await
-            .map_err(AuthError::from)?;
-        tokens.push((token, grants));
-    }
-    let accounts = state
-        .ledger
-        .list_accounts(&actor, true)
-        .await
-        .map_err(|err| PageError(err.into()))?;
-    let household = state.appearance.household_theme().await;
-    let now = state.clock.now();
-    let csrf = &viewer.csrf;
-    let content = html! {
-        h1 { "Account" }
-        @if let Some(created) = &created {
-            (once(
-                &format!("Token \"{}\" created.", created.name),
-                "new-token",
-                created.secret.expose_secret(),
-            ))
+/// All that the account page is drawn from. Read apart from drawing it, which can't fail, so
+/// that a token is created only once the page that shows its secret can be drawn.
+struct AccountPage {
+    viewer: Viewer,
+    look: Look,
+    passkeys: Vec<PasskeyRecord>,
+    apps: Vec<AppSessionRecord>,
+    /// The member's tokens with their grants, oldest first.
+    tokens: Vec<(AgentTokenRecord, Vec<TokenGrant>)>,
+    accounts: Vec<AccountView>,
+    household: &'static Theme,
+}
+
+impl AccountPage {
+    async fn read(state: &AppState, session: &PageSession) -> Result<Self, PageError> {
+        let actor = session.actor();
+        authorize(&actor, Action::ManageOwnCredentials).map_err(AuthError::from)?;
+        let passkeys = state.store.list_passkeys(actor.member).await;
+        let mut tokens = Vec::new();
+        for token in state.agent_tokens.list_own(&actor).await? {
+            let grants = state.store.token_grants(token.id).await;
+            tokens.push((token, grants.map_err(AuthError::from)?));
         }
-        p #result role="status" {}
+        let accounts = state.ledger.list_accounts(&actor, true).await;
+        Ok(Self {
+            viewer: viewer(state, session).await,
+            look: session.look(state).await,
+            passkeys: passkeys.map_err(AuthError::from)?,
+            apps: state.identity.apps().list_own(&actor).await?,
+            tokens,
+            accounts: accounts.map_err(|err| PageError(err.into()))?,
+            household: state.appearance.household_theme().await,
+        })
+    }
 
-        (passkeys_card(&passkeys, actor.role == Role::Admin, csrf))
-        (apps::card(&state.identity.apps().list_own(&actor).await?, csrf))
-        (appearance_card(session, household, csrf))
+    fn draw(&self, session: &PageSession, now: Timestamp, created: Option<&Created>) -> Markup {
+        let content = self.content(session, now, created);
+        let frame = Frame {
+            look: self.look,
+            viewer: Some(&self.viewer),
+            current: Some(Nav::More),
+            narrow: false,
+        };
+        page(&frame, "Account", &content)
+    }
 
-        section.card {
-            h2 { "Agent tokens" }
-            @if tokens.is_empty() {
-                (empty_state(look, "No agent tokens yet. Create one below to let an agent use coffer on your behalf."))
-            } @else {
-                ul.items {
-                    @for (token, grants) in &tokens {
-                        (token_item(token, now, csrf, &format!("/account/tokens/{}/revoke", token.id), &html! {
-                            code { (token.prefix) "…" }
-                            " · Expires "
-                            (token.expires_at.map_or_else(|| "never".to_owned(), |at| at.to_string()))
-                            " · " (grants_summary(grants, &accounts))
-                            " · " (areas_summary(token))
-                        }, &html! {
-                            (grants_editor(token, grants, &accounts, now, csrf, Back::Account))
-                            (areas_editor(token, now, csrf, Back::Account))
-                        }))
+    fn content(&self, session: &PageSession, now: Timestamp, created: Option<&Created>) -> Markup {
+        let Self {
+            viewer,
+            look,
+            passkeys,
+            apps,
+            tokens,
+            accounts,
+            household,
+        } = self;
+        let role = session.actor().role;
+        let csrf = &viewer.csrf;
+        html! {
+            h1 { "Account" }
+            @if let Some(created) = created {
+                (once(
+                    &format!("Token \"{}\" created.", created.name),
+                    "new-token",
+                    created.secret.expose_secret(),
+                ))
+            }
+            p #result role="status" {}
+
+            (passkeys_card(passkeys, role == Role::Admin, csrf))
+            (apps::card(apps, csrf))
+            (appearance_card(session, household, csrf))
+
+            section.card {
+                h2 { "Agent tokens" }
+                @if tokens.is_empty() {
+                    (empty_state(*look, "No agent tokens yet. Create one below to let an agent use coffer on your behalf."))
+                } @else {
+                    ul.items {
+                        @for (token, grants) in tokens {
+                            (token_item(token, now, csrf, &format!("/account/tokens/{}/revoke", token.id), &html! {
+                                code { (token.prefix) "…" }
+                                " · Expires "
+                                (token.expires_at.map_or_else(|| "never".to_owned(), |at| at.to_string()))
+                                " · " (grants_summary(grants, accounts))
+                                " · " (areas_summary(token))
+                            }, &html! {
+                                (grants_editor(token, grants, accounts, now, csrf, Back::Account))
+                                (areas_editor(token, now, csrf, Back::Account))
+                            }))
+                        }
                     }
                 }
+                (new_token_form(role_ceiling(role), accounts, csrf))
             }
-            (new_token_form(role_ceiling(actor.role), &accounts, csrf))
         }
-    };
-    let frame = Frame {
-        look,
-        viewer: Some(&viewer),
-        current: Some(Nav::More),
-        narrow: false,
-    };
-    Ok(page(&frame, "Account", &content))
+    }
 }
 
 fn new_token_form(ceiling: Scope, accounts: &[AccountView], csrf: &str) -> Markup {
@@ -490,13 +514,17 @@ async fn create_token(
         Step::Asked(answer) => return Ok(answer),
         Step::Act(check) => check,
     };
+    // Before the token exists: nothing after may fail, or nobody would see its secret.
+    let mut shown = AccountPage::read(&state, &session).await?;
+    let grants = new.grants.clone();
     let (record, secret) = state.agent_tokens.create(&actor, check, new).await?;
     let created = Created {
         name: record.name.to_string(),
         secret,
     };
-    Ok(render(&state, &session, Some(created))
-        .await?
+    shown.tokens.push((record, grants));
+    Ok(shown
+        .draw(&session, state.clock.now(), Some(&created))
         .into_response())
 }
 

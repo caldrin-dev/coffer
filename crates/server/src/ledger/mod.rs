@@ -56,7 +56,8 @@ use crate::auth::{AccessResolver, AuthError, denied_message};
 use crate::config::FxProviderKind;
 use crate::household_time::HouseholdTime;
 use crate::http::idempotency::IdempotencySlot;
-use crate::http::problem::{Problem, ProblemCode};
+use crate::http::problem::{Outcome, Problem, ProblemCode};
+use crate::tasks::Outliving;
 
 /// The ledger service.
 pub struct Ledger {
@@ -67,6 +68,8 @@ pub struct Ledger {
     time: HouseholdTime,
     /// Whether this server fetches rates at all, which is why one may be missing.
     rate_provider_configured: bool,
+    /// Where rules run and are taken back, whoever still waits for the answer.
+    rule_work: Outliving,
 }
 
 impl std::fmt::Debug for Ledger {
@@ -94,6 +97,7 @@ impl Ledger {
             clock,
             access,
             rate_provider_configured: fx_provider != FxProviderKind::Off,
+            rule_work: Outliving::default(),
         }
     }
 
@@ -265,6 +269,16 @@ pub enum LedgerError {
          it says now, and send the revision it has then"
     )]
     ChangedSince(TransactionId),
+    /// No place came free to run a rule or take back its work in, or the server is stopping.
+    /// Nothing was started, so the same request can be sent again.
+    #[error("Nothing was done: coffer is running other rules or stopping. Try again shortly.")]
+    RulesBusy,
+    /// The server is stopping, so a rule's run or its taking back ended between two batches.
+    #[error(
+        "coffer is stopping, so this ended before it was through. What it did stays. Send it \
+         again to carry on."
+    )]
+    RuleCutShort,
     /// Resolving the actor's access failed.
     #[error(transparent)]
     Auth(AuthError),
@@ -323,6 +337,9 @@ impl From<AuthError> for LedgerError {
     }
 }
 
+/// The `Retry-After` of [`LedgerError::RulesBusy`].
+const RULES_RETRY_SECONDS: u32 = 10;
+
 /// What is odd about a manual rate, both numbers said.
 fn unusual_rate_words(entered: FxRate, unusual: UnusualEntry) -> String {
     let RateObservation { on, rate } = unusual.published();
@@ -367,6 +384,22 @@ impl From<LedgerError> for Problem {
                 Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
                     .with_detail(message)
             }
+            LedgerError::RulesBusy => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ProblemCode::Busy,
+                "Too many rules are running",
+            )
+            .with_detail(message)
+            .with_retry_after(RULES_RETRY_SECONDS)
+            // The place comes before the first batch.
+            .with_outcome(Outcome::NotStarted),
+            LedgerError::RuleCutShort => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ProblemCode::Busy,
+                "coffer is stopping",
+            )
+            .with_detail(message)
+            .with_outcome(Outcome::Unknown),
             LedgerError::Auth(auth) => Self::from(auth),
             // The status and code of the failure, its detail prefixed with the operation's
             // index. The transaction's id is only in a `ChangedSince`, whose caller may write

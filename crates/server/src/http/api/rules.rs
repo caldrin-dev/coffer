@@ -226,13 +226,19 @@ pub(super) async fn dry_run(
     tag = tags::RULES,
     description = "Runs the rule over the transactions already held, filling only what nobody \
                    has set, in short batches, each audited with its count. It never marks \
-                   anything reviewed. Safe to repeat: what is filled isn't filled again, and if \
-                   the call is cut short what it did stays, so calling again carries on. Needs \
+                   anything reviewed. It goes on to its end if you leave before the answer. Safe \
+                   to repeat: what is filled isn't filled again, and if the server stops partway \
+                   what it did stays, so calling again carries on. Needs \
                    `write`, and write on the accounts the rule is for.",
     security(("bearer" = [])),
     params(RulePath),
     responses(
         (status = 200, description = "What it changed.", body = RuleApplied),
+        (status = 503, description = "`busy`: with `outcome` `not_started`, too many rules are \
+                                      being run or the server is stopping, and nothing was done: \
+                                      send it again after `Retry-After`. With `unknown`, the \
+                                      server stopped it partway: send it again to carry on.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]
@@ -255,13 +261,19 @@ pub(super) async fn apply(
                    again, as if no rule had run, so a corrected rule can fill it, which clearing \
                    it by hand would prevent. A reviewed transaction is left for a person. List \
                    what it would touch with `GET /api/v1/transactions?rule=`. It doesn't change \
-                   the rule: turn it off or correct it first, or it files new arrivals again. \
-                   Needs `write`, and write on the rule's account, or on every account for a rule \
+                   the rule: turn it off or correct it first, or it files new arrivals again. It \
+                   goes on to its end if you leave before the answer, and calling again carries \
+                   on where the server stopped it. Needs `write`, and write on the rule's account, or on every account for a rule \
                    without one. A rule since deleted needs write on every account.",
     security(("bearer" = [])),
     params(RulePath),
     responses(
         (status = 200, description = "What it took back.", body = RuleUndone),
+        (status = 503, description = "`busy`: with `outcome` `not_started`, too many rules are \
+                                      being run or the server is stopping, and nothing was done: \
+                                      send it again after `Retry-After`. With `unknown`, the \
+                                      server stopped it partway: send it again to carry on.",
+         body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),
 )]

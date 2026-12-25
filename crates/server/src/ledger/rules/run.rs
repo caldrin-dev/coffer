@@ -1,6 +1,7 @@
 //! Trying a rule on the transactions already held, and running one by hand in short
 //! batches.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges};
@@ -16,6 +17,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::to_the_end::to_the_end;
 use crate::canonical::fill_from_rules;
 use crate::ledger::transactions::attribution;
 use crate::ledger::{Ledger, LedgerError, audit};
@@ -227,24 +229,56 @@ impl Ledger {
     /// is audited, and running it again carries on. Each batch asks again whether the
     /// actor may, so revoking a token or a grant stops a run at its next batch.
     ///
+    /// Once it has a place it goes on if the caller is dropped.
+    ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] for an unknown rule or one `actor` may not see;
     /// [`LedgerError::Denied`] without the right to change it, or on losing it;
-    /// [`LedgerError::Auth`] when the actor stops holding; storage failures.
-    pub async fn apply_rule(&self, actor: &Actor, id: RuleId) -> Result<RuleApplied, LedgerError> {
+    /// [`LedgerError::Auth`] when the actor stops holding; [`LedgerError::RulesBusy`] with
+    /// nothing done; [`LedgerError::RuleCutShort`] when the server stops; storage failures.
+    pub async fn apply_rule(
+        self: &Arc<Self>,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<RuleApplied, LedgerError> {
+        self.account_to_run_on(actor, id).await?;
+        let (place, actor) = self.rule_place(actor).await?;
+        let account = self.account_to_run_on(&actor, id).await?;
+        let ledger = Arc::clone(self);
+        let running = async move { ledger.run_rule(&actor, id, account).await };
+        to_the_end(place, "running a rule", running).await
+    }
+
+    /// The account rule `id` is for, if it has one, once `actor` may run it. Asked before
+    /// waiting for a place and again after.
+    async fn account_to_run_on(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<Option<AccountId>, LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
-        let current = self.store.get_rule(id).await?;
-        if !rule_visible(&access, current.rule.account) {
+        let account = self.store.get_rule(id).await?.rule.account;
+        if !rule_visible(&access, account) {
             return Err(LedgerError::NotFound);
         }
-        authorize_rule_change(actor, &access, current.rule.account)?;
+        authorize_rule_change(actor, &access, account)?;
+        Ok(account)
+    }
+
+    /// What [`Self::apply_rule`] does in its place.
+    async fn run_rule(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+        account: Option<AccountId>,
+    ) -> Result<RuleApplied, LedgerError> {
         let scope = AccountScope::All;
-        let account = current.rule.account;
         let mut result = RuleApplied::default();
         let mut after = None;
         loop {
+            self.unless_stopping()?;
             let page = self
                 .store
                 .transactions_with_open_fields(&scope, account, after, READ_PAGE)
@@ -266,6 +300,7 @@ impl Ledger {
                 }
             }
             for batch in filling.chunks(WRITE_BATCH) {
+                self.unless_stopping()?;
                 let done = self.fill_rule_batch(actor, id, batch).await?;
                 result.changed += done.changed;
                 result.categorized += done.categorized;
