@@ -21,7 +21,8 @@ use crate::{StoreError, StoreTx};
 /// payment counts notes that payment, or every item when it does so to a whole account, and a link
 /// that is made or given to another payment notes its item (migration 0052). Only the day isn't
 /// written anywhere. It goes back with the household's zone, so payments of a day to come are looked
-/// at whatever is noted.
+/// at whatever is noted. The `CROSS JOIN` has SQLite start from the notes: left to choose, it reads
+/// every link to find the few of a noted item.
 const LEFT_OUT: &str = concat!(
     "SELECT * FROM (SELECT l.*, l.transaction_id AS id, (",
     "t.pending = 0 AND t.flag_source_removed = 0 AND t.flag_possible_duplicate = 0 \
@@ -37,7 +38,7 @@ const LEFT_OUT: &str = concat!(
      SELECT transaction_id FROM bill_payments WHERE left_out = 1 \
      UNION ALL SELECT transaction_id FROM bills_to_match WHERE transaction_id NOTNULL \
      UNION ALL SELECT linked.transaction_id FROM bills_to_match noted \
-     JOIN bill_payments linked ON linked.item_id = noted.item_id \
+     CROSS JOIN bill_payments linked ON linked.item_id = noted.item_id \
      UNION ALL SELECT id FROM transactions WHERE posted_on > ?1)) \
      WHERE counts = 0 OR left_out = 1"
 );

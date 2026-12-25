@@ -259,6 +259,20 @@ async fn a_members_link_stays_when_its_payment_counts_again() {
     assert_eq!(home.rent.paying().await, both);
 }
 
+/// A member may say what a payment that coffer left out was for: the link is theirs from then on.
+#[tokio::test]
+async fn a_member_links_a_payment_that_is_left_out() {
+    let home = Paid::new(true).await;
+    let first = home.pay_jointly(6, USD_10).await;
+    home.moved(first, USD_10).await;
+
+    home.rent
+        .link_by_hand(first, date(2026, 11, 5), USD_10)
+        .await;
+
+    assert_eq!(home.rent.links().await, one("2026-11-05", USD_10, "member"));
+}
+
 /// Rent every 5 days from the 5th. The payment of the 6th is free again, and is that of the 10th.
 #[tokio::test]
 async fn a_payment_whose_link_went_is_matched_like_any_other() {
@@ -279,6 +293,42 @@ async fn a_payment_whose_link_went_is_matched_like_any_other() {
     assert_eq!(home.rent.paying().await, expected);
     let actions = home.actions(first).await;
     assert_eq!(actions, ["bill.link", "bill.unlink", "bill.link"]);
+}
+
+/// The biller of "purchase" also sells other things, so that name links about a whole bill only.
+/// The bank's record of the first payment has another name of the item, which links any part of it,
+/// and so decides: also once the payment is free again, and pays part of the bill of the 10th.
+#[tokio::test]
+async fn a_payment_whose_link_went_is_matched_by_what_its_record_says_too() {
+    let home = Paid::new(false).await;
+    let rent = &home.rent;
+    let often = json!({"type": "recurring", "every": 5, "unit": "days",
+                       "anchor_on": "2026-11-05"});
+    rent.change(&json!({"schedule": often})).await;
+    let mut tx = rent.world.server.store.begin().await.unwrap();
+    for (words, sells_more) in [("purchase", true), ("landlord", false)] {
+        let name = BillNameRecord {
+            name: BillName::new(words, sells_more).unwrap(),
+            ..rent.name()
+        };
+        tx.put_bill_name(&name).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let first = home.pay_jointly(6, 400).await;
+    let text = "UPDATE transactions SET raw_description = 'Landlord' WHERE id = ?";
+    rent.plant(text, &first.to_string()).await;
+    rent.keeps_record(first).await;
+    let text = "UPDATE transactions SET raw_description = 'Purchase' WHERE id = ?";
+    rent.plant(text, &first.to_string()).await;
+    let transfer = home.moved(first, 400).await;
+    let second = rent.pay("2026-11-07", USD_10).await;
+    assert_eq!(rent.paying().await, november(&[first, second]));
+
+    home.end_transfers(&[transfer]).await;
+
+    let mut expected = november(&[second]);
+    expected.push(("2026-11-10".to_owned(), first));
+    assert_eq!(rent.paying().await, expected);
 }
 
 /// A part goes where the others pay the bill without it, and no link does where they don't.
@@ -437,6 +487,11 @@ async fn a_payment_that_cannot_be_read_takes_no_link_from_another() {
     home.rent.plant(mended, &text).await;
     let judged = "UPDATE bill_payments SET judge_again = 0 WHERE transaction_id = ?";
     home.rent.plant(judged, &text).await;
+    // That update noted the item, and so every payment of it. Only the mended one is noted when a
+    // payment can be read again, and the one that was left out must be asked about all the same.
+    let noted = "DELETE FROM bills_to_match WHERE item_id = ?";
+    let item = home.rent.item.as_str().unwrap();
+    home.rent.plant(noted, item).await;
     home.look_again().await;
     assert_eq!(home.rent.paying().await, november(&[second]), "mended");
 }
