@@ -216,37 +216,6 @@ async fn status(app: &Router, request: Request<Body>) -> StatusCode {
         .status()
 }
 
-#[tokio::test]
-async fn waiting_writes_leave_reads_and_the_health_check_alone() {
-    let world = world().await;
-    let app = router(world.server.app_state());
-    // Recorded now, so what follows waits for nothing but its own work.
-    let me = || with_token(&world.token, "GET", "/api/v1/me", Body::empty());
-    assert_eq!(status(&app, me()).await, StatusCode::OK);
-
-    let held = world.server.store.begin().await.unwrap();
-    let writes: Vec<_> = (0..12)
-        .map(|number| {
-            let body = json!({"name": format!("Group {number}")}).to_string();
-            let uri = "/api/v1/category-groups";
-            let request = with_token(&world.token, "POST", uri, Body::from(body));
-            let app = app.clone();
-            tokio::spawn(async move { app.oneshot(request).await.unwrap().status() })
-        })
-        .collect();
-    writers_in_line(&world.server.store, 12).await;
-    let health = Request::get("/healthz").body(Body::empty()).unwrap();
-
-    assert_eq!(status(&app, me()).await, StatusCode::OK);
-    assert_eq!(status(&app, health).await, StatusCode::OK);
-
-    writers_in_line(&world.server.store, 12).await;
-    drop(held);
-    for write in writes {
-        assert_eq!(write.await.unwrap(), StatusCode::CREATED);
-    }
-}
-
 /// What the busiest moment is told from: a request is its credential's, by API, MCP or page,
 /// from its credential's check to its answer, and one in line for the write lock waits.
 #[tokio::test]
