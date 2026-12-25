@@ -7,11 +7,10 @@ mod emergency_fund;
 mod forecast_settings;
 mod manual_rates;
 
-use axum::Router;
+use crate::http::routes::{Class, Routes, get, post};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
 use coffer_domain::identity::ThemeName;
 use coffer_domain::money::Currency;
 use coffer_domain::policy::{Action, authorize};
@@ -33,11 +32,14 @@ const HOUSEHOLD: &str = "/admin/household";
 const DISPLAY_CURRENCY: &str = "/admin/household/display-currency";
 const TIME_ZONE: &str = "/admin/household/timezone";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(HOUSEHOLD, get(household).post(set_theme))
-        .route(DISPLAY_CURRENCY, post(set_display_currency))
-        .route(TIME_ZONE, post(set_time_zone))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            HOUSEHOLD,
+            get(Class::Read, household).post(Class::Write, set_theme),
+        )
+        .route(DISPLAY_CURRENCY, post(Class::Write, set_display_currency))
+        .route(TIME_ZONE, post(Class::Write, set_time_zone))
         .merge(emergency_fund::routes())
         .merge(forecast_settings::routes())
         .merge(manual_rates::routes())

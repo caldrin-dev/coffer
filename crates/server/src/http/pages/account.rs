@@ -6,11 +6,11 @@ pub(super) mod passkey_check;
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
 
+use crate::http::routes::{Class, Routes, get, post};
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use coffer_domain::identity::{
     Actor, ColorScheme, Role, Scope, ThemeName, TokenName, role_ceiling,
 };
@@ -44,16 +44,22 @@ use crate::themes::{self, Look, THEMES, Theme};
 /// Longest token lifetime the form accepts.
 const MAX_EXPIRY_DAYS: u32 = 3650;
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
+pub fn routes() -> Routes {
+    Routes::new()
         .merge(apps::routes())
-        .route("/account", get(account))
-        .route("/account/appearance", post(set_appearance))
-        .route("/account/passkeys/{id}/remove", post(remove_passkey))
-        .route("/account/tokens", post(create_token))
-        .route("/account/tokens/{id}/revoke", post(revoke_token))
-        .route("/auth/passkeys/begin", post(begin_passkey))
-        .route("/auth/passkeys/finish", post(finish_passkey))
+        .route("/account", get(Class::Read, account))
+        .route("/account/appearance", post(Class::Write, set_appearance))
+        .route(
+            "/account/passkeys/{id}/remove",
+            post(Class::Write, remove_passkey),
+        )
+        .route("/account/tokens", post(Class::Write, create_token))
+        .route(
+            "/account/tokens/{id}/revoke",
+            post(Class::Write, revoke_token),
+        )
+        .route("/auth/passkeys/begin", post(Class::Write, begin_passkey))
+        .route("/auth/passkeys/finish", post(Class::Write, finish_passkey))
 }
 
 /// The navigation bar's data for the signed-in member.

@@ -109,8 +109,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   sessions, agent tokens, and in `checks.rs` the passkey asked for again before what outlives
   a session (`checks/allowed.rs` is the one place that says what such a change is refused for,
   before the prompt and again when it is made), with `credentials.rs`, how a stored passkey is read and marked used; the pages
-  carry that check through `pages/account/passkey_check.rs`); `http` (router, request
-  extractors, problem bodies, `outcome.rs`, what a failed request says became of its change
+  carry that check through `pages/account/passkey_check.rs`); `http` (router, `routes.rs` with each route's
+  class, request extractors, problem bodies, `outcome.rs`, what a failed request says became of its change
   (`not_started` only by name, `unknown` on every other 5xx of a write), idempotency keys, `late_body.rs`, the time a request's body has to
   arrive, `api/` JSON v1 (`transactions/compact.rs`, the short
   `view` of a page of transactions and of a batch, the default of the tools) and, in `api/mcp/`, its tools over
@@ -402,6 +402,12 @@ a throwaway server and seed. What holds it together:
   provider text passes through `sanitize_provider_message` before it is
   stored or shown. Provider credentials exist in clear only in memory, and
   never in the database, a log, an error, the audit log or a response.
+- Every route says its class, what kind of request it takes (`http/routes.rs`, the request
+  limits design §7): pages with `get` and `post` there, one class for each method, the API with
+  one `op` for each operation; a tool has its operation's. A clippy lint (`clippy.toml`,
+  denied in `lib.rs`) refuses axum's own route functions, and `tests/it/classes.rs` names every
+  route under its class: a new one is added there and, if it isn't a plain GET or change, to
+  the design's table.
 - API routes are added only through `ApiRouter::op` (`http/api/router.rs`)
   with a `#[utoipa::path]`; the application router merges nothing else under
   `/api`. Request, query, path and response types derive `ToSchema` or

@@ -34,6 +34,9 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
+# What it refuses (`clippy.toml`) holds for the server's own routes, so the server's library
+# denies it; tests build servers of their own.
+disallowed_methods = "allow"
 unwrap_used = "deny"
 expect_used = "deny"
 dbg_macro = "deny"

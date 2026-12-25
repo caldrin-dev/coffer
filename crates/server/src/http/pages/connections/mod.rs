@@ -18,11 +18,10 @@ mod forget;
 
 use std::collections::HashMap;
 
-use axum::Router;
+use crate::http::routes::{Class, Place, Routes, get, post};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
 use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::ids::{AccountId, ConnectionId, ProviderAccountId};
 use coffer_domain::policy::{Action, authorize};
@@ -49,37 +48,49 @@ const LABEL_INVALID: &str = "The label must be 1 to 100 characters without contr
 const RELEASE_UNREADABLE: &str = "the release form could not be read";
 const TOKEN_MISSING: &str = "Paste the setup token from the SimpleFin Bridge.";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/connections", get(connections))
-        .route("/connections/simplefin", post(add_simplefin))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route("/connections", get(Class::Read, connections))
+        .route(
+            "/connections/simplefin",
+            post(Class::Provider(Place::Taken), add_simplefin),
+        )
         .route(
             "/connections/{id}/simplefin/reconnect",
-            post(reconnect_simplefin),
+            post(Class::Provider(Place::Taken), reconnect_simplefin),
         )
-        .route("/connections/{id}/sync", post(sync))
-        .route("/connections/{id}/remove", post(remove))
-        .route("/connections/{id}/forget", post(forget::forget))
-        .route("/connections/{id}/release-cursor", post(release_cursor))
+        .route("/connections/{id}/sync", post(Class::Write, sync))
+        .route(
+            "/connections/{id}/remove",
+            post(Class::Provider(Place::Taken), remove),
+        )
+        .route(
+            "/connections/{id}/forget",
+            post(Class::Write, forget::forget),
+        )
+        .route(
+            "/connections/{id}/release-cursor",
+            post(Class::Write, release_cursor),
+        )
         .route(
             "/connections/accounts/{id}/belonging",
-            post(belonging::update),
+            post(Class::Write, belonging::update),
         )
         .route(
             "/connections/provider-accounts/{id}/create-account",
-            post(bind::create_account),
+            post(Class::Write, bind::create_account),
         )
         .route(
             "/connections/provider-accounts/{id}/bind",
-            post(bind::link_account),
+            post(Class::Write, bind::link_account),
         )
         .route(
             "/connections/provider-accounts/{id}/dismiss",
-            post(dismiss::dismiss),
+            post(Class::Write, dismiss::dismiss),
         )
         .route(
             "/connections/provider-accounts/{id}/restore",
-            post(dismiss::restore),
+            post(Class::Write, dismiss::restore),
         )
 }
 

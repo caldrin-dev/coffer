@@ -17,8 +17,7 @@ mod list;
 mod manual;
 mod splits;
 
-use axum::Router;
-use axum::routing::{get, post};
+use crate::http::routes::{Class, Routes, get, post};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, MemberId, PlannedItemId, TransactionId};
 use coffer_domain::money::Currency;
@@ -42,23 +41,50 @@ const LIST: &str = "/transactions";
 /// The review queue: what nobody has reviewed yet.
 const QUEUE: &str = "/transactions?review=unreviewed";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(LIST, get(list::page).post(manual::create))
-        .route("/transactions/batch", post(edit::batch))
-        .route("/transactions/{id}", get(detail::page))
-        .route("/transactions/{id}/review", post(edit::review))
-        .route("/transactions/{id}/category", post(edit::category))
-        .route("/transactions/{id}/splits", post(edit::splits))
-        .route("/transactions/{id}/details", post(edit::details))
-        .route("/transactions/{id}/delete", post(manual::delete))
-        .route("/transactions/{id}/link", post(links::link))
-        .route("/transactions/{id}/unlink", post(links::unlink))
-        .route("/transactions/{id}/merge", post(duplicates::merge))
-        .route("/transactions/{id}/unmerge", post(duplicates::unmerge))
+pub fn routes() -> Routes {
+    Routes::new()
+        .route(
+            LIST,
+            get(Class::Read, list::page).post(Class::Write, manual::create),
+        )
+        .route("/transactions/batch", post(Class::Write, edit::batch))
+        .route("/transactions/{id}", get(Class::Read, detail::page))
+        .route(
+            "/transactions/{id}/review",
+            post(Class::Write, edit::review),
+        )
+        .route(
+            "/transactions/{id}/category",
+            post(Class::Write, edit::category),
+        )
+        .route(
+            "/transactions/{id}/splits",
+            post(Class::Write, edit::splits),
+        )
+        .route(
+            "/transactions/{id}/details",
+            post(Class::Write, edit::details),
+        )
+        .route(
+            "/transactions/{id}/delete",
+            post(Class::Write, manual::delete),
+        )
+        .route("/transactions/{id}/link", post(Class::Write, links::link))
+        .route(
+            "/transactions/{id}/unlink",
+            post(Class::Write, links::unlink),
+        )
+        .route(
+            "/transactions/{id}/merge",
+            post(Class::Write, duplicates::merge),
+        )
+        .route(
+            "/transactions/{id}/unmerge",
+            post(Class::Write, duplicates::unmerge),
+        )
         .route(
             "/transactions/{id}/dismiss-duplicate",
-            post(duplicates::dismiss),
+            post(Class::Write, duplicates::dismiss),
         )
 }
 
