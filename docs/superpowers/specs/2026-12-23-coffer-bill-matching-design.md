@@ -294,7 +294,7 @@ can't read the forecast.
   lists 20 are shown and the others counted. An item with such a link, one that can't be read and the item asked for are listed even when none of their
   bills is: each then takes a bill's place on the page of its id, so `limit` bounds a page. A goal has no bills, so asking for one is a 404, as for an unknown item.
   A payment that may be a bill's is shown with its amount and with what is `left` of it, and with whether somebody typed it in.
-  The `revision` is a digest of all that is shown of the item and of every bill of it, on the page or not: a new candidate, a date that came and
+  The `revision` is a digest of all that is shown of the item, of every bill of it, on the page or not, and of every stored answer, one to a date that has no bill now too: a new candidate, a date that came and
   a bank's changed text move it too, since an answer may have rested on them. A name, a note and another item's bills don't.
   `closed_by_agents` has what agents closed beyond what was paid, for 30 days, from their stored answers: a bill that is gone since, as its item was
   paused or changed, stays listed with why. Those of a deleted item go with it, and the audit log has them. Whether a bill is held is said, and not yet how much of it, as covers
