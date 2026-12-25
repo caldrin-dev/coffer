@@ -120,20 +120,23 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Does so for each item that `payment`, which is about to be deleted, is linked to.
+    /// Does so for each item that one of `payments`, which are about to be deleted, is linked to.
     pub(crate) async fn remember_bills_paid_by(
         &mut self,
-        payment: TransactionId,
+        payments: &[TransactionId],
     ) -> Result<(), StoreError> {
         if self.reaching.is_none() {
             return Ok(());
         }
-        let rows =
-            sqlx::query("SELECT DISTINCT item_id FROM bill_payments WHERE transaction_id = ?")
-                .bind(payment.to_string())
-                .fetch_all(&mut *self.tx)
-                .await
-                .map_err(StoreError::from_sqlx)?;
+        let payments: BTreeSet<TransactionId> = payments.iter().copied().collect();
+        let rows = sqlx::query(
+            "SELECT DISTINCT link.item_id FROM json_each(?) AS one \
+             CROSS JOIN bill_payments AS link ON link.transaction_id = one.value",
+        )
+        .bind(list(&payments))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         for row in &rows {
             // An item whose id can't be read is matched with nothing.
             if let Some(item) = parsed_opt(row, "item_id").ok().flatten() {

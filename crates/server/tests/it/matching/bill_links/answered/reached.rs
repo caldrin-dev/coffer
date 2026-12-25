@@ -57,12 +57,12 @@ const WAYS: [(Way, bool); 16] = [
 ];
 
 /// A bank that feeds Checking.
-struct Bank {
+pub(super) struct Bank {
     connection: ConnectionId,
-    fed: ProviderAccountId,
+    pub(super) fed: ProviderAccountId,
 }
 
-async fn bank(rent: &Rent) -> Bank {
+pub(super) async fn bank(rent: &Rent) -> Bank {
     let now = rent.world.server.clock.now();
     let mut tx = rent.world.server.store.begin().await.unwrap();
     let new = NewConnection {
@@ -90,7 +90,13 @@ async fn bank(rent: &Rent) -> Bank {
 }
 
 /// The bank lists a purchase, which gets a transaction of its own.
-async fn lists(rent: &Rent, bank: &Bank, name: &str, on: Date, amount: i64) -> TransactionId {
+pub(super) async fn lists(
+    rent: &Rent,
+    bank: &Bank,
+    name: &str,
+    on: Date,
+    amount: i64,
+) -> TransactionId {
     let before = every_id(rent).await;
     let store = &rent.world.server.store;
     let provider_account = store.get_provider_account(bank.fed).await.unwrap();

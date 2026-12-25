@@ -20,7 +20,7 @@ const TABLES: [&str; 10] = [
 ];
 
 /// The functions that write one of them and don't call `remember_bills`, with why they needn't.
-const NEEDNT: [(&str, &str); 15] = [
+const NEEDNT: [(&str, &str); 13] = [
     // A new item had no bills.
     ("planned_items.rs", "insert_planned_item"),
     // Each is called by functions of `StoreTx` that do.
@@ -28,7 +28,6 @@ const NEEDNT: [(&str, &str); 15] = [
     ("bills/pauses.rs", "begin"),
     ("bills/settled.rs", "let_go"),
     ("bills/settled.rs", "take_back"),
-    ("bills/settled.rs", "write"),
     ("planned_items/versions.rs", "insert"),
     ("settlements.rs", "delete"),
     // They change what the matching knows of a link, and neither its bill nor what it pays.
@@ -38,8 +37,6 @@ const NEEDNT: [(&str, &str); 15] = [
     ("bills/matching.rs", "set_name_behind_link"),
     ("transactions/write.rs", "replace_splits"),
     ("transactions/write.rs", "set_split_goal"),
-    // It answers for the settlements of before an upgrade, as the server starts.
-    ("bills/settled.rs", "answer_settlements"),
 ];
 
 /// The functions of `source` that write one of the tables, each with whether it remembers.

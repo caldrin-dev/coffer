@@ -164,6 +164,7 @@ impl StoreTx {
         &mut self,
         ids: &[TransactionId],
     ) -> Result<Vec<(TransactionId, TransactionId)>, StoreError> {
+        self.remember_bills_paid_by(ids).await?;
         let mut listing = Vec::new();
         for some in ids.chunks(AT_ONCE) {
             let mut query = QueryBuilder::<Sqlite>::new(

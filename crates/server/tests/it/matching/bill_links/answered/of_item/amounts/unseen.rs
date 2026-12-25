@@ -2,6 +2,7 @@
 //! sees on one of the lists of what agents did. The rent of 1,000 is due on 5 November, and today is
 //! 15 November.
 
+use super::super::super::reached::{bank, lists};
 use super::*;
 
 fn plans(minor_units: i64, from: &str) -> Value {
@@ -183,6 +184,26 @@ async fn a_one_off_put_off_is_listed() {
     assert_eq!(listed["due_on"], NOVEMBER);
     assert_eq!(listed["before"]["minor_units"], 1_000);
     assert_eq!(listed["after"]["minor_units"], 0);
+}
+
+/// The bank's 1,000 paid the bill, and the agent planned 400 since, which leaves a paid bill as it is.
+/// The agent unbinds the account, and the payment goes with it: the bill asks 400 now.
+#[tokio::test]
+async fn a_bill_whose_payment_goes_with_its_binding_is_listed() {
+    let rent = rent().await;
+    let bank = bank(&rent).await;
+    lists(&rent, &bank, "a", date(2026, 11, 8), 1_000).await;
+    rent.agent_plans(400).await;
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+    assert_eq!(rent.lowered().await, []);
+
+    let uri = format!("/api/v1/provider-accounts/{}/unbind", bank.fed);
+    let (world, body) = (&rent.world, json!({"account": rent.checking}));
+    let sent = world.send(Method::POST, &uri, &world.admin, Some(&body));
+    assert_eq!(sent.await.0, 200);
+
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 400, 400]));
+    assert_eq!(rent.lowered().await, november(1_000, 400));
 }
 
 /// The amount goes down while the item is paused, when it owes nothing.
