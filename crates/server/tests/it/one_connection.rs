@@ -65,10 +65,20 @@ fn what_the_tools_say_and_review() {
     }
 }
 
-/// Every operation that isn't a `GET`: a new one is in the table these tests walk.
+/// Every operation that isn't a `GET`: a new one is in the table these tests walk. A new module
+/// beside them runs here until another test below names it.
 #[test]
 fn every_write() {
-    passes_but("grants::areas::", &["tool_lists::", "areas::state::"]);
+    passes_but(
+        "grants::areas::",
+        &["tool_lists::", "areas::state::", "areas::pairs::"],
+    );
+}
+
+/// Merging duplicates and linking transfers with tokens that see only one side.
+#[test]
+fn pairs_with_a_hidden_side() {
+    passes("grants::areas::pairs::");
 }
 
 /// The phone app's state against every operation: each write moves it, and every read is asked.
