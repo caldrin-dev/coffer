@@ -225,6 +225,28 @@ impl StoreTx {
         Ok(keys.into_iter().collect())
     }
 
+    /// Deletes what agents said of `buyer` for single accounts, and answers what it was. What a
+    /// member said for one stays.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a row that no longer parses.
+    pub async fn delete_agents_buyer_links(
+        &mut self,
+        buyer: &Buyer,
+    ) -> Result<Vec<BuyerLinkRecord>, StoreError> {
+        let rows = sqlx::query(
+            "DELETE FROM buyer_links \
+             WHERE buyer_key = ? AND account_id IS NOT NULL AND set_by_agent IS NOT NULL \
+             RETURNING id, account_id, buyer, member_id, set_by_member, set_by_agent, set_at",
+        )
+        .bind(buyer.key())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(link_from_row).collect()
+    }
+
     /// Whether a member took back that `buyer` is `is` in just this scope.
     ///
     /// # Errors

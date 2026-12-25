@@ -37,6 +37,8 @@ const HOLDERS_CHANGED: &str = "the holders aren't what you sent as `was` any mor
      account again and decide again";
 const MEMBERS_ANSWER: &str = "a member said who this is themselves, and an agent can't change that \
      or take it back: leave it as it is and tell the member";
+const MEMBERS_FOR_ALL: &str = "a member said who this is for the whole household, and that covers \
+     every account: an agent can't say otherwise for one, so leave it as it is and tell the member";
 const MEMBER_TOOK_BACK: &str = "a member took this answer back, and an agent can't give it again: \
      tell the member";
 const MEMBERS_HOLDERS: &str = "a member said whose this account is themselves, and an agent can't \
@@ -143,6 +145,18 @@ fn taken_over(changes: AuditChanges, says_the_same: bool) -> AuditChanges {
     }
 }
 
+/// What an entry says of a link: the name and the account on both sides, or it wouldn't say what it
+/// is about.
+fn link_changes(before: Option<&BuyerLinkRecord>, after: Option<&BuyerLinkRecord>) -> AuditChanges {
+    let name = |link: Option<&BuyerLinkRecord>| link.map(|link| link.buyer.shown());
+    let account = |link: Option<&BuyerLinkRecord>| link.and_then(|link| link.scope.account());
+    let is = |link: Option<&BuyerLinkRecord>| link.map(|link| said(link.is));
+    AuditChanges::new()
+        .change("name", name(before), name(after))
+        .change("account", account(before), account(after))
+        .change("is", is(before), is(after))
+}
+
 /// The word behind a link.
 fn word(link: &BuyerLinkRecord) -> SaidBy {
     SaidBy {
@@ -180,6 +194,10 @@ impl Ledger {
     /// said there, or with `None` forgets it. Every spelling with the same key is the same name.
     /// Saying the same again writes nothing, but that a member makes an agent's answer theirs.
     /// Audited as `buyer.set`, with the name.
+    ///
+    /// **A member's answer for the household covers every account:** what agents said of the name
+    /// for single accounts goes with it, each audited too, and no agent says or takes back anything
+    /// of it there. What members said for an account stays, and wins there.
     ///
     /// # Errors
     ///
@@ -228,13 +246,23 @@ impl Ledger {
         if their_word.is_some_and(|word| !speaker.may_change(word)) {
             return Err(answered(MEMBERS_ANSWER));
         }
+        if scope != BuyerScope::Household {
+            let household = tx.buyer_link(BuyerScope::Household, buyer).await?;
+            if household.is_some_and(|link| !speaker.may_change(word(&link))) {
+                return Err(answered(MEMBERS_FOR_ALL));
+            }
+        }
         if let Some(is) = is {
             if let Some(member) = is.member() {
                 check_active(&mut tx, member).await?;
             }
             if speaker.is_member() {
                 tx.note_buyer_taken_back(scope, buyer, is, false).await?;
-            } else if tx.is_buyer_taken_back(scope, buyer, is).await? {
+            } else if tx.is_buyer_taken_back(scope, buyer, is).await?
+                || tx
+                    .is_buyer_taken_back(BuyerScope::Household, buyer, is)
+                    .await?
+            {
                 return Err(answered(MEMBER_TOOK_BACK));
             }
         }
@@ -258,17 +286,15 @@ impl Ledger {
             Some(link) => tx.put_buyer_link(link).await?,
             None => tx.delete_buyer_link(id).await?,
         }
-        // The name and the account on both sides, or an entry wouldn't say what it is about.
-        let name = |link: &Option<BuyerLinkRecord>| link.as_ref().map(|link| link.buyer.shown());
-        let account =
-            |link: &Option<BuyerLinkRecord>| link.as_ref().and_then(|link| link.scope.account());
-        let is = |link: &Option<BuyerLinkRecord>| link.as_ref().map(|link| said(link.is));
-        let changes = AuditChanges::new()
-            .change("name", name(&current), name(&link))
-            .change("account", account(&current), account(&link))
-            .change("is", is(&current), is(&link));
-        let changes = taken_over(changes, says_the_same);
+        let changes = taken_over(link_changes(current.as_ref(), link.as_ref()), says_the_same);
         audit(&mut tx, now, actor, "buyer.set", "buyer", id, changes).await?;
+        if link.is_some() && scope == BuyerScope::Household && speaker.is_member() {
+            // It covers the name in every account, so what agents said for one goes.
+            for gone in tx.delete_agents_buyer_links(buyer).await? {
+                let changes = link_changes(Some(&gone), None);
+                audit(&mut tx, now, actor, "buyer.set", "buyer", gone.id, changes).await?;
+            }
+        }
         tx.commit().await?;
         Ok(link)
     }

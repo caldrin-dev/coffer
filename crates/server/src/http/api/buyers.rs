@@ -158,7 +158,10 @@ pub(super) async fn list(
                    with the one member of its `maybe`.\n\n\
                    To undo a change, send what was there before as `is`. An agent can't change or \
                    take back what a member said themselves, nor give an answer again that a member \
-                   took back: 409 `answered_by_member`. A member who repeats an agent's answer \
+                   took back: 409 `answered_by_member`. **A member's answer for the household \
+                   covers every account:** agents' answers of that name for single accounts go with \
+                   it (`agents_answers` says how many), and an agent gives no other there. What a \
+                   member said for an account stays. A member who repeats an agent's answer \
                    makes it theirs. A retry whose first answer was lost is a 409 `conflict`, as \
                    the answer isn't `was` any more: read it again.\n\n\
                    Needs `write`; a token limited to areas needs `buyers`, and one with account \

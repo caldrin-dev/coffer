@@ -35,6 +35,8 @@ pub(super) struct Place {
     unlinked: bool,
     candidate: BuyerCandidate,
     link: Option<BuyerLinkRecord>,
+    /// For the household, how many accounts have an answer an agent gave.
+    agents_answers: u64,
 }
 
 /// The id of `key` in `scope`: the same for as long as the database lives, and not to be made, nor
@@ -79,6 +81,12 @@ pub(super) fn places(names: &BuyerNames) -> Vec<Place> {
         let gone = || (link.buyer.clone(), 0);
         found.entry(place.clone()).or_insert_with(gone);
     }
+    let mut agents_answers: BTreeMap<String, u64> = BTreeMap::new();
+    for link in &names.links {
+        if link.scope != BuyerScope::Household && link.set_by_agent.is_some() {
+            *agents_answers.entry(link.buyer.key()).or_default() += 1;
+        }
+    }
     let taken_back = names.taken_back.iter();
     let taken_back: BTreeSet<_> = taken_back
         .map(|one| (one.key.as_str(), one.scope))
@@ -103,6 +111,10 @@ pub(super) fn places(names: &BuyerNames) -> Vec<Place> {
                 without_asking,
             },
             link: link.cloned(),
+            agents_answers: match scope {
+                BuyerScope::Household => agents_answers.get(&key).copied().unwrap_or(0),
+                BuyerScope::Account(_) => 0,
+            },
             scope,
             buyer,
             key,
@@ -180,6 +192,9 @@ pub struct BuyerView {
     /// Who gave it, and when; `null` for none.
     #[schema(required)]
     pub said_by: Option<BuyerSaidBy>,
+    /// For the household: how many accounts, of those this token reads, have an answer an agent
+    /// gave. They go when a member answers here. 0 for an account.
+    pub agents_answers: u64,
 }
 
 impl From<Place> for BuyerView {
@@ -201,6 +216,7 @@ impl From<Place> for BuyerView {
             unlinked: place.unlinked,
             is: place.link.as_ref().map(|link| link.is),
             said_by: place.link.as_ref().map(BuyerSaidBy::of),
+            agents_answers: place.agents_answers,
         }
     }
 }

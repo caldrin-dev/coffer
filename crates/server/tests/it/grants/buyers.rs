@@ -1,8 +1,9 @@
 //! Saying who a bank's name for a buyer is and whose an account is, through the router: who may,
 //! when an agent need not ask, whose word stands, and how the names are listed (buyers design §6,
 //! §7). The phone app's session acts as its member here. What a limited token learns is in
-//! `buyers/hidden.rs`.
+//! `buyers/hidden.rs`, what a member's answer for the household covers in `buyers/covering.rs`.
 
+mod covering;
 mod hidden;
 
 use coffer_domain::identity::{DisplayName, Username};
