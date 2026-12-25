@@ -2,6 +2,7 @@
 //! taking it back (bill matching design §6). The amounts are the design's own examples, in minor
 //! units: today is 15 November, and the rent is due on the 5th.
 
+mod of_item;
 mod paid_once;
 mod told;
 mod ways;
@@ -100,6 +101,15 @@ impl Rent {
         let shown = self.shown().await;
         let mut bills = shown["bills"].as_array().unwrap().iter();
         bills.find(|one| one["due_on"] == on).unwrap()["state"].clone()
+    }
+
+    /// What the forecast says is there, needed and left. Without a number it would compare nothing.
+    async fn forecast(&self) -> Value {
+        let forecast = read(self, "/api/v1/forecast").await;
+        for number in [&forecast["surplus"], &forecast["totals"][0]["cash_needed"]] {
+            assert!(number["minor_units"].is_i64(), "the forecast has no number");
+        }
+        json!([forecast["totals"], forecast["surplus"]])
     }
 }
 

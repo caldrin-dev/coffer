@@ -298,11 +298,14 @@ struct Said {
     marks: Vec<BillMarkRecord>,
     /// The latest names a member took off it, and none only when none ever was.
     refused: Vec<RefusedBillName>,
+    /// What was said of the item as a whole.
+    of_item: Vec<coffer_store::BillItemAnswer>,
 }
 
 impl Said {
     async fn read(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
         Ok(Self {
+            of_item: tx.bill_item_answers(item).await?,
             records: tx.bill_records_of_item(item).await?,
             marks: tx.bill_marks_of(item).await?,
             refused: tx.latest_refused_bill_names(Some(item)).await?,
@@ -350,7 +353,8 @@ impl ItemSaid {
             .chain(refusals)
             .chain(names)
             .chain(marks)
-            .chain(refused);
+            .chain(refused)
+            .chain(all.of_item.iter().map(|one| (one.by.weight(), one.into())));
         let (_, about) = words.find(|(by, _)| *by == Weight::Member)?;
         Some(about)
     }
@@ -360,6 +364,12 @@ impl ItemSaid {
         let Some(all) = &self.0 else {
             return changes.set("bills_unreadable", true);
         };
+        let of_item = all.of_item.iter();
+        let of_item = of_item.map(|one| format!("{} {}", one.said.as_str(), one.from));
+        let of_item: Vec<String> = of_item.collect();
+        if !of_item.is_empty() {
+            changes = changes.unset("bill_item_answers", of_item.join(","));
+        }
         let mut marks = all.marks.iter().rev();
         if let Some(mark) = marks.find(|one| one.state != BillMarkState::Proposed) {
             changes = changes.unset("approximate", mark.approximate);

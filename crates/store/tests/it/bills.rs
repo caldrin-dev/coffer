@@ -24,6 +24,7 @@ use jiff::civil::{Date, date};
 
 use crate::plan::{World, at, one_off, read_month, world};
 
+mod of_item;
 mod touched;
 mod upgrade;
 
