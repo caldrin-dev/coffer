@@ -8,32 +8,33 @@
 )]
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use coffer_domain::accounts::AccountKind;
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::AgentTokenId;
-use coffer_domain::money::Currency;
 use coffer_server::auth::{COOKIE_NAME, Check, NewToken};
-use coffer_server::http::{router, router_with_test_report};
-use coffer_server::ledger::accounts::NewAccountInput;
+use coffer_server::http::{TEST_READ, TEST_REPORT, router, router_with_test_work};
 use coffer_server::places::{Entry, Limits, Needs, Places};
-use coffer_server::secrets::SecretToken;
+use coffer_server::secrets::{SecretToken, TokenKind, mint};
 use coffer_server::testkit::{
-    FakeProvider, TEST_PUBLIC_URL, TestServer, event_signal, panic_with_marker, session_of,
-    unlimited_areas,
+    FakeProvider, TEST_PUBLIC_URL, TestServer, panic_with_marker, session_of, unlimited_areas,
 };
 use coffer_store::Credential;
 use http_body_util::BodyExt as _;
 use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 use crate::mcp::{Answer, request_to_mcp, tool};
+use crate::write_line::writers_in_line;
+
+const NO_BODY: Value = Value::Null;
 
 /// How long anything here may take before the test fails.
 const WAIT: Duration = Duration::from_secs(20);
@@ -240,6 +241,7 @@ async fn a_running_request_takes_the_places_of_its_routes_class() {
         (Method::PATCH, rule.clone(), "tre"),
         (Method::DELETE, rule.clone(), "tre"),
         (Method::OPTIONS, rule.clone(), ""),
+        (Method::PUT, rule.clone(), ""),
         (Method::POST, format!("{rule}/apply"), "re"),
         (Method::HEAD, "/api/v1/forecast".into(), "srpe"),
         (Method::POST, "/api/v1/forecast/what-if".into(), "srpe"),
@@ -306,54 +308,100 @@ async fn a_tool_takes_the_places_of_its_operation_and_only_its_tokens() {
     assert_eq!(problem["retry_after"], 5);
     assert!(matches!(whoami(&other).await, Answer::Value(_)));
 
-    let _more = [(); 2].map(|()| places.enter(asker.credential()).unwrap());
+    let more = [(); 2].map(|()| places.enter(asker.credential()).unwrap());
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
     let list = request_to_mcp(&asker.token).body(Body::from(list.to_string()));
     let (status, problem) = answer(world.app(), list.unwrap()).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(problem["code"], "rate_limited");
-    drop(held);
+    drop((held, more));
+
+    for (name, expected) in [
+        ("whoami", "re"),
+        ("create_category_group", "tre"),
+        ("get_forecast", "srpe"),
+        ("what_if_forecast", "srpe"),
+        ("create_cover", "tsrpe"),
+    ] {
+        let send = async || {
+            let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": name, "arguments": {}}});
+            let call = request_to_mcp(&asker.token).body(Body::from(call.to_string()));
+            let reply = crate::mcp::send(&world.server, call.unwrap()).await;
+            // A tool refused for want of a place says so in its result.
+            is_refused(reply.status) || reply.text.contains("not_started")
+        };
+        let found = waits_for(&world, asker.credential(), send).await;
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
+/// Work that waits inside its handler until the test lets it go on.
+#[derive(Clone, Default)]
+struct Gate(Arc<GateState>);
+
+#[derive(Default)]
+struct GateState {
+    inside: AtomicUsize,
+    open: watch::Sender<bool>,
+}
+
+impl Gate {
+    /// The router, whose [`TEST_READ`] and [`TEST_REPORT`] wait at this gate.
+    fn router(&self, world: &World) -> Router {
+        let gate = self.clone();
+        router_with_test_work(world.server.app_state(), async move || {
+            gate.0.inside.fetch_add(1, Ordering::SeqCst);
+            let mut open = gate.0.open.subscribe();
+            open.wait_for(|open| *open).await.unwrap();
+            gate.0.inside.fetch_sub(1, Ordering::SeqCst);
+        })
+    }
+
+    /// How many wait at it now.
+    fn inside(&self) -> usize {
+        self.0.inside.load(Ordering::SeqCst)
+    }
+
+    fn open(&self) {
+        self.0.open.send_replace(true);
+    }
+
+    fn close(&self) {
+        self.0.open.send_replace(false);
+    }
 }
 
 /// 64 at once: 32 are let in and work one or two at a time, 32 are refused at once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sixty_four_reports_of_one_token_leave_another_quick() {
+#[tokio::test]
+async fn sixty_four_reports_of_one_token_leave_another_its_places() {
     let world = world().await;
     let (busy, other) = (world.asker().await, world.asker().await);
-    let input = NewAccountInput {
-        name: "Everyday".into(),
-        kind: AccountKind::Checking,
-        currency: Currency::parse("USD").unwrap(),
-        liquidity: None,
-        include_in_net_worth: None,
-        include_in_forecast: None,
-        belongs_to: None,
-        beneficiary: None,
-        opening_balance: None,
-    };
-    let account = world
-        .server
-        .ledger
-        .create_account(&world.alice, input, None);
-    let account = account.await.unwrap().id.to_string();
-    for number in 1..=200 {
-        let purchase = json!({"account": account, "posted_on": "2027-01-10",
-            "minor_units": -number, "description": "Old receipt"});
-        let made = world.call(&busy, Method::POST, "/api/v1/transactions", &purchase);
-        assert_eq!(made.await.0, StatusCode::CREATED);
-    }
-
-    let report = "/api/v1/forecast?horizon_months=12";
+    let gate = Gate::default();
+    let app = gate.router(&world);
+    let share = Limits::default().reports - 1;
     let sent: Vec<_> = (0..64)
-        .map(|_| world.sent(&busy, Method::GET, report, &Value::Null))
+        .map(|_| busy.request(Method::GET, TEST_REPORT, &NO_BODY))
+        .map(|request| tokio::spawn(answer(app.clone(), request)))
         .collect();
-    let mut slowest = Duration::ZERO;
-    while !sent.iter().all(JoinHandle::is_finished) {
-        let began = Instant::now();
-        let me = world.call(&other, Method::GET, "/api/v1/me", &Value::Null);
-        assert_eq!(me.await.0, StatusCode::OK);
-        slowest = slowest.max(began.elapsed());
+    let answered = || sent.iter().filter(|one| one.is_finished()).count();
+    // The refused are answered at once. All but one of the report places are taken.
+    eventually(|| answered() == 32 && gate.inside() == share).await;
+    assert_eq!(world.entered(&busy), 32);
+
+    // Each has only what the held reports leave it: neither could wait for them and be answered.
+    for uri in ["/api/v1/me", "/api/v1/forecast?horizon_months=12"] {
+        let answer = world.call(&other, Method::GET, uri, &Value::Null);
+        let (status, _) = tokio::time::timeout(WAIT, answer).await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{uri}");
     }
+    assert_eq!(
+        (answered(), gate.inside()),
+        (32, share),
+        "all are still held"
+    );
+
+    gate.open();
     let (mut done, mut refused) = (0, 0);
     for one in sent {
         let (status, body) = one.await.unwrap();
@@ -366,27 +414,60 @@ async fn sixty_four_reports_of_one_token_leave_another_quick() {
         assert_eq!(body["code"], "rate_limited");
         assert_eq!(body["outcome"], "not_started");
         assert_eq!(body["retry_after"], 1);
+        let detail = body["detail"].as_str().unwrap();
+        assert!(detail.contains("This token already has 32 requests in progress"));
     }
-    assert_eq!(done + refused, 64);
-    assert!(done >= 32, "only {done} were let in");
-    assert!(slowest < QUICK, "a getMe took {slowest:?}");
+    assert_eq!((done, refused), (32, 32));
     world.all_given_back().await;
 }
 
-/// The bound of a `getMe` while another token floods coffer with reports.
-const QUICK: Duration = Duration::from_millis(500);
+/// The app's opening, the most that normal use has at once: 7 side by side.
+#[tokio::test]
+async fn seven_at_once_never_wait_for_a_running_place() {
+    let world = world().await;
+    let phone = world.asker().await;
+    let gate = Gate::default();
+    let app = gate.router(&world);
+    let sent = |uri| {
+        tokio::spawn(answer(
+            app.clone(),
+            phone.request(Method::GET, uri, &NO_BODY),
+        ))
+    };
+
+    let reads: Vec<_> = (0..7).map(|_| sent(TEST_READ)).collect();
+    eventually(|| gate.inside() == 7).await;
+    gate.open();
+    for read in reads {
+        assert_eq!(read.await.unwrap().0, StatusCode::OK);
+    }
+
+    // The opening's are reports: those that wait for each other leave places to read in.
+    gate.close();
+    let reports: Vec<_> = (0..7).map(|_| sent(TEST_REPORT)).collect();
+    eventually(|| world.entered(&phone) == 7 && gate.inside() > 0).await;
+    let me = world.call(&phone, Method::GET, "/api/v1/me", &NO_BODY);
+    let (status, _) = tokio::time::timeout(WAIT, me).await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    gate.open();
+    for report in reports {
+        assert_eq!(report.await.unwrap().0, StatusCode::OK);
+    }
+    world.all_given_back().await;
+}
 
 #[tokio::test]
 async fn a_write_waits_for_the_one_before_it_that_waits_14_seconds_for_the_lock() {
     let world = world().await;
     let asker = world.asker().await;
     let groups = "/api/v1/category-groups";
-    let _ = world.server.store.take_busiest();
     let lock = world.server.store.begin().await.unwrap();
     let first = world.sent(&asker, Method::POST, groups, &json!({"name": "Home"}));
-    eventually(|| world.server.store.take_busiest().writers_in_line > 0).await;
+    writers_in_line(&world.server.store, 1).await;
     let second = world.sent(&asker, Method::POST, groups, &json!({"name": "Work"}));
     eventually(|| world.entered(&asker) == 2).await;
+    // The second waits for the first's turn, not in the line everyone shares.
+    writers_in_line(&world.server.store, 1).await;
 
     // Both wait for the clock or each other here, and nothing for the database.
     tokio::time::pause();
@@ -406,31 +487,20 @@ async fn a_write_waits_for_the_one_before_it_that_waits_14_seconds_for_the_lock(
 async fn places_come_back_when_the_client_leaves_and_on_a_panic() {
     let world = world().await;
     let asker = world.asker().await;
-    let state = world.server.app_state();
-    let request = || asker.request(Method::GET, "/test-report", &Value::Null);
+    let request = || asker.request(Method::GET, TEST_REPORT, &NO_BODY);
 
-    let endless = router_with_test_report(state.clone(), "/test-report", async || {
-        std::future::pending::<()>().await;
-    });
-    // Not under `/api`, so it is the session's to ask for.
-    let cookie = world.server.sessions.create(world.alice.member);
-    let cookie = format!("{COOKIE_NAME}={}", cookie.await.unwrap().expose_secret());
-    let with_session = |mut request: Request<Body>| {
-        let cookie = cookie.parse().unwrap();
-        request.headers_mut().insert(header::COOKIE, cookie);
-        request
-    };
+    let gate = Gate::default();
     let free = world.server.places.free_reports();
-    let open = tokio::spawn(answer(endless, with_session(request())));
-    eventually(|| world.server.places.free_reports() == free - 1).await;
-    assert_eq!(world.server.places.credentials(), 1);
+    let open = tokio::spawn(answer(gate.router(&world), request()));
+    eventually(|| gate.inside() == 1).await;
+    assert_eq!(world.server.places.free_reports(), free - 1);
+    assert_eq!(world.entered(&asker), 1);
     open.abort();
     world.all_given_back().await;
 
-    let panics = router_with_test_report(state, "/test-report", async || -> StatusCode {
-        panic_with_marker()
-    });
-    let (status, _) = answer(panics, with_session(request())).await;
+    let state = world.server.app_state();
+    let panics = router_with_test_work(state, async || -> StatusCode { panic_with_marker() });
+    let (status, _) = answer(panics, request()).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     world.all_given_back().await;
 }
@@ -454,20 +524,45 @@ async fn a_token_ended_while_its_request_waits_gets_nothing() {
 }
 
 #[tokio::test]
-async fn a_stranger_has_no_record() {
-    let world = world().await;
-    let mut asker = world.asker().await;
+async fn a_strangers_flood_never_asks_for_a_place() {
+    let mut world = world().await;
+    let (member, ended) = (world.asker().await, world.asker().await);
     let tokens = &world.server.agent_tokens;
-    tokens.revoke(&world.alice, asker.id).await.unwrap();
-    let lock = world.server.store.begin().await.unwrap();
-    for _ in 0..40 {
-        let refused = world.call(&asker, Method::GET, "/api/v1/forecast", &Value::Null);
-        assert_eq!(refused.await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(world.server.places.credentials(), 0);
+    tokens.revoke(&world.alice, ended.id).await.unwrap();
+    let made_up = Asker {
+        id: AgentTokenId::new(),
+        token: mint(TokenKind::Agent),
+    };
+    // Nobody is let in, so whoever asked for a place is refused with a 429 and counted.
+    let nobody = Limits {
+        entries: 0,
+        ..Limits::default()
+    };
+    world.server.places = Arc::new(Places::new(nobody));
+
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    let to_mcp = |asker: &Asker| {
+        let request = request_to_mcp(&asker.token).body(Body::from(list.to_string()));
+        answer(world.app(), request.unwrap())
+    };
+    for stranger in [&ended, &made_up] {
+        for _ in 0..40 {
+            let refused = world.call(stranger, Method::GET, "/api/v1/forecast", &NO_BODY);
+            assert_eq!(refused.await.0, StatusCode::UNAUTHORIZED);
+            assert_eq!(to_mcp(stranger).await.0, StatusCode::UNAUTHORIZED);
+            let cookie = format!("{COOKIE_NAME}={}", stranger.token.expose_secret());
+            let page = Request::builder().uri("/plan");
+            let page = page.header(header::COOKIE, cookie).body(Body::empty());
+            let (status, _) = answer(world.app(), page.unwrap()).await;
+            assert_ne!(status, StatusCode::TOO_MANY_REQUESTS);
+        }
     }
-    drop(lock);
-    asker = world.asker().await;
-    assert_eq!(world.entered(&asker), 0, "nothing of it runs");
+    assert_eq!(world.server.places.take_refused(), None);
+
+    let refused = world.call(&member, Method::GET, "/api/v1/forecast", &NO_BODY);
+    assert_eq!(refused.await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(to_mcp(&member).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(world.server.places.take_refused().unwrap().too_many, 2);
 }
 
 /// The client leaves while the bank is asked: what was asked for goes on, and so do its places.
@@ -499,17 +594,20 @@ async fn a_rules_run_keeps_its_places_until_it_has_ended() {
     let group = made("/api/v1/category-groups", json!({"name": "Home"})).await;
     let category = json!({"group": group, "name": "Repairs", "kind": "expense"});
     let category = made("/api/v1/categories", category).await;
+    // Something to fill, or the run would have nothing to write.
+    let account = json!({"name": "Everyday", "kind": "checking", "currency": "USD"});
+    let account = made("/api/v1/accounts", account).await;
+    let purchase = json!({"account": account, "posted_on": "2027-01-10",
+        "minor_units": -100, "description": "SHOP"});
+    made("/api/v1/transactions", purchase).await;
     let rule = json!({"match_kind": "contains", "pattern": "SHOP", "category": category});
     let rule = made("/api/v1/rules", rule).await;
 
-    let begun = event_signal("a rule asks for a place to work in", "rule", &rule);
-    let _ = world.server.store.take_busiest();
     let lock = world.server.store.begin().await.unwrap();
     let uri = format!("/api/v1/rules/{rule}/apply");
     let sent = world.sent(&asker, Method::POST, &uri, &Value::Null);
-    tokio::time::timeout(WAIT, begun.notified()).await.unwrap();
     // The run is in its own task by the time it waits in line to write.
-    eventually(|| world.server.store.take_busiest().writers_in_line > 0).await;
+    writers_in_line(&world.server.store, 1).await;
     sent.abort();
     assert!(sent.await.unwrap_err().is_cancelled());
     assert_eq!(world.entered(&asker), 1, "the rule still runs");

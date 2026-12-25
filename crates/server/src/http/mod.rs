@@ -92,16 +92,27 @@ pub fn router_with_test_routes(state: AppState, extra: Router<AppState>) -> Rout
     layered(router.merge(extra), classes, state, BODY_TIME)
 }
 
-/// The application router, whose `GET path` is `handler` and takes the places of a report: how
-/// a test sees when they come back.
+/// What a token asks of [`router_with_test_work`] for work with the places of a plain read.
 #[cfg(feature = "testkit")]
-pub fn router_with_test_report<H, T>(state: AppState, path: &str, handler: H) -> Router
+pub const TEST_READ: &str = "/api/test-read";
+/// The same with the places of a report.
+#[cfg(feature = "testkit")]
+pub const TEST_REPORT: &str = "/api/test-report";
+
+/// The application router, where `handler` answers `GET` [`TEST_READ`] and [`TEST_REPORT`]: how
+/// a test sees who runs at once, and when their places come back.
+#[cfg(feature = "testkit")]
+pub fn router_with_test_work<H, T>(state: AppState, handler: H) -> Router
 where
     H: axum::handler::Handler<T, AppState>,
     T: 'static,
 {
+    let read = routes::get(routes::Class::Read, handler.clone());
     let report = routes::get(routes::Class::Report, handler);
-    let (router, classes) = routes(&state).route(path, report).into_parts();
+    let routes = routes(&state)
+        .route(TEST_READ, read)
+        .route(TEST_REPORT, report);
+    let (router, classes) = routes.into_parts();
     layered(router, classes, state, BODY_TIME)
 }
 

@@ -265,3 +265,7 @@ impl HttpBody for PartlyRead {
         SizeHint::default()
     }
 }
+
+#[cfg(test)]
+#[path = "places/tests.rs"]
+mod tests;

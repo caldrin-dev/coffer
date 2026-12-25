@@ -3,6 +3,7 @@ use tokio::sync::oneshot;
 use tokio::task::yield_now;
 
 use super::*;
+use crate::tasks::Outliving;
 
 const LIMITS: Limits = Limits {
     running: 2,
@@ -72,6 +73,27 @@ async fn all_waiting_has_one_deadline() {
 
     drop((reading, another));
     assert_eq!(places.credentials_now(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_providers_place_is_waited_for_until_the_same_deadline() {
+    let (places, one, outliving) = (places(), token(), Outliving::default());
+    let mut taken = Vec::new();
+    while outliving.has_room() {
+        taken.extend(outliving.place().await);
+    }
+    let began = Instant::now();
+    let reading = held(&places, one, READ).await;
+    let another = held(&places, one, READ).await;
+    let waits = tokio::spawn(places.enter(one).unwrap().hold(READ));
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    drop(reading);
+    let held = waits.await.unwrap().unwrap();
+    let got = holding(held, async { outliving.place().await.is_some() }).await;
+    assert!(!got, "none came free");
+    assert_eq!(began.elapsed(), WAIT, "20 s of it for a running place");
+    assert_eq!(places.take_refused().unwrap().no_place, 1);
+    drop((another, taken));
 }
 
 #[tokio::test]
