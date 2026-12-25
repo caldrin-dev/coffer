@@ -1,0 +1,104 @@
+//! A bill listed as left owed for less is the same one while the plan's days change around it: the
+//! first of a month is its first, and so on. The rent of 1,000 is due every week in November, on the
+//! 5th, 12th, 19th and 26th, and nobody paid any.
+
+use super::*;
+
+const FOURTH: &str = "2026-11-26";
+
+fn every_week_from(anchor_on: &str) -> Value {
+    json!({"type": "recurring", "every": 1, "unit": "weeks", "anchor_on": anchor_on})
+}
+
+fn days(schedule: &Value) -> Value {
+    json!({"schedule": schedule})
+}
+
+/// A change of the days and of the amount in one write.
+fn days_at(schedule: &Value, minor_units: i64) -> Value {
+    let mut both = plans(minor_units, "this_month");
+    both["schedule"] = schedule.clone();
+    both
+}
+
+fn each(on: &[&str], before: i64, after: i64) -> Vec<(String, i64, i64)> {
+    let on = on.iter();
+    on.map(|on| ((*on).to_owned(), before, after)).collect()
+}
+
+/// What is listed after an agent's changes of the plan, one after the other.
+async fn listed_after(rent: &Rent, patches: &[Value]) -> Vec<(String, i64, i64)> {
+    for patch in patches {
+        rent.a_second_goes_by();
+        rent.agent_patches(patch.clone()).await;
+    }
+    let mut listed = rent.lowered().await;
+    listed.sort();
+    listed
+}
+
+/// Every week becomes every month: the other bills of November go, and come back with the weeks.
+#[tokio::test]
+async fn bills_that_lose_their_day_are_listed_until_they_have_one_again() {
+    let rent = Rent::weekly().await;
+    let gone = each(&[SECOND, THIRD, FOURTH], 1_000, 0);
+    let monthly = days(&monthly(FIRST));
+    assert_eq!(listed_after(&rent, &[monthly]).await, gone);
+
+    let weekly = days(&every_week_from(FIRST));
+    assert_eq!(listed_after(&rent, &[weekly]).await, []);
+}
+
+/// The weeks begin a week later, so the third bill has the day of the fourth, which has none. What
+/// Alice says of the third is about no other.
+#[tokio::test]
+async fn a_bill_that_is_gone_is_listed_though_another_has_its_day() {
+    let rent = Rent::weekly().await;
+    let later = days(&every_week_from(SECOND));
+    let gone = each(&[FOURTH], 1_000, 0);
+    assert_eq!(listed_after(&rent, &[later]).await, gone);
+
+    rent.a_second_goes_by();
+    rent.alice_tells(answer(FOURTH, "still_owed")).await;
+    assert_eq!(rent.lowered().await, gone);
+}
+
+/// One write changes the days and the amount.
+#[tokio::test]
+async fn days_and_amount_changed_at_once_list_each_bill_once() {
+    let rent = Rent::weekly().await;
+    let fewer = days_at(&monthly("2026-11-08"), 700);
+    let mut all = each(&["2026-11-08"], 1_000, 700);
+    all.extend(each(&[SECOND, THIRD, FOURTH], 1_000, 0));
+    assert_eq!(listed_after(&rent, &[fewer]).await, all);
+
+    // The one bill of the month becomes four: only the first was there, and is for less.
+    let rent = super::rent().await;
+    let more = days_at(&every_week_from(FIRST), 250);
+    let first = each(&[FIRST], 1_000, 250);
+    assert_eq!(listed_after(&rent, &[more]).await, first);
+}
+
+/// Each bill goes to another day between two cuts of the amount, and is listed once, on the day it
+/// has now, until the amount is back.
+#[tokio::test]
+async fn a_bill_that_moves_between_two_cuts_is_listed_once() {
+    let rent = Rent::weekly().await;
+    let [cut, again, back] = [700, 400, 1_000].map(|minor| plans(minor, "this_month"));
+    let friday = days(&every_week_from("2026-11-06"));
+    let on = ["2026-11-06", "2026-11-13", "2026-11-20", "2026-11-27"];
+    let listed = listed_after(&rent, &[cut, friday]).await;
+    assert_eq!(listed, each(&on, 1_000, 700));
+    let listed = listed_after(&rent, &[again]).await;
+    assert_eq!(listed, each(&on, 1_000, 400));
+    assert_eq!(listed_after(&rent, &[back]).await, []);
+}
+
+/// The agent takes 300 off and Alice 300 more: hers aren't the agent's.
+#[tokio::test]
+async fn what_a_member_takes_off_as_well_is_not_the_agents() {
+    let rent = super::rent().await;
+    rent.agent_plans(700).await;
+    rent.change(&plans(400, "this_month")).await;
+    assert_eq!(rent.lowered().await, november(1_000, 700));
+}

@@ -100,14 +100,28 @@ impl Side {
         self.stand.get(BillId { item, on })
     }
 
-    /// The bill of `on`, or the only one of its month: a new day in the month leaves it the same.
-    pub(crate) fn bill_about(&self, on: Date) -> Option<&Bill> {
-        let of_month = |bill: &&Bill| bill.id.on.first_of_month() == on.first_of_month();
-        let mut others = self.stand.iter().filter(of_month);
-        self.get(on).or_else(|| {
-            let only = others.next();
-            only.filter(|_| others.next().is_none())
-        })
+    /// The days of the month of `on` that have a bill, in order.
+    fn days_beside(&self, on: Date) -> impl Iterator<Item = Date> {
+        let days = self.dates.iter().map(DueDate::on);
+        days.filter(move |day| day.first_of_month() == on.first_of_month())
+    }
+
+    /// Which bill of its month that of `on` is, 0 for the first.
+    fn place(&self, on: Date) -> i64 {
+        let before = self.days_beside(on).filter(|day| *day < on);
+        before.fold(0, |place, _| place + 1)
+    }
+
+    /// The bill that was in `place` of the month of `on`, as [`Places`] has it: whatever became of the
+    /// days, the first of a month is its first and the second its second. `None` once the month has
+    /// fewer.
+    pub(crate) fn bill_in(&self, on: Date, place: i64) -> Option<&Bill> {
+        let mut days = self.days_beside(on);
+        self.get(days.nth(usize::try_from(place).ok()?)?)
+    }
+
+    pub(crate) fn has_bill(&self, on: Date) -> bool {
+        self.get(on).is_some()
     }
 
     pub(crate) fn answer(&self, on: Date) -> Option<&BillAnswerRecord> {
@@ -130,8 +144,13 @@ impl Side {
         })
     }
 
-    /// Whether a member linked a payment to the bill of `on`, answered for it or spoke of the item
-    /// after `since`.
+    /// Whether a member spoke of the item after `since`, in words that are about the bill of `on`.
+    pub(crate) fn did_a_member_speak_of_item(&self, on: Date, since: Timestamp) -> bool {
+        let mut of_item = self.said_of_item(on);
+        of_item.any(|one| one.by.weight() == Weight::Member && one.at > since)
+    }
+
+    /// Whether a member linked a payment to the bill of `on` or answered for it after `since`.
     pub(crate) fn did_a_member_speak(&self, on: Date, since: Timestamp) -> bool {
         let answer = self.answer(on).map(|one| (one.by, one.at));
         let links = self.bills.records.payments.iter();
@@ -140,8 +159,7 @@ impl Side {
             LinkMadeBy::Person(by) => Some((by, one.created_at)),
             LinkMadeBy::Name | LinkMadeBy::Exact => None,
         });
-        let of_item = self.said_of_item(on).map(|one| (one.by, one.at));
-        let mut words = answer.into_iter().chain(links).chain(of_item);
+        let mut words = answer.into_iter().chain(links);
         words.any(|(by, at)| by.weight() == Weight::Member && at > since)
     }
 
@@ -244,6 +262,8 @@ struct Touched {
 /// whole item what let go of it.
 struct Lowered {
     on: Date,
+    /// Which bill of its month it is, before as after.
+    place: i64,
     before: Money,
     after: Money,
     item_said_at: Option<Timestamp>,
@@ -299,6 +319,7 @@ fn lowered(
         });
         (is_less && was.minor_units > 0).then_some(Lowered {
             on,
+            place: before.place(bill.id.on),
             before: was,
             after: is,
             item_said_at: item_said.map(|one| one.at),
@@ -364,6 +385,7 @@ impl Matcher {
             for one in lowered(&before, after.as_ref(), &touched, (day, month), since) {
                 let entry = LoweredBill {
                     bill: BillId { item, on: one.on },
+                    place: one.place,
                     item_name: item_name.clone(),
                     before: one.before,
                     after: one.after,

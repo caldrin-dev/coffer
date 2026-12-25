@@ -21,6 +21,9 @@ CREATE TABLE bills_lowered (
     -- When the agent said of the whole item what let go of the bill, if this very write said it: the
     -- list of what agents said of items then shows it.
     item_said_at INTEGER,
+    -- Which bill of its month it is, 0 for the first: what tells it from the others once the days
+    -- change.
+    place INTEGER NOT NULL CHECK (place >= 0),
     CHECK (before_currency <> after_currency OR after_minor < before_minor)
 ) STRICT;
 

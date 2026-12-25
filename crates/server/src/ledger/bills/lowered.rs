@@ -44,15 +44,24 @@ pub struct LoweredByAgents {
     pub others: usize,
 }
 
-/// What the bill of `one` comes to now, if it is still less and no other list shows why. `side` is
-/// its item, if that is still there and can be read.
-fn stands(one: &LoweredBill, side: Option<&Side>, is_recent: IsRecent<'_>) -> Option<Money> {
+/// The day of the bill of `one` and what it comes to now, if it is still less and no other list shows
+/// why. `side` is its item, if that is still there and can be read.
+fn stands(
+    one: &LoweredBill,
+    side: Option<&Side>,
+    is_recent: IsRecent<'_>,
+) -> Option<(Date, Money)> {
+    let gone = (one.bill.on, one.after);
     let Some(side) = side else {
-        return Some(one.after);
+        return Some(gone);
     };
-    let bill = side.bill_about(one.bill.on);
+    let bill = side.bill_in(one.bill.on, one.place);
     let on = bill.map_or(one.bill.on, |bill| bill.id.on);
-    if side.did_a_member_speak(on, one.at) {
+    // What is said of the day that a bill had is about the one that has it now.
+    let is_anothers = bill.is_none() && side.has_bill(on);
+    let did_a_member_speak = side.did_a_member_speak_of_item(on, one.at)
+        || !is_anothers && side.did_a_member_speak(on, one.at);
+    if did_a_member_speak {
         return None;
     }
     // Listed with what agents said of items, for as long as they say it.
@@ -67,12 +76,13 @@ fn stands(one: &LoweredBill, side: Option<&Side>, is_recent: IsRecent<'_>) -> Op
     }
     let Some(bill) = bill else {
         // An agent's answer for a bill that is gone is listed with what agents closed.
-        let is_listed = side.answer(on).is_some_and(|answer| {
+        let answer = side.answer(on).filter(|_| !is_anothers);
+        let is_listed = answer.is_some_and(|answer| {
             answer.answer.said != BillSaid::StillOwed
                 && answer.by.agent.is_some()
                 && is_recent(answer.at)
         });
-        return (!is_listed).then_some(one.after);
+        return (!is_listed).then_some(gone);
     };
     let let_go = match side.let_go(bill) {
         (_, LetGoBy::Nobody | LetGoBy::Member | LetGoBy::Mark { .. }) => 0,
@@ -84,7 +94,9 @@ fn stands(one: &LoweredBill, side: Option<&Side>, is_recent: IsRecent<'_>) -> Op
         ..bill.amount
     };
     let is_less = now.currency != one.before.currency || now.minor_units < one.before.minor_units;
-    is_less.then_some(now)
+    // What a member's change took off since isn't the agent's.
+    let is_lower_since = now.currency == one.after.currency && now.minor_units < one.after.minor_units;
+    is_less.then_some((on, if is_lower_since { one.after } else { now }))
 }
 
 impl LoweredByAgents {
@@ -107,19 +119,25 @@ impl LoweredByAgents {
         } else {
             stored.sides(&items, month)
         };
-        let mut by_bill: BTreeMap<BillId, LoweredByAgent> = BTreeMap::new();
+        // A bill is the same whatever day of its month it has.
+        let mut by_bill: BTreeMap<(BillId, i64), LoweredByAgent> = BTreeMap::new();
         for one in taken {
             let side = sides.get(&one.bill.item);
-            let Some(after) = stands(one, side, is_recent) else {
+            let Some((due_on, after)) = stands(one, side, is_recent) else {
                 continue;
             };
-            let had = by_bill.get(&one.bill).map(|had| had.before);
+            let month = BillId {
+                on: one.bill.on.first_of_month(),
+                ..one.bill
+            };
+            let bill = (month, one.place);
+            let had = by_bill.get(&bill).map(|had| had.before);
             let had = had.filter(|had| had.currency == one.before.currency);
             let most = had.map_or(0, |had| had.minor_units);
             let shown = LoweredByAgent {
                 item: one.bill.item,
                 name: one.item_name.clone(),
-                due_on: one.bill.on,
+                due_on,
                 before: Money {
                     minor_units: one.before.minor_units.max(most),
                     ..one.before
@@ -127,7 +145,7 @@ impl LoweredByAgents {
                 after,
                 lowered_by: BillSaidBy::new(one.by, one.at),
             };
-            by_bill.insert(one.bill, shown);
+            by_bill.insert(bill, shown);
         }
         let mut shown: Vec<LoweredByAgent> = by_bill.into_values().collect();
         shown.sort_by_key(|one| Reverse(one.lowered_by.at));

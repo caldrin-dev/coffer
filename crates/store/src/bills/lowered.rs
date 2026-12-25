@@ -50,6 +50,9 @@ pub struct ReachedBills {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBill {
     pub bill: BillId,
+    /// Which bill of its month it is, 0 for the first. A change of the days takes the first to the
+    /// first and so on, so this tells whether the bill has a day since, and which.
+    pub place: i64,
     /// The item's name then, as the item may be gone.
     pub item_name: String,
     /// What the bill came to: what payments paid of it and what was left to pay.
@@ -242,7 +245,7 @@ impl StoreTx {
         sqlx::query(
             "INSERT INTO bills_lowered (item_id, item_name, due_on, before_minor, \
              before_currency, after_minor, after_currency, by_member, by_agent, lowered_at, \
-             item_said_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             item_said_at, place) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(one.bill.item.to_string())
         .bind(&one.item_name)
@@ -255,6 +258,7 @@ impl StoreTx {
         .bind(one.by.agent.map(|agent| agent.to_string()))
         .bind(one.at.as_millisecond())
         .bind(one.item_said_at.map(Timestamp::as_millisecond))
+        .bind(one.place)
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -288,6 +292,7 @@ fn from_row(row: &SqliteRow) -> Result<LoweredBill, StoreError> {
     };
     Ok(LoweredBill {
         bill: super::bill(row)?,
+        place: int(row, "place")?,
         item_name: text(row, "item_name")?,
         before: money("before_minor", "before_currency")?,
         after: money("after_minor", "after_currency")?,

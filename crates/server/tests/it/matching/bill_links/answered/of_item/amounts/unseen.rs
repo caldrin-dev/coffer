@@ -2,6 +2,8 @@
 //! sees on one of the lists of what agents did. The rent of 1,000 is due on 5 November, and today is
 //! 15 November.
 
+mod days;
+
 use super::super::super::reached::{bank, lists};
 use super::*;
 
