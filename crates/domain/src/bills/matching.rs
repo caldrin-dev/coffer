@@ -1,5 +1,6 @@
 //! The one place that links a payment to a bill without being told (rule 4).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::civil::Date;
@@ -143,6 +144,49 @@ pub fn still_stands(
         link: *link,
         name: by.cloned(),
     })
+}
+
+/// What becomes of coffer's own links whose payments count again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PaidAgain {
+    /// Those whose bill other payments pay without them.
+    pub gone: Vec<BillLink>,
+    /// Those whose bill needs them.
+    pub stay: Vec<BillLink>,
+}
+
+/// Which of `back`, coffer's own links of `input` whose payments didn't count for a time and do
+/// again, go because others paid the bill meanwhile (design §7). One whose bill has no date, or
+/// that counts for nothing for another reason, is in neither list: it is asked about later.
+///
+/// Where several would each do without the others, those of the oldest payments stay, as they are
+/// matched first.
+#[must_use]
+pub fn paid_again(input: &BillsInput, back: &[BillLink]) -> PaidAgain {
+    let book = Book::since(input, |_| Date::MIN);
+    let of = |link: &BillLink| (link.transaction, link.bill);
+    let mut back: Vec<(&BillLink, Date)> = back
+        .iter()
+        .filter_map(|link| Some((link, book.payment(link.transaction)?.payment.posted_on)))
+        .collect();
+    back.sort_by_key(|(link, posted_on)| Reverse((*posted_on, link.transaction, link.bill)));
+    let mut found = PaidAgain::default();
+    let mut gone = BTreeSet::new();
+    for (link, _) in back {
+        let Some(bill) = book.bills.get(&link.bill) else {
+            continue;
+        };
+        if !bill.links.iter().any(|one| of(one) == of(link)) {
+            continue;
+        }
+        if bill.is_paid_by(|one| of(one) != of(link) && !gone.contains(&of(one))) {
+            gone.insert(of(link));
+            found.gone.push(*link);
+        } else {
+            found.stay.push(*link);
+        }
+    }
+    found
 }
 
 /// The bill `paid` pays, with the name that decided it unless its amount did, or why coffer doesn't

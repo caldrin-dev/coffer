@@ -7,7 +7,6 @@ use coffer_domain::identity::{Actor, Scope, TokenName};
 use coffer_domain::ids::AccountId;
 use coffer_domain::net_worth::NetWorthInterval;
 use coffer_domain::policy::{AccountLevel, AccountScope, TokenGrant};
-use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
 use http_body_util::BodyExt as _;
 use secrecy::ExposeSecret as _;
@@ -435,10 +434,7 @@ async fn bearer_on_a_page(scene: &Family, uri: &str) -> (StatusCode, String) {
         )
         .body(Body::empty())
         .unwrap();
-    let response = router(scene.world.server.app_state())
-        .oneshot(request)
-        .await
-        .unwrap();
+    let response = scene.world.server.app().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8(bytes.to_vec()).unwrap())

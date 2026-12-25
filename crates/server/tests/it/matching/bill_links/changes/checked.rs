@@ -121,14 +121,18 @@ struct Bill {
 
 impl Bill {
     fn is_paid(&self) -> bool {
+        let is_said = self.said.map(|one| one.said) == Some(BillSaid::PaidAnotherWay);
+        is_said || self.is_paid_by_its_links()
+    }
+
+    /// Whether its payments close it, by what they add up to or because one of them, or all of them
+    /// as somebody said, are all of it.
+    fn is_paid_by_its_links(&self) -> bool {
         let paid: i64 = self.links.values().map(|link| link.amount_minor).sum();
+        let is_all = self.said.map(|one| one.said) == Some(BillSaid::PaidInFull);
         self.amount.is_some_and(|all| paid >= all)
             || self.links.values().any(|link| link.closes)
-            || match self.said.map(|one| one.said) {
-                Some(BillSaid::PaidAnotherWay) => true,
-                Some(BillSaid::PaidInFull) => paid > 0,
-                Some(BillSaid::Skipped | BillSaid::StillOwed) | None => false,
-            }
+            || is_all && paid > 0
     }
 
     fn is_closed(&self) -> bool {
@@ -282,6 +286,16 @@ impl Item {
         self.rests_on.keys().copied()
     }
 
+    /// Whether coffer itself linked `payment` to one of its bills, or only to one that has no date
+    /// any more if `gone`.
+    pub fn has_coffers(&self, payment: TransactionId, gone: bool) -> bool {
+        let mut days = self.links.iter();
+        days.any(|(on, links)| {
+            let link = links.get(&payment);
+            link.is_some_and(|link| !is_somebodys(link)) && !(gone && self.planned.contains_key(on))
+        })
+    }
+
     /// The dates of its first bills.
     pub fn first_dates(&self) -> Vec<Date> {
         self.planned.keys().take(4).copied().collect()
@@ -400,6 +414,8 @@ pub(super) struct Household<'a> {
     pub replanned: &'a LinksOf,
     /// coffer's links by a name that was replaced, and that nothing has let it judge since.
     pub renamed: &'a LinksOf,
+    /// coffer's links whose payment was marked, and that nothing has let it judge since.
+    pub left_out: &'a LinksOf,
 }
 
 /// Whether a biller who also sells other things may have been paid `paid` for a bill of which
@@ -575,17 +591,12 @@ impl Household<'_> {
         if stays.is_closed() && !now.is_closed() {
             return Err("a closed bill opened");
         }
+        let mut there = now.links.iter();
+        if there.any(|(payment, link)| self.is_paid_again(at, on, *payment, link)) {
+            return Err("a payment that counts again paid a bill that others had paid");
+        }
         // One that only a marked payment closed takes another while that counts for nothing.
-        let mut counted = stays.clone();
-        counted.links.retain(|payment, link| {
-            let mark = self.payment(*payment).and_then(|one| one.mark);
-            match mark {
-                None => true,
-                Some(Mark::Duplicate) => is_somebodys(link),
-                Some(Mark::Transfer(_)) => false,
-            }
-        });
-        if counted.is_closed() && now.links != stays.links {
+        if self.counted(&stays).is_closed() && now.links != stays.links {
             return Err("a closed bill has other payments");
         }
         let planned = after.planned.get(&on);
@@ -602,6 +613,33 @@ impl Household<'_> {
             return Err("a biller who also sells other things was paid by another amount");
         }
         Ok(())
+    }
+
+    /// `bill` with the links that count.
+    fn counted(&self, bill: &Bill) -> Bill {
+        let mut counted = bill.clone();
+        counted.links.retain(|payment, link| {
+            let mark = self.payment(*payment).and_then(|one| one.mark);
+            match mark {
+                None => true,
+                Some(Mark::Duplicate) => is_somebodys(link),
+                Some(Mark::Transfer(_)) => false,
+            }
+        });
+        counted
+    }
+
+    /// Whether coffer's own `link` of the payment `id` was left out, counts again, and is to a bill
+    /// of `on` that the other payments pay without it.
+    fn is_paid_again(&self, at: usize, on: Date, id: TransactionId, link: &Link) -> bool {
+        let after = &self.after[at];
+        let mut others = self.counted(&after.bill(on));
+        others.links.remove(&id);
+        !is_somebodys(link)
+            && self.left_out.contains(&(at, id))
+            && self.payment(id).is_some_and(|one| one.mark.is_none())
+            && after.planned.contains_key(&on)
+            && others.is_paid_by_its_links()
     }
 
     /// Whether the links that `now` has and `stays` hasn't could come one after the other, each to a
@@ -626,7 +664,8 @@ impl Household<'_> {
     }
 
     /// Whether something happened to this payment or its bill of `on` that has coffer take its link
-    /// back. That the payment is marked is none.
+    /// back. That the payment is marked is none, but others may have paid the bill by the time it
+    /// isn't any more.
     fn may_go(&self, at: usize, on: Date, id: TransactionId, link: &Link) -> bool {
         let Some(payment) = self.payment(id) else {
             return false;
@@ -642,7 +681,8 @@ impl Household<'_> {
         // An open one is judged again for any new filing, too.
         let is_open = !after.bill_with(on, id, link).is_closed();
         let is_judged = payment.is_refiled || self.replanned.contains(&(at, id));
-        pays_another || is_filed_away || (is_open && is_judged)
+        let is_paid_again = self.is_paid_again(at, on, id, link);
+        pays_another || is_filed_away || is_paid_again || (is_open && is_judged)
     }
 
     /// Whether coffer may have linked this payment to the bill of `on` by itself. The link closes its

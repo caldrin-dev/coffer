@@ -21,7 +21,7 @@ mod upstream;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use coffer_domain::accounts::ConnectionLabel;
@@ -129,6 +129,8 @@ pub struct TestServer {
     pub places: Arc<Places>,
     registry: ProviderRegistry,
     fetch_deadline: Duration,
+    /// What [`TestServer::app`] made.
+    app: OnceLock<axum::Router>,
     _dir: Option<TempDir>,
 }
 
@@ -211,6 +213,7 @@ impl TestServer {
     }
 
     fn use_registry(&mut self, registry: ProviderRegistry) {
+        self.app = OnceLock::new();
         self.registry = registry.clone();
         self.sync = Arc::new(
             SyncService::new(
@@ -400,6 +403,7 @@ impl TestServer {
             places: Arc::default(),
             registry,
             fetch_deadline: FETCH_DEADLINE,
+            app: OnceLock::new(),
             _dir: dir,
         }
     }
@@ -428,6 +432,16 @@ impl TestServer {
             config: self.config.clone(),
             clock: Arc::clone(&self.services_clock),
         }
+    }
+
+    /// The application router, made at the first request and kept, as `serve` keeps its own:
+    /// making one costs a debug build some ten milliseconds, many times what a request takes.
+    /// Another provider makes a new one. It never sees `config` or `places` set after it was
+    /// made: a test that sets them later makes its own from [`TestServer::app_state`].
+    pub fn app(&self) -> axum::Router {
+        self.app
+            .get_or_init(|| crate::http::router(self.app_state()))
+            .clone()
     }
 
     /// Stores a theme name the schema would refuse (`Mochi`, upper case)

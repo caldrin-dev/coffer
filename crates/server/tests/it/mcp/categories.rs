@@ -6,7 +6,6 @@ use axum::http::{Method, Request, StatusCode, header};
 use coffer_domain::identity::{Actor, Scope, TokenName};
 use coffer_domain::ids::AgentTokenId;
 use coffer_domain::policy::{TokenAreas, WriteArea};
-use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
 use coffer_server::testkit::TestServer;
 use http_body_util::BodyExt as _;
@@ -70,10 +69,7 @@ impl Household {
             .header("idempotency-key", KEY)
             .body(Body::from(body.to_string()))
             .unwrap();
-        let response = router(self.server.app_state())
-            .oneshot(request)
-            .await
-            .unwrap();
+        let response = self.server.app().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap())
