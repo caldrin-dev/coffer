@@ -76,7 +76,7 @@ impl HeldQuestions {
         self.closed.send_replace(true);
     }
 
-    /// [`Self::close`], for a test without a listener.
+    /// Ends every wait as a stop does, for a test without a listener.
     #[cfg(feature = "testkit")]
     pub fn close_for_tests(&self) {
         self.close();
