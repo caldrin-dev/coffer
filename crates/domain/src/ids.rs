@@ -207,6 +207,10 @@ id_type!(
     /// Identifies a rule that files or assigns transactions.
     RuleId
 );
+id_type!(
+    /// Identifies what somebody said a bank's name for a buyer is.
+    BuyerLinkId
+);
 
 #[cfg(test)]
 mod tests {

@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod audit;
 pub mod bills;
+pub mod buyers;
 pub mod forecast;
 pub mod future;
 pub mod fx;

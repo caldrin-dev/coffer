@@ -8,6 +8,7 @@ mod audit;
 mod balances;
 mod bills;
 mod busy;
+mod buyers;
 mod categories;
 mod changes;
 mod connections;
@@ -83,6 +84,7 @@ pub use bills::{
     SaidBy, WhyJudged,
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
+pub use buyers::BuyerLinkRecord;
 pub use categories::{
     CategoryChanges, CategoryGroupChanges, CategoryGroupRecord, CategoryRecord, NewCategory,
     NewCategoryGroup,

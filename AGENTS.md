@@ -61,7 +61,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
   `orders`, the orders a purchase paid for: `address.rs` what an order's text
-  may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
+  may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps;
+  `buyers`, who bought a purchase: what a bank's name was said to be, the person shown (`person_shown`, which the
+  store's SQL is tested against) and, in `buyers/holders.rs`, whose an account is over time. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
@@ -85,6 +87,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
   `sources.rs`, the one place a record gets another transaction, puts it, and `delete_source` there
   hands a hold's to the record its caller says replaced it),
+  who bought (`buyers.rs`: what people said the banks' names are, account holders, and `person_shown!`, **the only SQL that
+  says who a purchase is shown to be by**: the listing, its filter, counts and spending by person all take it, and nothing
+  that writes a transaction reads it but rules, which leave a linked buyer alone),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth

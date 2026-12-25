@@ -207,6 +207,12 @@ this?", then "Always, or since a date?".
   by account and `buyer_key`.
 - Query plans and times are checked over 20,000 purchases, most a holder's: a rare and a common person, a count, a deep
   page, spending. The unfiltered review count works out no person.
+- **Measured on 2026-12-25**, 20,000 purchases on 10 accounts with 3 holder periods each, 15% with a bank's name, 5% set
+  by hand, the medians of 5 runs of these queries alone in SQLite 3.54: a page of 50 unfiltered under 0.1 ms, of a common
+  person 0.6 ms, of a rare one (5 purchases) 14.5 ms, of nobody 0.8 ms, a deep page 0.1 ms, a count 8.9 ms, spending by
+  person over everything 14.8 ms, the unfiltered review count 0.2 ms from its index alone. The filter reads
+  purchases in the page's order (`transactions_posted_id`), and each looks up its link
+  (`buyer_links_key_account`) or its period (the primary keys): no table of links or holders is scanned.
 - Pages keep their cursor. The documentation says that a link changed between two pages can change the list.
 
 ## 9. Steps, each one pull request with a security review

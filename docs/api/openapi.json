@@ -25573,6 +25573,7 @@
         "type": "object",
         "description": "One category, group, payee or assignee.",
         "required": [
+          "not_a_member",
           "amount",
           "count",
           "for_goals",
@@ -25610,7 +25611,7 @@
               "string",
               "null"
             ],
-            "description": "The category, group or member id, or the payee's text in lower case; `null` for what\nis assigned to nobody."
+            "description": "The category, group or member id, or the payee's text in lower case; `null` for what\nshows nobody."
           },
           "left_out": {
             "$ref": "#/components/schemas/Money",
@@ -25631,7 +25632,11 @@
               "string",
               "null"
             ],
-            "description": "`null` for what is assigned to nobody. A payee's is its most recent spelling."
+            "description": "`null` for what shows nobody. A payee's is its most recent spelling."
+          },
+          "not_a_member": {
+            "type": "boolean",
+            "description": "On an `assignee` line: `name` is a bank's name for a buyer that somebody said is no\nmember's, and `key` is that answer's id, not a member's. Two such answers are two lines."
           },
           "possible_duplicate": {
             "$ref": "#/components/schemas/Money",
