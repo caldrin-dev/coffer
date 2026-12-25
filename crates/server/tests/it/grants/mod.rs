@@ -13,6 +13,7 @@ mod access;
 mod areas;
 mod bucket_channels;
 mod buyers;
+mod buyers_measured;
 mod compact_answers;
 mod endpoints;
 mod fx_channels;

@@ -92,6 +92,15 @@ impl Household {
         ] {
             told.push(self.told(Method::GET, uri, None).await);
         }
+        // Spending counts every account, so it is refused rather than narrowed.
+        for uri in [
+            "/api/v1/reports/spending?from=2026-10-01&to=2026-10-31&by=assignee",
+            "/api/v1/reports/spending?from=2026-10-01&to=2026-10-31",
+        ] {
+            let spending = self.told(Method::GET, uri, None).await;
+            assert_eq!(spending.1, StatusCode::FORBIDDEN, "{uri}");
+            told.push(spending);
+        }
         for one in &self.bought {
             let uri = format!("/api/v1/transactions/{one}");
             told.push(self.told(Method::GET, &uri, None).await);

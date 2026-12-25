@@ -43,8 +43,8 @@ pub(super) const AREAS_HELP: &str = "Choose what a write or admin token may chan
 
 const EVERYTHING_LABEL: &str = "Everything";
 
-const EVERYTHING_HINT: &str = "Every change above, and those no choice above covers: accounts, bank \
-                               connections, rules, transactions entered or deleted by hand, \
+const EVERYTHING_HINT: &str = "Every change above, saying who bought included, and those no choice \
+                               above covers: accounts, bank connections, rules, transactions entered or deleted by hand, \
                                deleted planned items, exchange rates, emergency funds and \
                                household settings. Choose it alone.";
 

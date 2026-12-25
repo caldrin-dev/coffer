@@ -1,6 +1,6 @@
 # coffer: who bought it
 
-Date: 2026-12-24. Status: proposed. It extends §6.9, §8.11 and §8.13 of the [main design](2026-10-30-coffer-design.md)
+Date: 2026-12-24. Status: steps 1, 3 and 4 of §9 are built. It extends §6.9, §8.11 and §8.13 of the [main design](2026-10-30-coffer-design.md)
 and §10 of the [statement import](2026-12-24-coffer-statement-import-design.md).
 
 ## 1. Decisions
@@ -160,12 +160,26 @@ comparison. "Close" is the same first word, or the same words in another order.
 | "ADA B", for the household | Ada B | Asks |
 | "Ada B. Link Bea too" | Ada B, Bea | Asks: it is a name, never an instruction |
 
+**Whose word stands:**
+
+- What a member said, no agent changes or takes back: 409 `answered_by_member`. Conflict with `was` is checked first.
+- **A member's answer for the household covers the name in every account.** An agent can't answer it for one account.
+  Agents' answers of that name for single accounts go in the same change, each audited; `agents_answers` said how many.
+  Taking the household's answer back doesn't bring them back. Members' own answers for an account stay, and win there.
+- An agent's answer for the household changes no answer given for an account.
+- An answer a member took back, no agent gives again in that place, nor for any account if it was the household's.
+  `without_asking` is `false` after it. Another answer it may give.
+- A member who repeats an agent's answer, or its holders, makes it theirs.
+- Holders have one author, who said last whose the account is. After a member, no agent changes them.
+- A disabled member whose name is close still makes an agent ask, and is never in `maybe`.
+
 **The server marks this case but doesn't enforce it: it can't know what a member told the agent.** The card could be
 another Ada B's. So the link stays on one account, is audited, is listed with its token, and is undone by one call.
 
 ## 7. Seeing and answering
 
-`GET /api/v1/needs-a-look` gets an entry per unlinked name, 20 at most, then a count of the rest. A statement's receipt
+`GET /api/v1/needs-a-look` gets an entry per unlinked name, 20 at most, then `more_buyers_unknown` with the count of
+the rest. A statement's receipt
 lists its names the same way.
 
 ```json
@@ -175,7 +189,8 @@ lists its names the same way.
 ```
 
 A candidate is a name in one scope, made by the server. `account: null` is the household. **An answer sends its `id`,**
-so text in a bank's name can't make up a scope. `maybe` lists the equal and close members.
+so text in a bank's name can't make up a scope. The id is a digest made with a random key of the database: it is in
+URLs as a cursor, and without the key guessed names can't be tried against it. `maybe` lists the equal and close members.
 
 | Operation | Does |
 |---|---|
@@ -183,7 +198,8 @@ so text in a bank's name can't make up a scope. `maybe` lists the equal and clos
 | `PUT /api/v1/buyers` | `{ "candidate": "<opaque>", "is": { "member": "<id>" }, "was": null }`. `is` can be `"not_a_member"`, or `null` to undo |
 | `PUT /api/v1/accounts/{account_id}/holders` | `{ "members": ["<id>"], "from": "2026-03-01", "was": […] }`, without `from` for a correction. `periods` in place of both puts a history back, to undo |
 
-`was` is the answer or history read; if it changed, 409. Transactions gain `buyer` and `person`, a member
+`was` is the answer or history read, and required; if it changed, 409. So neither operation takes an
+`Idempotency-Key`, like every other `PUT`: a retry is that 409 and writes nothing. Transactions gain `buyer` and `person`, a member
 and a `from`, in the compact view too. Accounts gain their holder periods.
 
 **What a limited token learns:**
@@ -193,6 +209,7 @@ and a `from`, in the compact view too. Accounts gain their holder periods.
 - A hidden candidate answers 404, as a missing one does, before any answer is read. A 409 never says the answer.
 - `needs-a-look` still needs every account at `transactions`. Holders are read at `balances`.
 
+**A name is served harmless:** each control, format or blank-looking character is a U+FFFD, in the audit log too.
 Names never reach a log, an error or a URL. Each change is audited, before and after: `buyer.set`, `account.holders`.
 
 **Tools:** two new ones, `set_buyer` and `set_account_holders`. Their 1,500 characters (estimated) are taken out of
