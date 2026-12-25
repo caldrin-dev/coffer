@@ -47,7 +47,7 @@ use serde::de::DeserializeOwned;
 use super::AppState;
 use super::api;
 use super::browser_reports;
-use super::extract::session_cookie_value;
+use super::extract::{CheckedSession, PageActor, session_cookie_value};
 use super::outcome::look_first_after;
 use super::problem::{Outcome, Problem, ProblemCode, set_retry_after};
 use super::routes::Routes;
@@ -300,9 +300,12 @@ pub(super) async fn render_error_pages(
         }
         return shown;
     }
-    let member = match cookie {
-        Some(cookie) => member_for(&state, &cookie).await,
-        None => None,
+    let checked = response.extensions().get::<CheckedSession>();
+    let member = match (checked, cookie) {
+        // Checked already: once is enough for a request.
+        (Some(CheckedSession(Ok(actor))), _) => state.store.get_member(actor.member).await.ok(),
+        (None, Some(cookie)) => member_for(&state, &cookie).await,
+        (Some(CheckedSession(Err(_))), _) | (None, None) => None,
     };
     let look = state.appearance.look(member.as_ref()).await;
     let body = layout::page(
@@ -420,8 +423,8 @@ impl FromRequestParts<AppState> for PageSession {
         let cookie = session_cookie_value(&parts.headers)
             .ok_or_else(|| PageError::from(AuthError::Unauthenticated))?
             .to_owned();
-        let actor = state.sessions.resolve(&cookie).await?;
-        super::busy::begun(parts, state, &actor);
+        let checked = PageActor::from_request_parts(parts, state).await;
+        let PageActor(actor) = checked.map_err(PageError)?;
         let member = state
             .store
             .get_member(actor.member)

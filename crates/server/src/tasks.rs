@@ -13,15 +13,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
+use tokio::time::Instant;
 use tracing::Instrument as _;
+
+use crate::places::{self, carried};
 
 /// How many pieces of work go on at once in one [`Outliving`]. A household needs one
 /// or two; the limit keeps a caller who leaves again and again from piling them up.
 const OUTLIVING_AT_ONCE: u32 = 4;
 
-/// How long a caller waits for a place: work that goes well takes a second or two, and
-/// one that doesn't may hold its place for minutes.
-pub(crate) const PLACE_WAIT: Duration = Duration::from_secs(10);
+/// How long a caller that no request sent waits for a place: as long as a request would.
+const PLACE_WAIT: Duration = places::WAIT;
 
 /// The work ended in a panic, so it has no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,60 +35,58 @@ pub(crate) async fn run_apart<F>(task: &'static str, work: F) -> Result<F::Outpu
 where
     F: Future<Output: Send + 'static> + Send + 'static,
 {
-    tokio::spawn(work.in_current_span()).await.map_err(|err| {
+    let work = carried(work.in_current_span());
+    tokio::spawn(work).await.map_err(|err| {
         tracing::error!(task, panicked = err.is_panic(), "a task ended abnormally");
         Panicked
     })
 }
 
 /// Work that outlives the request that asked for it, a bounded number at a time,
-/// and that the server waits for before it stops.
+/// and that the server waits for before it stops. It keeps what its request holds
+/// ([`crate::places`]) until it ends.
 #[derive(Debug)]
 pub(crate) struct Outliving {
     places: Arc<Semaphore>,
     /// How many places there are.
     most: u32,
     closed: watch::Sender<bool>,
-    /// How long a caller waits for a place.
-    wait: Duration,
 }
 
 impl Default for Outliving {
     fn default() -> Self {
-        Self::waiting(PLACE_WAIT)
+        Self::at_most(OUTLIVING_AT_ONCE as usize)
     }
 }
 
 impl Outliving {
-    /// Places whose callers wait `wait` at most for one.
-    pub(crate) fn waiting(wait: Duration) -> Self {
-        Self::at_most(OUTLIVING_AT_ONCE as usize, wait)
-    }
-
-    /// `most` places, and never more than [`OUTLIVING_AT_ONCE`], whose callers wait `wait` at most.
-    pub(crate) fn at_most(most: usize, wait: Duration) -> Self {
+    /// `most` places, and never more than [`OUTLIVING_AT_ONCE`].
+    pub(crate) fn at_most(most: usize) -> Self {
         let most =
             u32::try_from(most).map_or(OUTLIVING_AT_ONCE, |most| most.min(OUTLIVING_AT_ONCE));
         Self {
             places: Arc::new(Semaphore::new(most as usize)),
             most,
             closed: watch::Sender::new(false),
-            wait,
         }
     }
 
-    /// Waits for a place to work in, first come first served, [`PLACE_WAIT`] at most or as
-    /// long as [`Self::waiting`] was told; `None` when none came free or the places are
+    /// Waits for a place to work in, first come first served, until its request's one deadline
+    /// or for [`PLACE_WAIT`]; `None` when none came free or the places are
     /// closed. Nothing has started yet, so a caller dropped here leaves nothing behind.
     pub(crate) async fn place(&self) -> Option<Place> {
         let mut closed = self.closed.subscribe();
         let free = Arc::clone(&self.places).acquire_owned();
+        let deadline = places::deadline().unwrap_or_else(|| Instant::now() + PLACE_WAIT);
         tokio::select! {
             // First, so that a place freed while the server stops goes to nobody.
             biased;
             () = stopped(&mut closed) => None,
-            held = tokio::time::timeout(self.wait, free) => {
-                held.ok()?.ok().map(|held| Place { _held: held })
+            held = places::before(deadline, free) => {
+                if held.is_none() {
+                    places::no_place();
+                }
+                held?.ok().map(|held| Place { _held: held })
             }
         }
     }
@@ -143,7 +143,7 @@ impl Place {
             }
         };
         // Not joined: it ends by itself, and `Outliving::finished` waits for it.
-        drop(tokio::spawn(outliving.in_current_span()));
+        drop(tokio::spawn(carried(outliving.in_current_span())));
         heard.await.unwrap_or(Err(Panicked))
     }
 }

@@ -303,8 +303,14 @@ counted.
 - `requests at once`, for each credential that asked for something: its `kind` (`token`, `app` or
   `session`), its id as `credential`, how many `requests`, and how many were running and how many
   waited for their turn to write, the most (`_peak`) and the number for half of the time (`_usual`).
+  A request that waits for one of its places counts as running.
 - `the store at its busiest`: the database `connections` lately needed at once, of 10, the most
   `writers_in_line`, and the longest one waited (`longest_wait_ms`).
+
+Whatever `RUST_LOG` says of that, a warning, `requests were refused to keep coffer quick for the others`,
+says at most every 5 minutes, and when coffer stops, how many requests were refused: `too_many_at_once` (a
+credential had 32 in progress), `no_place_in_time` (25 seconds of waiting) and `late_bodies`, with the kind and
+id of the credential refused most.
 
 No name, address, path or amount is in them. To find a token by its id, ask `GET /api/v1/me` with
 it: `agent.id`.

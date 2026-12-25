@@ -3,21 +3,17 @@
 //! halfway (limits spec §5). The server lets the batch under way end before it stops, and starts
 //! no other.
 
-use std::time::Duration;
-
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::RuleId;
 
 use crate::ledger::{Ledger, LedgerError};
 use crate::tasks::{Outliving, Place};
 
-/// How long a run waits for one of the places: as long as a request may wait in all (limits
-/// spec §3.2). An agent that sends six side by side has two that wait, and both get their turn.
-const RUN_WAIT: Duration = Duration::from_secs(25);
-
-/// The places rules run and are taken back in.
+/// The places rules run and are taken back in. A run waits for one until its request's one
+/// deadline (limits spec §3.2): of six that an agent sends side by side two wait, and both get
+/// their turn.
 pub(in crate::ledger) fn places() -> Outliving {
-    Outliving::waiting(RUN_WAIT)
+    Outliving::default()
 }
 
 /// Every place to run a rule in, taken by a test: free again when dropped, or one at a time.

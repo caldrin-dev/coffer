@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZero;
 use std::thread::available_parallelism;
-use std::time::Duration;
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::bills::{Bill, BillLink, BillState, Bills, words_since};
@@ -22,17 +21,14 @@ use jiff::civil::Date;
 use super::input;
 use super::kept::every_date;
 use crate::ledger::LedgerError;
+use crate::places::kept;
 use crate::tasks::{Outliving, Place};
-
-/// How long a request waits for its turn to have words counted: as long as one may wait in all
-/// (limits spec §3.2).
-const COUNT_WAIT: Duration = Duration::from_secs(25);
 
 /// The places words are counted in: a few for the whole server, as each count keeps a processor
 /// busy and holds a year of payments. One processor is left for all else, if there is another.
 pub(crate) fn count_places() -> Outliving {
     let processors = available_parallelism().map_or(1, NonZero::get);
-    Outliving::at_most(processors.saturating_sub(1).max(1), COUNT_WAIT)
+    Outliving::at_most(processors.saturating_sub(1).max(1))
 }
 
 fn is_one_off(bills: &ItemBills) -> bool {
@@ -111,13 +107,14 @@ impl WordsRead {
 }
 
 /// Does `work` on a thread that may be held up. It goes on when its request goes away, so it holds
-/// `place` itself, to its end.
+/// `place` and what its request holds itself, to its end.
 async fn count_in<T: Send + 'static>(
     place: Place,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, LedgerError> {
+    let of_request = kept();
     let counted = tokio::task::spawn_blocking(move || {
-        let _held = place;
+        let _held = (place, of_request);
         work()
     });
     // The error's text holds the panic's message, which goes nowhere.
