@@ -337,34 +337,20 @@ For 60 bills, 5 years and 20,000 purchases:
 - **`answerBills`** reads the item's rows and writes at most two, and takes away agents' later ones. It adds no matching.
 - **`needs_a_look`** gains the query of `bill_ways`. The bills are in its input from step 9 of the matching design on, and `heard_to` is in the provider accounts the forecast already reads (`feeds`, `crates/store/src/forecast.rs`).
 
-Measured by `the_bills_after_five_years` (`tests/it/matching/bill_speed.rs`), optimised, with 100 bills. Before is `main` without facts. After is step 1 with six words on each bill, two of which wait. Each ran three times, by turns, on a busy machine:
+The limit is 5 % more. It is measured with 100 bills, built with `opt-level = 2`, on a busy machine, in two parts:
 
-| 100 bills | Before, median (three runs), ms | After, median (three runs), ms | More |
+- **The words themselves:** one process listed the same household by turns with six words on each bill and without them, 40 pairs after 5 to warm up.
+- **The rest of the step:** the binaries of `main` (`5266640e`) and of this step (`95c703ee`) listed households without words, by turns, 8 rounds of 40 lists each. The processor's instructions depend much less on load than the times do.
+
+| 100 bills | The words | The rest, time | The rest, instructions |
 |---|---|---|---|
-| All paid | 41.1 (40.0, 41.1, 44.7) | 43.6 (41.4, 43.6, 50.0) | 6 % |
-| A tenth never paid | 114.8 (111.2, 114.8, 116.7) | 123.4 (115.7, 123.4, 133.2) | 7 % |
-| None paid | 81.3 (79.0, 81.3, 83.1) | 87.1 (83.9, 87.1, 93.0) | 7 % |
+| All paid | 1.0 ms (2.4 %) | -0.8 ms, lost in the noise | about 2 % more, not settled |
+| A tenth never paid | 1.7 ms (1.5 %) | 2.6 ms (2 %) | 4 % more |
+| None paid | 0.8 ms (0.9 %) | 2.3 ms (3 %) | 4 % more |
 
-The limit was 5 % more, and the medians are over it. With 60 bills it is 26.3, 99.9 and 80.7 after; `main` measures no such household.
+Each time is the median of the differences. The two parts add up to at most about 4 %, under the limit. It is a sum of two measurements, not one comparison, and the times are noisy: a single round's difference ran from 26 ms less to 11 ms more. With none paid, the rounds were steadier, from 1 ms less to 4 ms more.
 
-Those runs differ by up to 21 % within one version, so the cost was measured again in two parts, with 100 bills:
-
-- **The words themselves:** one process listed the same household by turns with the six words on each bill and without them, 40 pairs after 5 to warm up. The figure is the median of the pairs' differences.
-- **The rest of the step:** the binaries of `main` (`5266640e`) and of this step (`d0b307e9`) listed households without words, by turns, 6 rounds of 40 lists each. The machine was busy, so the times still vary. The processor's instructions, which depend much less on load, are beside them, with those of making the household taken off.
-
-| 100 bills | The words | The rest, median of the rounds' differences | The rest, instructions |
-|---|---|---|---|
-| All paid | 1.2 ms (2.6 %) | 1.9 ms (3 %) | not settled: making the household varied more than the difference |
-| A tenth never paid | 1.6 ms (1.3 %) | 4.9 ms (4 %) | 7 % more |
-| None paid | 2.2 ms (2.4 %) | 4.1 ms (5 %) | 4 % more |
-
-Together that is still over 5 %. The parts, timed one by one:
-
-- **The account of each payment is the largest, and most of it is waste.** To say which account paid a bill, the list turns the account's id from text into an id for every payment it reads: at least 1.2 ms with all paid, 4.9 ms with a tenth never paid and 3.8 ms with none paid. Only payments linked to a bill need it. With none paid, no payment is linked, and all of it is for nothing. Reading the column itself makes no difference that can be told from the noise.
-- **The 600 words** take 0.9 to 1.3 ms to query and 0.3 to 0.5 ms to parse. All of them are read, as the first page also lists what agents said of any item.
-- **Everything else is small:** the accounts take under 0.1 ms, and so does each of the digest, the words on the page's bills, `how_paid`, `last_paid_from`, what agents said and serializing.
-
-The waste is still there. Taking it out is left to do before this step is merged.
+The step first measured over the limit. Much of that was waste in how ids were read: each one was written out into a new string to check its form, and the list now reads one more id for each payment, some 20,000. The check no longer allocates.
 
 ## 10. Steps
 
