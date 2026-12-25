@@ -214,7 +214,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do, which purchases on its days it doesn't list, and the plan, a digest of the preview and all the result depends on,
   `standing.rs`, the one place that chooses which record each line of a file stands for, merged purchases' included, once, for the import to store: receipts, merges and the list of possible duplicates read that and never choose again, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines and asks about those,
-  `undoing.rs`, whose `Undoing` alone decides what an undo deletes, gives back and keeps, for its preview and the undo both,
+  `undoing.rs`, whose `Undoing` alone decides what an undo deletes, gives back and keeps, for its preview and the undo both, `asking_again.rs` which purchases that stay it asks about, since an undone file proves nothing,
   and no import changes a purchase but whether it may be a duplicate; which line a merged purchase shows is `ledger/duplicates/shown.rs`'s, by the number each import gets and never by a clock);
   the scheduler, whose worker performs queued runs and whose ticker queues
   scheduled ones, started by `serve`); `canonical` (changes to

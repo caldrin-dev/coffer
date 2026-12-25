@@ -16,6 +16,7 @@ mod large;
 mod limits;
 mod merged;
 mod proven;
+mod proves_nothing;
 mod races;
 mod stale;
 mod taken_back;

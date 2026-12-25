@@ -695,7 +695,7 @@
 - **Undoing an import deletes purchases,** so it asks what an import asks: a member, in a browser or in the phone app, with
   write access to every account, checked again under the write lock. It isn't only for whoever imported the file. It deletes
   only what no other import lists and nobody worked on, and only as its preview said: a digest of each purchase's
-  revision and of what becomes of it is compared under the lock. The undo and each purchase it deletes or gives back are
+  revision and of what becomes of it, and of the pairs it will ask about again, is compared under the lock. The undo and each purchase it deletes or gives back are
   audited. What it kept can then be deleted by hand, with the access that deleting any other purchase needs, a token's included.
 - **Which statement line came last goes by a number,** given to each import under the write lock, one more than the last, and
   not by a clock. So a clock that is wrong or set back can't make a merge show an amount that was corrected since. It is

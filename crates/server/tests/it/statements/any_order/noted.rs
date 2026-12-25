@@ -7,7 +7,7 @@ use coffer_domain::ids::{SourceRecordId, StatementImportId, TransactionId};
 use coffer_store::TransactionRecord;
 
 use super::bank::{Card, Listed, Purchases, Says, recorded};
-use super::questions::{Pair, pair, questions};
+use super::questions::{Pair, asked_again, pair, questions};
 
 /// The number that a record's id ends with.
 pub(super) fn numbered(id: &str) -> usize {
@@ -321,6 +321,63 @@ impl Noted {
         }
     }
 
+    /// Whether one file brought what the two show, undone since or not. A file lists each purchase
+    /// once, so the person who saw it knows that they are two.
+    pub(super) fn came_together(&self, one: &TransactionRecord, other: &TransactionRecord) -> bool {
+        self.came(one) == self.came(other)
+    }
+
+    /// The record that `one` shows, if it has any.
+    fn shows(&self, one: &TransactionRecord) -> Option<SourceRecordId> {
+        let last = self.came(one);
+        let mut records = one.sources.iter().map(|record| record.id);
+        records.find(|id| Some(self.came[id]) == last)
+    }
+
+    /// The pairs that undoing `import` owes a question about, once `all` is what it left: it
+    /// listed both, no file left does, they resemble each other, and nobody told them apart. Not
+    /// those `open` already.
+    pub(super) fn owed_again(
+        &self,
+        card: usize,
+        import: StatementImportId,
+        all: &Purchases,
+        open: &BTreeSet<Pair>,
+    ) -> BTreeSet<Pair> {
+        let mut files = self.shared.iter();
+        let undone = files.find(|file| file.import == import).unwrap();
+        let mut listed = Vec::new();
+        for one in all.values() {
+            let Some(shows) = self.shows(one).filter(|shows| undone.stood.contains(shows)) else {
+                continue;
+            };
+            let left = self.files(card, false).into_iter();
+            let left = left.filter(|file| file.stood.contains(&shows));
+            let left: Vec<&Listed> = left.map(|file| &file.listed).collect();
+            listed.push((one, super::bank::says(one), left));
+        }
+        let mut owed = BTreeSet::new();
+        for (at, (one, look, its)) in listed.iter().enumerate() {
+            for (other, other_look, others) in &listed[..at] {
+                let two = pair(one.id, other.id);
+                if !open.contains(&two)
+                    && !self.lists_both(true, one, other)
+                    && !self.are_apart(one, other)
+                    && asked_again(look, its, other_look, others)
+                {
+                    owed.insert(two);
+                }
+            }
+        }
+        owed
+    }
+
+    /// Whether the person told the two apart, as they are now.
+    fn are_apart(&self, one: &TransactionRecord, other: &TransactionRecord) -> bool {
+        let mut answers = self.apart.iter();
+        answers.any(|[a, b]| a.is(one) && b.is(other) || a.is(other) && b.is(one))
+    }
+
     /// Whether two lines of one file stood for records that the two hold now, or that they
     /// `show` now.
     pub(super) fn lists_both(
@@ -360,11 +417,7 @@ impl Noted {
         kept: TransactionId,
         gone: TransactionId,
     ) {
-        let apart = |other: TransactionId| {
-            let (kept, other) = (&before[&kept], &before[&other]);
-            let mut answers = self.apart.iter();
-            answers.any(|[a, b]| a.is(kept) && b.is(other) || a.is(other) && b.is(kept))
-        };
+        let apart = |other: TransactionId| self.are_apart(&before[&kept], &before[&other]);
         let open = self.open[card].iter().filter_map(|two| {
             let other = match *two {
                 (one, other) if one == gone => other,

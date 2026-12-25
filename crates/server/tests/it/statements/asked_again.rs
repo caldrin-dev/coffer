@@ -16,24 +16,28 @@ const TIPPED: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.40,Ada";
 const THIRTEEN: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,13.20,Ada";
 
 impl World {
-    /// How many times `transaction` was taken off the list of possible duplicates, by the audit
-    /// log.
-    async fn candidates_removed(&self, transaction: TransactionId) -> usize {
+    /// How many entries of the audit log say `action` of `transaction`.
+    pub(super) async fn audited(&self, action: &str, transaction: TransactionId) -> usize {
         let filter = AuditFilter {
             entity_type: Some("transaction".into()),
             ..AuditFilter::default()
         };
         let page = PageRequest::default();
         let events = self.server.store.list_audit(&filter, &page).await.unwrap();
-        let its = events.items.iter().filter(|one| {
-            one.action == "transaction.candidate_removed"
-                && one.entity_id == transaction.to_string()
-        });
-        its.count()
+        let its = events.items.iter();
+        let its = its.filter(|one| one.action == action);
+        its.filter(|one| one.entity_id == transaction.to_string())
+            .count()
+    }
+
+    /// How many times `transaction` was taken off the list of possible duplicates.
+    async fn candidates_removed(&self, transaction: TransactionId) -> usize {
+        self.audited("transaction.candidate_removed", transaction)
+            .await
     }
 
     /// Whether the list asks whether the two are one.
-    async fn asks(&self, one: TransactionId, other: TransactionId) -> bool {
+    pub(super) async fn asks(&self, one: TransactionId, other: TransactionId) -> bool {
         let lists = |one: &coffer_store::TransactionRecord, other| {
             one.duplicate_candidates.contains(&other)
         };

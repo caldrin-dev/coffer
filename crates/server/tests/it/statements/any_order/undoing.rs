@@ -10,7 +10,7 @@ use coffer_server::sync::statements::{ImportError, UndoPreview};
 use coffer_store::TransactionRecord;
 
 use super::bank::{Chance, Listed, Purchases, Says, showing};
-use super::questions::questions;
+use super::questions::{Pair, assert_asked_again, questions};
 use super::{Story, done_to, itself};
 
 const LISTED: &str = "a statement that was imported lists this transaction: it can be deleted once \
@@ -195,25 +195,43 @@ impl Story<'_> {
         self.happened.returned += owed.returned.len();
         self.happened.in_another_file += owed.in_another_file.len();
         self.happened.as_before += as_before.len();
-        self.gone(card, &before, &owed.removed).await;
+        let open = questions(&before);
+        let again = self.noted.owed_again(card, import, &after, &open);
+        let asked = self.gone(card, &before, &owed.removed, &again).await;
+        assert_eq!(
+            usize::try_from(preview.asked_again).unwrap(),
+            asked,
+            "how many are asked about"
+        );
+        self.happened.asked_again += asked;
         true
     }
 
     /// The purchases `gone`, of those `before`, are no more. No question about two others ended,
-    /// and only what a person entered is asked about anew.
-    async fn gone(&mut self, card: usize, before: &Purchases, gone: &BTreeSet<TransactionId>) {
+    /// and besides the pairs `again` only what a person entered and no line shows is asked about
+    /// anew. How many of `again` are.
+    async fn gone(
+        &mut self,
+        card: usize,
+        before: &Purchases,
+        gone: &BTreeSet<TransactionId>,
+        again: &BTreeSet<Pair>,
+    ) -> usize {
         self.noted.without(card, gone);
-        let asks = questions(&self.watch(card).await);
-        let by_hand = |id| self.entered.contains_key(id);
+        let all = self.watch(card).await;
+        let asks = questions(&all);
+        let by_hand = |id: &TransactionId| all[id].sources.is_empty();
         let asked = questions(before);
-        let mut news = asks.difference(&asked);
-        let next = news.all(|(one, other)| by_hand(one) || by_hand(other));
-        assert!(next, "it asks about two that no person entered");
+        let news = asks.difference(&asked).copied();
+        let news = news.filter(|(one, other)| !by_hand(one) && !by_hand(other));
+        let news: BTreeSet<Pair> = news.collect();
+        assert_asked_again(&news, again);
         let asks = asks.into_iter();
         self.asked
             .extend(asks.flat_map(|(one, other)| [one, other]));
         self.look_again(card).await;
         self.check(card).await;
+        news.len()
     }
 
     /// Looks at each file that is still in: all of it is there, or coffer says what isn't, and
@@ -287,6 +305,6 @@ impl Story<'_> {
         let as_before = self.noted.stand_without(card, &held, &lines);
         self.happened.as_before += as_before.len();
         self.happened.deleted += 1;
-        self.gone(card, &before, &gone).await;
+        self.gone(card, &before, &gone, &BTreeSet::new()).await;
     }
 }

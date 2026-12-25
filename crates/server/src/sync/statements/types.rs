@@ -178,6 +178,10 @@ pub struct UndoPreview {
     /// The purchases that another file lists from then on only as they were before a person merged
     /// them, since the equal one it was about goes. Un-merging makes that line a purchase again.
     pub left_as_before: Vec<TransactionId>,
+    /// How many pairs of purchases that stay are asked about as possible duplicates: they resemble
+    /// each other, and nothing but this import said that they are two. What is asked about
+    /// purchases entered by hand isn't among them.
+    pub asked_again: u32,
 }
 
 /// The answer to an import.

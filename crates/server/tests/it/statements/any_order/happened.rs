@@ -25,12 +25,15 @@ pub(super) struct Happened {
     pub(super) deleted: usize,
     pub(super) moved: usize,
     pub(super) as_before: usize,
+    /// Pairs that an undo asked about again. Not rare.
+    pub(super) asked_again: usize,
 }
 
 impl Happened {
     /// All of them, the rare ones last.
-    fn each(&mut self) -> [&mut usize; 18] {
+    fn each(&mut self) -> [&mut usize; 19] {
         [
+            &mut self.asked_again,
             &mut self.to_check,
             &mut self.merged,
             &mut self.dismissed,
@@ -60,6 +63,6 @@ impl Happened {
 
     /// Whether each happened, but for the rare ones.
     pub(super) fn all_did(&mut self) -> bool {
-        self.each().iter().take(14).all(|count| **count > 0)
+        self.each().iter().take(15).all(|count| **count > 0)
     }
 }

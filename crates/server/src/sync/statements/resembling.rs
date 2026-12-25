@@ -15,7 +15,7 @@ pub(super) const MOST_DAYS_APART: i32 = 4;
 
 /// How many purchases one line is to be checked with. Thousands may look the same, and each pair
 /// is audited under the write lock.
-const MOST_CHECKED: usize = 8;
+pub(super) const MOST_CHECKED: usize = 8;
 
 /// `day`, `days` later.
 pub(super) fn later(day: Date, days: i32) -> Date {
@@ -32,29 +32,47 @@ pub(super) fn around(days: (Date, Date)) -> (Date, Date) {
 
 /// Two of the three that a line and a purchase agree on. The direction is in each.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Agreement {
+pub(super) enum Agreement {
     DayAndAmount(Date, i64),
     DayAndWording(Date, usize, bool),
     WordingAndAmount(usize, i64),
 }
 
+impl Agreement {
+    /// Whether it is enough. `expected` says whether the purchase cleared on a day of the file:
+    /// it had no reason to list one that didn't.
+    pub(super) fn is_enough(self, expected: bool) -> bool {
+        expected || matches!(self, Self::DayAndAmount(..))
+    }
+}
+
 /// Texts by number, so that comparing thousands of them again and again costs little.
 #[derive(Default)]
-struct Texts(HashMap<String, usize>);
+pub(super) struct Texts(HashMap<String, usize>);
 
 impl Texts {
-    fn number(&mut self, text: &str) -> usize {
+    pub(super) fn number(&mut self, text: &str) -> usize {
         let next = self.0.len();
         *self.0.entry(Print::normalized(text)).or_insert(next)
     }
 }
 
-fn agreements(made_on: Date, wording: usize, amount_minor: i64) -> [Agreement; 3] {
+pub(super) fn agreements(made_on: Date, wording: usize, amount_minor: i64) -> [Agreement; 3] {
     [
         Agreement::DayAndAmount(made_on, amount_minor),
         Agreement::DayAndWording(made_on, wording, amount_minor < 0),
         Agreement::WordingAndAmount(wording, amount_minor),
     ]
+}
+
+/// Where to look for what one that `cleared_on` that day and has the agreements `wanted`
+/// resembles: each of these on each day near enough, the nearest first.
+pub(super) fn nearest(
+    cleared_on: Date,
+    wanted: [Agreement; 3],
+) -> impl Iterator<Item = (Agreement, Date)> {
+    let days = (0..=MOST_DAYS_APART).flat_map(|days| [days, -days]);
+    days.flat_map(move |days| wanted.map(|agreement| (agreement, later(cleared_on, days))))
 }
 
 /// Those of `purchases`, none of which the file lists, that each of the new `lines` resembles:
@@ -73,8 +91,7 @@ pub(super) fn resembling(
         let wording = texts.number(one.description.as_str());
         let inside = (file.0..=file.1).contains(&one.posted_on);
         for agreement in agreements(made_on, wording, one.amount_minor) {
-            // The file had no reason to list one outside its days.
-            if inside || matches!(agreement, Agreement::DayAndAmount(..)) {
+            if agreement.is_enough(inside) {
                 let alike = found_by.entry((agreement, one.posted_on)).or_default();
                 alike.push(one.transaction);
             }
@@ -85,18 +102,14 @@ pub(super) fn resembling(
         let wording = texts.number(&line.description);
         let wanted = agreements(line.made_on, wording, line.amount.minor_units);
         let mut found = Vec::new();
-        for days in 0..=MOST_DAYS_APART {
-            for day in [later(line.cleared_on, days), later(line.cleared_on, -days)] {
-                for agreement in wanted {
-                    let Some(alike) = found_by.get(&(agreement, day)) else {
-                        continue;
-                    };
-                    let in_turn = alike.iter().cycle().skip(turn % alike.len());
-                    for one in in_turn.take(alike.len().min(MOST_CHECKED)) {
-                        if !found.contains(one) {
-                            found.push(*one);
-                        }
-                    }
+        for near in nearest(line.cleared_on, wanted) {
+            let Some(alike) = found_by.get(&near) else {
+                continue;
+            };
+            let in_turn = alike.iter().cycle().skip(turn % alike.len());
+            for one in in_turn.take(alike.len().min(MOST_CHECKED)) {
+                if !found.contains(one) {
+                    found.push(*one);
                 }
             }
         }

@@ -33,10 +33,56 @@ pub(super) fn questions(all: &Purchases) -> BTreeSet<Pair> {
 fn resembles(new: &Says, old: &Says, listed: &Listed) -> bool {
     let days = || listed.iter().map(|(_, says)| says.1);
     let inside = days().min() <= Some(old.1) && Some(old.1) <= days().max();
-    let (made, amount, wording) = (new.0 == old.0, new.2 == old.2, new.3 == old.3);
-    let apart = new.1.since(old.1).unwrap().get_days().abs();
-    // Outside the file's days, it had no reason to list the old one.
+    alike(new, old, inside)
+}
+
+/// Whether two purchases may be one. `inside` says whether a file that lists the one had a reason
+/// to list the other: it covers the day that one cleared.
+fn alike(one: &Says, other: &Says, inside: bool) -> bool {
+    let (made, amount, wording) = (one.0 == other.0, one.2 == other.2, one.3 == other.3);
+    let apart = one.1.since(other.1).unwrap().get_days().abs();
     apart <= 4 && ((made && amount) || (inside && wording && (made || amount)))
+}
+
+/// Of two purchases that stay, that only an undone file listed both and that nobody told apart:
+/// whether they are asked about again. `one_in` and `other_in` are the files left that list each.
+pub(super) fn asked_again(
+    one: &Says,
+    one_in: &[&Listed],
+    other: &Says,
+    other_in: &[&Listed],
+) -> bool {
+    let covers = |files: &[&Listed], day| {
+        files.iter().any(|listed| {
+            let days = || listed.iter().map(|(_, says)| says.1);
+            days().any(|one| one <= day) && days().any(|one| one >= day)
+        })
+    };
+    // Without a file left, the undone one had a reason to list both.
+    let none = one_in.is_empty() && other_in.is_empty();
+    alike(
+        one,
+        other,
+        none || covers(one_in, other.1) || covers(other_in, one.1),
+    )
+}
+
+/// Checks that of the pairs `owed` an undo asks about each, or for a purchase with too many
+/// earlier ones about the most, and that it asks about no others.
+pub(super) fn assert_asked_again(asked: &BTreeSet<Pair>, owed: &BTreeSet<Pair>) {
+    assert!(asked.is_subset(owed), "an undo asks about two for nothing");
+    let by_later = |pairs: &BTreeSet<Pair>| {
+        let mut many: BTreeMap<TransactionId, usize> = BTreeMap::new();
+        for (_, later) in pairs {
+            *many.entry(*later).or_default() += 1;
+        }
+        many
+    };
+    let mut owed = by_later(owed);
+    for many in owed.values_mut() {
+        *many = MOST_ASKED.min(*many);
+    }
+    assert!(by_later(asked) == owed, "an undo doesn't ask about two");
 }
 
 /// Checks that `landed`, a line of `listed` that wasn't there, is asked about with each of

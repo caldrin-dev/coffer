@@ -14,9 +14,10 @@ use coffer_store::{Attribution, MovedLine, StatementImportRecord, StoreTx, Trans
 use jiff::Timestamp;
 use serde::Serialize;
 
+use super::asking_again::Pair;
 use super::types::{ImportError, Receipt, UndoPreview};
-use super::{StatementImports, audited, count};
-use crate::canonical::by_hand::{ask_about_entered, return_to_person};
+use super::{StatementImports, asking_again, audited, count};
+use crate::canonical::by_hand::{ask, ask_about_entered, return_to_person};
 use crate::canonical::side_by_side::drop_proven_by_moved;
 use crate::canonical::untouched::delete_untouched;
 use crate::ledger::digest_of;
@@ -63,15 +64,18 @@ struct Undoing {
     going: Vec<SourceRecordId>,
     /// The lines of other files that stood for one of these.
     moved: Vec<MovedLine>,
+    /// The purchases that are asked about as one again.
+    asked_again: Vec<Pair>,
 }
 
 /// What a plan is a digest of: all that is done, and each purchase as it was read.
 #[derive(Serialize)]
-struct Plan {
+struct Plan<'a> {
     import: StatementImportId,
     purchases: Vec<(Outcome, TransactionId, Revision)>,
     /// Each line's import and new record, with the purchase that holds it and whether it shows it.
     moved: Vec<(StatementImportId, SourceRecordId, TransactionId, bool)>,
+    asked_again: &'a [Pair],
 }
 
 impl Undoing {
@@ -110,12 +114,18 @@ impl Undoing {
         };
         let (kept, going) = (ids(kept), ids(going));
         let moved = tx.statement_lines_without(&going, Some(import.id)).await?;
+        let leaving = purchases
+            .iter()
+            .filter(|(outcome, _)| matches!(outcome, Outcome::Deleted | Outcome::Returned));
+        let leaving: BTreeSet<TransactionId> = leaving.map(|(_, one)| one.id).collect();
+        let asked_again = asking_again::pairs(tx, &import, &leaving, &moved).await?;
         Ok(Self {
             import,
             purchases,
             kept,
             going,
             moved,
+            asked_again,
         })
     }
 
@@ -138,6 +148,7 @@ impl Undoing {
                 .map(|((outcome, one), revision)| (outcome, one.id, revision))
                 .collect(),
             moved: moved.collect(),
+            asked_again: &self.asked_again,
         })?)
     }
 
@@ -154,6 +165,7 @@ impl Undoing {
             returned: ids(Outcome::Returned),
             in_another_file: count(self.those(Outcome::InAnotherFile).count()),
             left_as_before: before.into_iter().collect(),
+            asked_again: count(self.asked_again.len()),
         }
     }
 
@@ -209,6 +221,7 @@ impl Undoing {
         looked_at.retain(|one| !deleted.contains(one));
         drop_proven_by_moved(tx, now, &self.moved).await?;
         ask_about_entered(tx, now, &sync_actor(), import.account, &looked_at, &[]).await?;
+        ask(tx, now, &sync_actor(), import.account, &self.asked_again).await?;
         let of = |which| i64::from(count(self.those(which).count()));
         let changes = AuditChanges::new()
             .set("account", import.account)
@@ -216,7 +229,8 @@ impl Undoing {
             .set("transactions_kept", of(Outcome::Kept))
             .set("transactions_returned", of(Outcome::Returned))
             .set("in_another_file", of(Outcome::InAnotherFile))
-            .set("lines_moved", i64::from(count(self.moved.len())));
+            .set("lines_moved", i64::from(count(self.moved.len())))
+            .set("asked_again", i64::from(count(self.asked_again.len())));
         let entry = audited(actor, "statement.undo", import.id, changes);
         tx.append_audit(now, &entry).await?;
         Ok(())
@@ -260,6 +274,7 @@ impl StatementImports {
                 returned: Vec::new(),
                 in_another_file: 0,
                 left_as_before: Vec::new(),
+                asked_again: 0,
             });
         }
         let undoing = Undoing::of(&mut tx, import).await?;
