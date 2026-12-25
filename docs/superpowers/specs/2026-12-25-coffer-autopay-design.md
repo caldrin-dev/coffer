@@ -345,7 +345,26 @@ Measured by `the_bills_after_five_years` (`tests/it/matching/bill_speed.rs`), op
 | A tenth never paid | 114.8 (111.2, 114.8, 116.7) | 123.4 (115.7, 123.4, 133.2) | 7 % |
 | None paid | 81.3 (79.0, 81.3, 83.1) | 87.1 (83.9, 87.1, 93.0) | 7 % |
 
-The limit was 5 % more, and the medians are over it. The runs of one version differ by up to 21 %, so this doesn't settle how much of it is the facts, and the cause wasn't looked for. With 60 bills it is 26.3, 99.9 and 80.7 after; `main` measures no such household.
+The limit was 5 % more, and the medians are over it. With 60 bills it is 26.3, 99.9 and 80.7 after; `main` measures no such household.
+
+Those runs differ by up to 21 % within one version, so the cost was measured again in two parts, with 100 bills:
+
+- **The words themselves:** one process listed the same household by turns with the six words on each bill and without them, 40 pairs after 5 to warm up. The figure is the median of the pairs' differences.
+- **The rest of the step:** the binaries of `main` (`5266640e`) and of this step (`d0b307e9`) listed households without words, by turns, 6 rounds of 40 lists each. The machine was busy, so the times still vary. The processor's instructions, which depend much less on load, are beside them, with those of making the household taken off.
+
+| 100 bills | The words | The rest, median of the rounds' differences | The rest, instructions |
+|---|---|---|---|
+| All paid | 1.2 ms (2.6 %) | 1.9 ms (3 %) | not settled: making the household varied more than the difference |
+| A tenth never paid | 1.6 ms (1.3 %) | 4.9 ms (4 %) | 7 % more |
+| None paid | 2.2 ms (2.4 %) | 4.1 ms (5 %) | 4 % more |
+
+Together that is still over 5 %. The parts, timed one by one:
+
+- **The account of each payment is the largest, and most of it is waste.** To say which account paid a bill, the list turns the account's id from text into an id for every payment it reads: at least 1.2 ms with all paid, 4.9 ms with a tenth never paid and 3.8 ms with none paid. Only payments linked to a bill need it. With none paid, no payment is linked, and all of it is for nothing. Reading the column itself makes no difference that can be told from the noise.
+- **The 600 words** take 0.9 to 1.3 ms to query and 0.3 to 0.5 ms to parse. All of them are read, as the first page also lists what agents said of any item.
+- **Everything else is small:** the accounts take under 0.1 ms, and so does each of the digest, the words on the page's bills, `how_paid`, `last_paid_from`, what agents said and serializing.
+
+The waste is still there. Taking it out is left to do before this step is merged.
 
 ## 10. Steps
 
