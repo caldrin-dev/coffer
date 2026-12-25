@@ -4,7 +4,12 @@
 //! itself.
 
 pub mod run;
+mod to_the_end;
 pub mod undo;
+
+#[cfg(feature = "testkit")]
+pub use to_the_end::TakenRulePlaces;
+pub(in crate::ledger) use to_the_end::places;
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::identity::Actor;

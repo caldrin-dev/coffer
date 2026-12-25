@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use coffer_domain::accounts::ConnectionLabel;
 use coffer_domain::identity::Scope;
-use coffer_domain::ids::{ConnectionId, MemberId, SessionId};
+use coffer_domain::ids::{AccountId, ConnectionId, MemberId, SessionId};
 use coffer_domain::policy::TokenAreas;
 use coffer_domain::time::{Clock, ManualClock, SystemClock};
 pub use coffer_store::{
@@ -446,6 +446,38 @@ impl TestServer {
             .execute_unchecked_for_tests("UPDATE categories SET name = '' WHERE id = ?", category)
             .await
             .expect("write an unchecked category name");
+    }
+
+    /// Stores an account name the schema would refuse (empty), as a database edited with
+    /// constraint checks off could hold, so listing the accounts fails.
+    ///
+    /// # Panics
+    ///
+    /// If the write fails.
+    pub async fn corrupt_account_name(&self, account: AccountId) {
+        self.store
+            .execute_unchecked_for_tests(
+                "UPDATE accounts SET name = '' WHERE id = ?",
+                &account.to_string(),
+            )
+            .await
+            .expect("write an unchecked account name");
+    }
+
+    /// Stores a role the schema would refuse (`owner`) in every new member's invite, as a
+    /// database edited with constraint checks off could hold, so listing the invites fails.
+    ///
+    /// # Panics
+    ///
+    /// If the write fails.
+    pub async fn corrupt_invite_roles(&self) {
+        self.store
+            .execute_unchecked_for_tests(
+                "UPDATE invites SET role = 'owner' WHERE kind = ?",
+                "new_member",
+            )
+            .await
+            .expect("write an unchecked role");
     }
 
     /// Stores a colour scheme the schema would refuse (`purple`) for

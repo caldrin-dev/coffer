@@ -1,6 +1,7 @@
 //! Trying a rule on the transactions already held, and running one by hand in short
 //! batches.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use coffer_domain::audit::{AuditActor, AuditChanges};
@@ -16,6 +17,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::to_the_end::to_the_end;
 use crate::canonical::fill_from_rules;
 use crate::ledger::transactions::attribution;
 use crate::ledger::{Ledger, LedgerError, audit};
@@ -227,31 +229,69 @@ impl Ledger {
     /// is audited, and running it again carries on. Each batch asks again whether the
     /// actor may, so revoking a token or a grant stops a run at its next batch.
     ///
+    /// Once it has a place it goes on if the caller is dropped.
+    ///
     /// # Errors
     ///
     /// [`LedgerError::NotFound`] for an unknown rule or one `actor` may not see;
     /// [`LedgerError::Denied`] without the right to change it, or on losing it;
-    /// [`LedgerError::Auth`] when the actor stops holding; storage failures.
-    pub async fn apply_rule(&self, actor: &Actor, id: RuleId) -> Result<RuleApplied, LedgerError> {
+    /// [`LedgerError::Auth`] when the actor stops holding; [`LedgerError::RulesBusy`] with
+    /// nothing done; [`LedgerError::RuleCutShort`] when the server stops; storage failures.
+    pub async fn apply_rule(
+        self: &Arc<Self>,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<RuleApplied, LedgerError> {
+        self.account_to_run_on(actor, id).await?;
+        let (place, actor) = self.rule_place(actor, id).await?;
+        let account = self.account_to_run_on(&actor, id).await?;
+        let ledger = Arc::clone(self);
+        let running = async move {
+            let mut result = RuleApplied::default();
+            match ledger.run_rule(&actor, id, account, &mut result).await {
+                Ok(()) => Ok(result),
+                Err(error) => Err(error.after(result.changed)),
+            }
+        };
+        to_the_end(place, "running a rule", running).await
+    }
+
+    /// The account rule `id` is for, if it has one, once `actor` may run it. Asked before
+    /// waiting for a place and again after.
+    async fn account_to_run_on(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+    ) -> Result<Option<AccountId>, LedgerError> {
         authorize(actor, Action::ReadHousehold)?;
         let access = self.access.resolve(actor).await?;
-        let current = self.store.get_rule(id).await?;
-        if !rule_visible(&access, current.rule.account) {
+        let account = self.store.get_rule(id).await?.rule.account;
+        if !rule_visible(&access, account) {
             return Err(LedgerError::NotFound);
         }
-        authorize_rule_change(actor, &access, current.rule.account)?;
+        authorize_rule_change(actor, &access, account)?;
+        Ok(account)
+    }
+
+    /// What [`Self::apply_rule`] does in its place, counted in `result` as each batch commits.
+    async fn run_rule(
+        &self,
+        actor: &Actor,
+        id: RuleId,
+        account: Option<AccountId>,
+        result: &mut RuleApplied,
+    ) -> Result<(), LedgerError> {
         let scope = AccountScope::All;
-        let account = current.rule.account;
-        let mut result = RuleApplied::default();
         let mut after = None;
         loop {
+            self.unless_stopping()?;
             let page = self
                 .store
                 .transactions_with_open_fields(&scope, account, after, READ_PAGE)
                 .await?;
             let records = self.store.list_rules().await?;
             let Some(target) = records.iter().find(|record| record.rule.id == id) else {
-                return Ok(result);
+                return Ok(());
             };
             let rules = run_order(&records, id);
             let mut filling = Vec::new();
@@ -266,6 +306,7 @@ impl Ledger {
                 }
             }
             for batch in filling.chunks(WRITE_BATCH) {
+                self.unless_stopping()?;
                 let done = self.fill_rule_batch(actor, id, batch).await?;
                 result.changed += done.changed;
                 result.categorized += done.categorized;
@@ -274,7 +315,7 @@ impl Ledger {
             }
             after = page.last().map(|record| record.id);
             if page.len() < READ_PAGE as usize {
-                return Ok(result);
+                return Ok(());
             }
         }
     }

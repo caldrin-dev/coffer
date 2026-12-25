@@ -318,6 +318,24 @@ async fn a_client_that_cant_read_both_answers_is_refused() {
     assert_eq!(reply.status, StatusCode::NOT_ACCEPTABLE);
 }
 
+/// What a model needs to know before it repeats a change that failed.
+#[tokio::test]
+async fn the_instructions_say_what_an_outcome_allows() {
+    let (server, _, token) = server_and_token().await;
+    let params = json!({"protocolVersion": OLDER_REVISION, "capabilities": {},
+                        "clientInfo": {"name": "a client", "version": "1"}});
+    let answer = rpc(&server, &token, "initialize", params).await;
+    let instructions = answer["result"]["instructions"].as_str().unwrap();
+    for words in [
+        "`outcome` `not_started`",
+        "nothing was done",
+        "wait `retry_after` seconds and make the same call again",
+        "`unknown`, read before you repeat a change",
+    ] {
+        assert!(instructions.contains(words), "{words}");
+    }
+}
+
 /// The protocol has had no batches since 2025-06-18.
 #[tokio::test]
 async fn a_batch_of_requests_is_refused() {
