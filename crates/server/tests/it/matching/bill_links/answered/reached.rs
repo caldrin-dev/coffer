@@ -98,11 +98,16 @@ pub(super) async fn lists(
     amount: i64,
 ) -> TransactionId {
     let before = every_id(rent).await;
-    let store = &rent.world.server.store;
-    let provider_account = store.get_provider_account(bank.fed).await.unwrap();
-    let account = store.get_account(rent.checking).await.unwrap();
-    let mut tx = store.begin().await.unwrap();
-    let listed = NormalizedTransaction {
+    fetches(rent, bank, vec![record(name, on, amount)], &[]).await;
+    let new = every_id(rent).await;
+    let mut new = new.difference(&before);
+    let listed = *new.next().unwrap();
+    assert_eq!(new.next(), None);
+    listed
+}
+
+pub(super) fn record(name: &str, on: Date, amount: i64) -> NormalizedTransaction {
+    NormalizedTransaction {
         provider_id: name.into(),
         posted_on: on,
         date_reported: true,
@@ -116,12 +121,26 @@ pub(super) async fn lists(
         pending: false,
         replaces_provider_id: None,
         dating: None,
-    };
+    }
+}
+
+/// The bank lists `transactions` and says that those of the names `removed` are gone.
+pub(super) async fn fetches(
+    rent: &Rent,
+    bank: &Bank,
+    transactions: Vec<NormalizedTransaction>,
+    removed: &[&str],
+) {
+    let store = &rent.world.server.store;
+    let provider_account = store.get_provider_account(bank.fed).await.unwrap();
+    let account = store.get_account(rent.checking).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+    let removed = removed.iter().map(|name| (*name).to_owned());
     let batch = AccountBatch {
         provider_account,
         account: Some(account),
-        transactions: vec![listed],
-        removed: Vec::new(),
+        transactions,
+        removed: removed.collect(),
         coverage: Coverage::Window {
             start: date(2026, 11, 7),
         },
@@ -132,11 +151,6 @@ pub(super) async fn lists(
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let new = every_id(rent).await;
-    let mut new = new.difference(&before);
-    let listed = *new.next().unwrap();
-    assert_eq!(new.next(), None);
-    listed
 }
 
 async fn every_id(rent: &Rent) -> BTreeSet<TransactionId> {

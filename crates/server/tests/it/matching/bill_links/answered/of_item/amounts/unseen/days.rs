@@ -94,11 +94,42 @@ async fn a_bill_that_moves_between_two_cuts_is_listed_once() {
     assert_eq!(listed_after(&rent, &[back]).await, []);
 }
 
-/// The agent takes 300 off and Alice 300 more: hers aren't the agent's.
+/// Alice says that the rent is paid where coffer can't see from the 6th on, which leaves the bill of
+/// the 5th owed. The agent moves it to the 8th, where her word closes it.
 #[tokio::test]
-async fn what_a_member_takes_off_as_well_is_not_the_agents() {
+async fn a_bill_moved_under_a_members_word_is_listed() {
+    let rent = super::rent().await;
+    rent.alice_tells(outside("2026-11-06")).await;
+    let moved = days(&monthly("2026-11-08"));
+    let closed = each(&["2026-11-08"], 1_000, 0);
+    assert_eq!(listed_after(&rent, &[moved]).await, closed);
+}
+
+/// Once Alice says what the bills cost or when they are due, that is her word, and nothing that she
+/// takes off is the agent's: not after the agent's own cut, nor once the agent gave back what it cut.
+/// A new name says nothing of a bill.
+#[tokio::test]
+async fn what_a_member_takes_off_is_not_the_agents() {
     let rent = super::rent().await;
     rent.agent_plans(700).await;
-    rent.change(&plans(400, "this_month")).await;
+    rent.a_second_goes_by();
+    rent.change(&json!({"name": "Rent", "notes": "Paid on Fridays"}))
+        .await;
     assert_eq!(rent.lowered().await, november(1_000, 700));
+    rent.change(&plans(400, "this_month")).await;
+    assert_eq!(rent.lowered().await, []);
+
+    let rent = super::rent().await;
+    let cut = [700, 1_000].map(|minor| plans(minor, "this_month"));
+    assert_eq!(listed_after(&rent, &cut).await, []);
+    rent.a_second_goes_by();
+    rent.change(&plans(500, "this_month")).await;
+    assert_eq!(rent.lowered().await, []);
+
+    let rent = Rent::weekly().await;
+    let there_and_back = [days(&monthly(FIRST)), days(&every_week_from(FIRST))];
+    assert_eq!(listed_after(&rent, &there_and_back).await, []);
+    rent.a_second_goes_by();
+    rent.change(&days(&monthly(FIRST))).await;
+    assert_eq!(rent.lowered().await, []);
 }

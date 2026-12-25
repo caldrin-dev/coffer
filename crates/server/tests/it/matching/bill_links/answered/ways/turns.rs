@@ -8,6 +8,7 @@ use coffer_store::BillItemSaid;
 
 use super::*;
 
+mod bank;
 mod listed;
 
 fn weekly(anchor_on: &str) -> Value {
@@ -128,7 +129,11 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
             by_agent,
         })
     };
-    let one = prop_oneof![2 => turn(members, false), 3 => turn(agents, true)];
+    let one = prop_oneof![
+        4 => turn(members, false),
+        6 => turn(agents, true),
+        1 => turn(bank::kinds(), false),
+    ];
     proptest::collection::vec(one, 2..16)
 }
 
@@ -140,6 +145,7 @@ struct Household {
     storage: PlannedItemId,
     clothes: CategoryId,
     payments: [TransactionId; 3],
+    bank: super::super::reached::Bank,
 }
 
 impl Household {
@@ -165,6 +171,7 @@ impl Household {
             rent.type_in("2026-11-16", 100).await,
         ];
         Self {
+            bank: super::super::reached::bank(&rent).await,
             rent,
             days,
             storage,
@@ -578,7 +585,12 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             Vec::new()
         };
 
-        let done = home.turn(one, by).await;
+        let done = if one.is_a_banks() {
+            home.banks_turn(one).await;
+            Ok(())
+        } else {
+            home.turn(one, by).await
+        };
 
         let is_failure =
             |error: &LedgerError| matches!(error, LedgerError::Internal(_) | LedgerError::Store(_));

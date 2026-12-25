@@ -49,11 +49,13 @@ impl Household {
         let mut names = BTreeMap::new();
         let mut dates = BTreeMap::new();
         let mut refused = BTreeSet::new();
+        let mut kept_amounts = BTreeSet::new();
         for bills in whole(&self.read).filter(|one| items.contains(&one.item.id)) {
             let (item, records) = (bills.item.id, &bills.records);
             names.insert(item, input::confirmed(&records.names));
             let of_item = self.dates[&item].iter();
             dates.extend(of_item.map(|due| (BillId { item, on: due.on() }, due)));
+            kept_amounts.extend(records.amounts.iter().map(|one| one.bill));
             let of_item = records.refusals.iter();
             refused.extend(of_item.map(|one| (one.transaction, item)));
         }
@@ -65,7 +67,23 @@ impl Household {
             }
             let due = dates.get(&link.bill).copied();
             let others = others.get(&link.bill).copied().unwrap_or(0);
-            still_stands(link, payment, due, names, others)
+            // Matched anew, the payment would be held against today's plan and not against what the
+            // bill was paid at.
+            let corrected = due.filter(|due| {
+                let paid = payment.amount();
+                let is_kept = kept_amounts.contains(&link.bill);
+                let mut links = beside.kept.iter();
+                link.basis == LinkBasis::Name
+                    && is_kept
+                    && paid.currency == due.amount().currency
+                    && paid.minor_units >= due.amount().minor_units
+                    && links.all(|one| one.transaction != transaction)
+            });
+            let link = BillLink {
+                amount_minor: corrected.map_or(link.amount_minor, |_| payment.amount().minor_units),
+                ..*link
+            };
+            still_stands(&link, payment, due, names, others)
         };
         let (mut stand, mut fall) = (Vec::new(), Vec::new());
         for link in judged {

@@ -265,7 +265,9 @@ impl StoreTx {
         Ok(())
     }
 
-    /// The bills that agents left owed for less since `since`, the first first.
+    /// The bills that agents left owed for less since `since`, the first first, but for those of an
+    /// item whose amount or days a member changed after that: what its bills cost is then what they
+    /// said, and no agent's doing. The audit log alone knows who changed a plan.
     ///
     /// # Errors
     ///
@@ -274,11 +276,19 @@ impl StoreTx {
         &mut self,
         since: Timestamp,
     ) -> Result<Vec<LoweredBill>, StoreError> {
-        let rows = sqlx::query("SELECT * FROM bills_lowered WHERE lowered_at >= ? ORDER BY seq")
-            .bind(since.as_millisecond())
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
+        let rows = sqlx::query(
+            "SELECT * FROM bills_lowered AS one WHERE lowered_at >= ? AND NOT EXISTS ( \
+             SELECT 1 FROM audit_events AS change \
+             WHERE change.entity_type = 'planned_item' AND change.entity_id = one.item_id \
+             AND change.action = 'planned_item.update' AND change.at > one.lowered_at \
+             AND change.actor_kind = 'member' AND change.actor_agent_id IS NULL \
+             AND EXISTS (SELECT 1 FROM json_each(change.changes_json) AS field WHERE field.key \
+             IN ('amount_minor', 'currency', 'direction', 'spending', 'schedule'))) ORDER BY seq",
+        )
+        .bind(since.as_millisecond())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         rows.iter().map(from_row).collect()
     }
 }

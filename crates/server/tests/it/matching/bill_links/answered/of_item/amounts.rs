@@ -141,6 +141,21 @@ async fn a_bill_whose_link_goes_takes_no_payment_of_the_amount_it_had() {
     assert_eq!(rent.links().await, []);
 }
 
+/// 1,000 paid the bill under its name, 1,200 is planned since, and the bank corrects the payment to
+/// 1,002: that still pays the 1,000 of then.
+#[tokio::test]
+async fn a_paid_bill_stays_paid_as_its_bank_corrects_the_payment() {
+    let rent = rent().await;
+    rent.confirm_name().await;
+    let paid = rent.pay("2026-11-06", 1_000).await;
+    rent.agent_plans(1_200).await;
+
+    rent.becomes(paid, -1_002).await;
+
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+    assert_eq!(rent.links().await, one(NOVEMBER, 1_002, "name"));
+}
+
 /// A bill that payments paid keeps what it was paid at, until they pay it no more.
 #[tokio::test]
 async fn a_paid_bill_keeps_its_amount_until_its_payment_goes() {

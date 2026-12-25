@@ -379,10 +379,19 @@ impl Household {
             kept: &kept,
             unread: &unread,
         };
+        let as_linked = judged.clone();
         let (stand, mut judged) = self.those_that_stand(judged, &beside);
         for JudgedLink { link, name } in stand {
-            tx.judge_link_again(&link, None).await?;
-            tx.rest_link_on_name(&link, name.as_ref()).await?;
+            let is_it =
+                |old: &&BillLink| (old.transaction, old.bill) == (link.transaction, link.bill);
+            let old = as_linked.iter().find(is_it).copied();
+            if let Some(old) = old.filter(|old| *old != link) {
+                // The bank corrected its payment, which goes on paying the bill.
+                Self::write(tx, now, vec![old], vec![JudgedLink { link, name }]).await?;
+            } else {
+                tx.judge_link_again(&link, None).await?;
+                tx.rest_link_on_name(&link, name.as_ref()).await?;
+            }
             let is_gone = self.is_gone(&link);
             if is_gone { &mut gone } else { &mut kept }.push(link);
         }

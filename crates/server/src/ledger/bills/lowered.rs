@@ -85,7 +85,16 @@ fn stands(
         return (!is_listed).then_some(gone);
     };
     let let_go = match side.let_go(bill) {
-        (_, LetGoBy::Nobody | LetGoBy::Member | LetGoBy::Mark { .. }) => 0,
+        (_, LetGoBy::Nobody | LetGoBy::Mark { .. }) => 0,
+        // An older word of a member's lets go of what the entry says, if the agent brought the bill
+        // under it, and else of nothing that is the agent's doing.
+        (minor, LetGoBy::Member) => {
+            let by_agent = bill
+                .amount
+                .minor_units
+                .saturating_sub(one.after.minor_units);
+            minor.min(by_agent.max(0))
+        }
         (_, LetGoBy::Answer(at)) if is_recent(at) => 0,
         (minor, LetGoBy::Answer(_) | LetGoBy::Outside(_) | LetGoBy::Unsaid) => minor,
     };
@@ -94,9 +103,7 @@ fn stands(
         ..bill.amount
     };
     let is_less = now.currency != one.before.currency || now.minor_units < one.before.minor_units;
-    // What a member's change took off since isn't the agent's.
-    let is_lower_since = now.currency == one.after.currency && now.minor_units < one.after.minor_units;
-    is_less.then_some((on, if is_lower_since { one.after } else { now }))
+    is_less.then_some((on, now))
 }
 
 impl LoweredByAgents {
