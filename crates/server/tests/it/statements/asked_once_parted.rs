@@ -1,6 +1,8 @@
 //! Taking two apart that a person had merged asks again about what each of the two still
 //! resembles, unless a file or a person tells them apart (the statement import design, §5.4).
 
+mod carried;
+
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use jiff::civil::date;
 

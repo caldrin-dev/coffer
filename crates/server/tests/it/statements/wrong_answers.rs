@@ -124,20 +124,25 @@ async fn one_too_many_after_a_wrong_answer_is_told_and_not_asked_about() {
 }
 
 /// The file with the bank's correction comes first, and the older one after it. The line that came
-/// last is shown (§5), so merged they cost what the bank said before. Taken apart, and the older
-/// file undone, the correction alone is left.
+/// last is shown (§5), so merged they cost what the bank said before, and the older file, which
+/// lists 16.00 beside that, ends the question whether the correction is the 16.00. Taken apart,
+/// that is asked again, and once the older file is undone, the correction alone is left.
 #[tokio::test]
 async fn an_older_file_shared_last_shows_its_line_until_it_is_undone() {
     let world = world().await;
     let (_, account) = world.first(&[TIPPED]).await;
-    let older = world.land(&[STORE], account).await;
+    let older = world.land(&[STORE, SIXTEEN], account).await;
     let tipped = world.only(account, 1_440).await;
     let twelve = world.only(account, 1_200).await;
-    assert!(world.asks(tipped, twelve).await);
+    let sixteen = world.only(account, 1_600).await;
+    assert!(world.asks(tipped, twelve).await && world.asks(tipped, sixteen).await);
     world.merge(tipped, twelve).await;
-    assert_eq!(world.spent(account).await, 1_200);
+    assert_eq!(world.spent(account).await, 1_200 + 1_600);
+    assert!(!world.asks(tipped, sixteen).await, "one file lists both");
 
-    world.take_out_twelve(account, tipped).await;
+    let twelve = world.take_out_twelve(account, tipped).await;
+    assert!(world.asks(tipped, sixteen).await, "nobody asks any more");
+    assert!(!world.asks(twelve, sixteen).await, "one file lists both");
     world.undo(older.receipt.id).await;
     assert_eq!(world.spent(account).await, 1_440);
 }

@@ -961,11 +961,21 @@ into another it was told apart from, asks about each side left with its next nea
 answered: a bank lists two purchases, another bank's may be either, and merged with the one it can't be the other. So an
 un-merge asks at once about what each of the two still resembles: within 4 days, of one amount or a hold and what it may
 have posted as (M6). Not about two that a person told apart, nor two that one bank lists side by side, holds included. The
-nearest come first, and each of the two is brought to 8 questions at most this way. It doesn't wait for the other bank as M7
-does, since a person is looking at these very purchases. A question the merge had carried goes back to the record it was
-about when that resembles the other and nothing left in the transaction ever did. If either may be meant it is asked about
-both, and otherwise, or between two entered by hand, it stays where it is. Card statements have their own rule for what
+nearest come first, and each of the two is brought to 8 questions at most this way. Two banks'
+purchases are asked about at once, without M7's wait for the slower one: the person is looking at these very purchases, and
+by the time that bank has gone on, its next record may have joined one of them and the chance is gone. The cost is a question
+that a sync might have settled. Once it is answered, M7 doesn't ask about the pair again. Card statements have their own rule for what
 resembles ([statement import](2026-12-24-coffer-statement-import-design.md) §5.4).
+
+**A question open before an un-merge is still open after it,** about the transaction that stays, unless somebody answered
+exactly it or the record taken out was what it was about.
+- **Answered exactly:** everything left was told from everything the other holds, or one file or one answer of a bank lists
+  the two as they are. An answer counts for the records it was given about. One that a merge brought along says nothing of the
+  other records, and times that overlap say nothing at all (M8).
+- **About the record taken out:** that one resembles the other, and nothing left that nobody told from the other ever did. The
+  question goes along with it. If either may be meant, it stays and the record taken out may be asked about too. Otherwise it
+  stays: a record like neither that passes through a transaction ends nothing. So does one between two entered by hand.
+- Two that list each other are one question. Those that go along come first among the 8, however many, then the nearest.
 
 **What someone answered is remembered.** That two transactions are two purchases, said by dismissing
 the question or by un-merging them, is an answer about the provider records each of the two held then

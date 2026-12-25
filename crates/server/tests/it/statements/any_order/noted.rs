@@ -417,6 +417,30 @@ impl Noted {
         answers.any(|[a, b]| a.is(one) && b.is(other) || a.is(other) && b.is(one))
     }
 
+    /// Whether the person told every line of the one from every line of the other. And whether any
+    /// two that they didn't tell apart may be one purchase.
+    fn told_exactly(&self, one: &TransactionRecord, other: &TransactionRecord) -> (bool, bool) {
+        if one.sources.is_empty() || other.sources.is_empty() {
+            return (self.are_apart(one, other), false);
+        }
+        let (mut told, mut alike) = (true, false);
+        for its in &one.sources {
+            for others in &other.sources {
+                let about = |a: &Side, b: &Side| {
+                    let held = a.held.contains(&its.id) && b.held.contains(&others.id);
+                    held && a.is(one) && b.is(other)
+                };
+                let mut answers = self.apart.iter();
+                if !answers.any(|[a, b]| about(a, b) || about(b, a)) {
+                    told = false;
+                    let (look, other_look) = (recorded(&its.fields), recorded(&others.fields));
+                    alike |= super::questions::may_still_be_one(&look, &[], &other_look, &[]);
+                }
+            }
+        }
+        (told, alike)
+    }
+
     /// Whether two lines of one file stood for records that the two hold now, or that they
     /// `show` now.
     pub(super) fn lists_both(
@@ -466,10 +490,16 @@ impl Noted {
             );
             let other = if two.0 == left { two.1 } else { two.0 };
             let (one, two_are) = (&all[&left], &all[&other]);
-            let ended = asks.contains(&pair(parted, other))
-                || self.lists_both(true, one, two_are)
-                || self.are_apart(one, two_are);
+            let went_along = asks.contains(&pair(parted, other));
+            let (told, alike) = self.told_exactly(one, two_are);
+            let ended = told || self.lists_both(true, one, two_are) || (went_along && !alike);
             assert!(ended, "an un-merge ends a question");
+            let line = &all[&parted];
+            let known = self.told_exactly(line, two_are).0 || self.lists_both(true, line, two_are);
+            assert!(
+                !told || went_along || known,
+                "an un-merge loses the question about the line"
+            );
             self.open[card].remove(&two);
         }
         let files = self.files(card, false);

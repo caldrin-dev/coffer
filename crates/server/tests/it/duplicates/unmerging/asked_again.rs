@@ -120,6 +120,36 @@ async fn what_a_banks_record_may_still_be_is_asked_again() {
     }
 }
 
+/// One bank lists a hold and what it may have posted as, which is asked about though it lists both.
+/// Another's purchase that is merged into either and taken out again answers nothing.
+#[tokio::test]
+async fn a_hold_and_its_bill_are_still_asked_about_once_another_left() {
+    for kept in ["one", "two"] {
+        let world = world().await;
+        let checking = account(&world, "Checking").await;
+        let first = link(&world, &checking).await;
+        let second = link(&world, &checking).await;
+        let banks = Banks {
+            world,
+            first,
+            second,
+        };
+        let listed = vec![
+            record("one", 10, -4_000, "BISTRO", true),
+            record("two", 11, -4_600, "BISTRO", false),
+        ];
+        apply(&banks.world, &banks.first, listed).await;
+        assert!(banks.asks_about("one", "two").await, "{kept}: before");
+        let other = vec![record("other", 10, -700, "KIOSK", false)];
+        apply(&banks.world, &banks.second, other).await;
+        banks.merge(kept, "other").await;
+        assert!(banks.asks_about("one", "two").await, "{kept}: merged");
+        banks.take_out("other").await;
+        assert!(banks.asks_about("one", "two").await, "{kept}: nobody asks");
+        assert!(!banks.asks("one").await && !banks.asks("two").await);
+    }
+}
+
 #[tokio::test]
 async fn what_was_dismissed_before_the_merge_is_not_asked_again() {
     for case in &CASES {

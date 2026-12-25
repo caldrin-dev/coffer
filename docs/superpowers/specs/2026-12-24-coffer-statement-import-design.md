@@ -256,11 +256,13 @@ in the same transaction, unless a file or a person tells them apart.
 - **Not asked about:** two that a person told apart, before the merge too, and two that one file lists, even as one of them was
   before a merge, since coffer refuses to merge these.
 - **A question the merge carried goes back to the line it was about,** when that resembles the other purchase and nothing left in
-  the one that stays ever did. A bakery's 30.00 was merged into a shop's 12.00 with its question about 33.00: the question leaves
-  with the 30.00. If either may be meant, both are asked about. If neither, the question stays with the one that stays.
+  the one that stays, but for what a person told from it, ever did. A bakery's 30.00 was merged into a shop's 12.00 with its question about 33.00: the question leaves
+  with the 30.00. If either may be meant, both are asked about. If neither, the question stays with the one that stays:
+  a line that passes through a purchase answers nothing, nor does an answer about another line of it (the one rule is in the
+  [design](2026-10-30-coffer-design.md) §8.4).
 - **Between two purchases entered by hand it stays** with the one that stays, whatever it began with. Coffer asks about two such
   in no other way, so if it left, both could count and nothing would ask again.
-- **Each of the two is brought to 8 questions at most,** the nearest first, so one un-merge raises 16 at most by resemblance.
+- **Each of the two is brought to 8 questions at most,** those that go along with the line first, then the nearest, so one un-merge raises 16 at most by resemblance.
   Doing it again adds none. One that already had more keeps them.
 - An undo and an un-merge use one rule (`sync/statements/may_be_one.rs`). They differ in one thing: an undo asks nothing about two
   that no file lists any more, as both were lines of the undone one (§6).

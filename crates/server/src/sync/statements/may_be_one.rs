@@ -74,12 +74,8 @@ impl Compared {
         listed_by: &BTreeMap<TransactionId, BTreeSet<StatementImportId>>,
         unlisted: Unlisted,
     ) -> Result<Self, StoreError> {
-        let mut days = BTreeMap::new();
         let all: BTreeSet<StatementImportId> = listed_by.values().flatten().copied().collect();
-        for file in all {
-            let its = tx.get_statement_import(file).await?;
-            days.insert(file, (its.first_cleared_on, its.last_cleared_on));
-        }
+        let days = tx.statement_import_days(&all).await?;
         let alike: BTreeSet<&BTreeSet<StatementImportId>> = listed_by.values().collect();
         let files = alike.iter().map(|imports| Files {
             days: imports

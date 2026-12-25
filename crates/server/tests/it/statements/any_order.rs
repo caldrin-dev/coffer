@@ -48,6 +48,7 @@ mod answering;
 mod bank;
 mod happened;
 mod noted;
+mod passing;
 mod plan;
 mod questions;
 mod undoing;
@@ -628,11 +629,15 @@ async fn live(seed: u64) -> Happened {
     }
     // The clock goes on, stands still or goes back a minute: none of it says what came last.
     let mut clock = Chance(!seed);
+    let mut passing = Chance(seed.rotate_left(32));
     for _ in 0..STEPS {
         let minutes = i64::try_from(clock.below(3)).unwrap() - 1;
         let by = SignedDuration::from_mins(minutes);
         world.server.clock.advance(by);
         Box::pin(story.step(&mut chance)).await;
+        if passing.one_in(3) {
+            Box::pin(story.pass_through(&mut passing, 0)).await;
+        }
     }
     // Every file again, in another order: all of it is there.
     for card in [0, 1] {

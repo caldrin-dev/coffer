@@ -405,6 +405,38 @@ impl StoreTx {
             .collect()
     }
 
+    /// The records that each of `answers`, about transactions of `account`, is about, of both its
+    /// sides. A side that held none when it was answered about adds none.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn records_answered_about(
+        &mut self,
+        account: AccountId,
+        answers: &HashSet<AnswerId>,
+    ) -> Result<HashMap<AnswerId, HashSet<SourceRecordId>>, StoreError> {
+        let mut about: HashMap<AnswerId, HashSet<SourceRecordId>> = HashMap::new();
+        if answers.is_empty() {
+            return Ok(about);
+        }
+        let answers: Vec<String> = answers.iter().map(ToString::to_string).collect();
+        let rows = sqlx::query(
+            "SELECT answer_id, source_id FROM kept_apart_records WHERE account_id = ? \
+             AND source_id IS NOT NULL AND answer_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(account.to_string())
+        .bind(serde_json::to_string(&answers).map_err(StoreError::backend)?)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        for row in &rows {
+            let its = about.entry(parsed(row, "answer_id")?).or_default();
+            its.insert(parsed(row, "source_id")?);
+        }
+        Ok(about)
+    }
+
     /// Remembers that `transaction` began as a hold if `merged`, about to be merged into it,
     /// did.
     ///
