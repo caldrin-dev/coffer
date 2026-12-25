@@ -443,6 +443,135 @@ async fn a_closed_card_counts_until_it_is_paid() {
     }
 }
 
+/// 10,000 left checking before the period and reached a brokerage whose balance was still the
+/// one of the month's start: it isn't saved because only one side is in the period.
+#[tokio::test]
+async fn money_sent_before_a_stale_balance_is_not_saved() {
+    let story = story().await;
+    let checking = story
+        .holding("checking", "USD", &[(FROM, 1_000_000), (LAST, 1_000_000)])
+        .await;
+    let brokerage = story
+        .holding("brokerage", "USD", &[(EARLIER, 100_000), (LAST, 1_100_000)])
+        .await;
+    let transfer = Some(&story.transfer);
+    story
+        .pay(checking, "2026-09-15", -1_000_000, transfer)
+        .await;
+    story
+        .pay(brokerage, "2026-09-16", 1_000_000, transfer)
+        .await;
+
+    let answer = story.change(OCTOBER).await;
+
+    let arrived = [("total", 1_000_000), ("paid_in_unlinked", 1_000_000)];
+    assert_parts(&answer, &arrived);
+}
+
+/// A token that reads checking's balances alone can't know that the 5,000 the brokerage got
+/// had left it.
+#[tokio::test]
+async fn a_token_without_the_sending_accounts_transactions_is_told_of_no_saving() {
+    let story = story().await;
+    let checking = story
+        .holding("checking", "USD", &[(FROM, 1_000_000), (LAST, 1_000_000)])
+        .await;
+    let brokerage = story
+        .holding("brokerage", "USD", &[(FROM, 100_000), (LAST, 600_000)])
+        .await;
+    let (income, transfer) = (Some(&story.income), Some(&story.transfer));
+    story.pay(checking, "2026-10-05", 500_000, income).await;
+    story.pay(checking, "2026-10-10", -500_000, transfer).await;
+    story.pay(brokerage, "2026-10-10", 500_000, transfer).await;
+    let grants = vec![on(checking, Balances), on(brokerage, Transactions)];
+    let half = story.world.token(Scope::Read, grants).await;
+
+    let (_, text) = story.asked(&half, OCTOBER).await;
+
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    let arrived = [("total", 500_000), ("paid_in_unlinked", 500_000)];
+    assert_parts(&answer, &arrived);
+}
+
+/// The brokerage sent 1,000, and a new account got 500 of it before its first balance.
+#[tokio::test]
+async fn a_withdrawal_to_an_account_that_arrives_is_not_saved() {
+    let story = story().await;
+    let brokerage = story
+        .holding("brokerage", "USD", &[(FROM, 500_000), (LAST, 400_000)])
+        .await;
+    let checking = story
+        .holding("checking", "USD", &[("2026-10-20", 50_000)])
+        .await;
+    let transfer = Some(&story.transfer);
+    story.pay(brokerage, "2026-10-10", -100_000, transfer).await;
+    story.pay(checking, "2026-10-10", 50_000, transfer).await;
+
+    let answer = story.change(OCTOBER).await;
+
+    assert_parts(
+        &answer,
+        &[
+            ("total", -50_000),
+            ("paid_in_unlinked", -100_000),
+            ("added_or_closed", 50_000),
+        ],
+    );
+}
+
+/// 1,000 USD left the brokerage and 950 EUR arrived, at parity, with no link.
+#[tokio::test]
+async fn an_unlinked_withdrawal_into_another_currency_is_not_saved() {
+    let story = story().await;
+    let days = [(FROM, "1"), ("2026-10-15", "1"), (LAST, "1")];
+    story.world.rates("USD", &days).await;
+    let brokerage = story
+        .holding("brokerage", "USD", &[(FROM, 300_000), (LAST, 200_000)])
+        .await;
+    let savings = story
+        .holding("savings", "EUR", &[(FROM, 10_000), (LAST, 105_000)])
+        .await;
+    let transfer = Some(&story.transfer);
+    story.pay(brokerage, "2026-10-15", -100_000, transfer).await;
+    story.pay(savings, "2026-10-15", 95_000, transfer).await;
+
+    let answer = story.change(OCTOBER).await;
+
+    assert_parts(
+        &answer,
+        &[
+            ("total", -5_000),
+            ("paid_in_unlinked", -100_000),
+            ("not_explained", 95_000),
+        ],
+    );
+}
+
+/// An unfiled payment dated after checking closed empty takes nothing off what reached the
+/// brokerage.
+#[tokio::test]
+async fn what_posts_after_a_closing_leaves_a_contribution_alone() {
+    let story = story().await;
+    let closed_on = "2026-10-10";
+    let checking = story
+        .holding("checking", "USD", &[(FROM, 0), (closed_on, 0)])
+        .await;
+    let brokerage = story
+        .holding("brokerage", "USD", &[(FROM, 100_000), (LAST, 150_000)])
+        .await;
+    story.pay(checking, "2026-10-20", -50_000, None).await;
+    story
+        .pay(brokerage, "2026-10-15", 50_000, Some(&story.transfer))
+        .await;
+    story.close(checking, closed_on).await;
+
+    let answer = story.change(OCTOBER).await;
+
+    let arrived = [("total", 50_000), ("paid_in_unlinked", 50_000)];
+    assert_parts(&answer, &arrived);
+    assert_eq!(cautions(&answer), ["posted_after_closing"]);
+}
+
 /// A 50 purchase listed twice took 50 off the balance: it is spent once.
 #[tokio::test]
 async fn a_purchase_that_may_be_listed_twice_is_spent_once() {

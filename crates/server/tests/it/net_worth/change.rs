@@ -205,6 +205,51 @@ async fn a_month_of_everything_known_leaves_nothing_unexplained() {
     assert_eq!(answer["closing"]["total"], money(24_192_000, "USD"));
 }
 
+/// Salary of 5,000, 1,000 on a card, 500 invested, a dividend of 20, and a mortgage payment
+/// of 2,000 of which 500 is interest.
+#[tokio::test]
+async fn an_ordinary_month_says_what_was_saved_paid_down_and_earned() {
+    let story = story().await;
+    let checking = story
+        .holding("checking", "USD", &[(FROM, 1_000_000), (LAST, 1_250_000)])
+        .await;
+    let card = story
+        .holding("credit_card", "USD", &[(FROM, 0), (LAST, -100_000)])
+        .await;
+    let brokerage = story
+        .holding("brokerage", "USD", &[(FROM, 2_000_000), (LAST, 2_052_000)])
+        .await;
+    let loan = story
+        .holding(
+            "mortgage",
+            "USD",
+            &[(FROM, -20_000_000), (LAST, -19_850_000)],
+        )
+        .await;
+    let (income, food) = (Some(&story.income), Some(&story.food));
+    story.pay(checking, "2026-10-01", 500_000, income).await;
+    story.pay(card, "2026-10-05", -100_000, food).await;
+    let day = "2026-10-10";
+    story.moved((checking, day), (brokerage, day), 50_000).await;
+    story.moved((checking, day), (loan, day), 200_000).await;
+    story.pay(loan, day, -50_000, food).await;
+    story.pay(brokerage, "2026-10-20", 2_000, income).await;
+
+    let answer = story.change(OCTOBER).await;
+
+    assert_parts(
+        &answer,
+        &[
+            ("total", 352_000),
+            ("saved", 200_000),
+            ("paid_down", 150_000),
+            ("earned", 2_000),
+        ],
+    );
+    assert_eq!(answer["status"], "firm");
+    assert_eq!(split(investment(&answer, brokerage)), [50_000, 2_000, 0]);
+}
+
 #[tokio::test]
 async fn a_move_between_two_investments_earns_nothing() {
     let story = story().await;
