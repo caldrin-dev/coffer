@@ -221,6 +221,14 @@ impl Card {
         lines.max().unwrap_or_default()
     }
 
+    /// Whether the bank said `look` of a purchase that it never corrected to `now`.
+    pub(super) fn said_of_another(&self, look: &Says, now: &Says) -> bool {
+        self.bank.iter().any(|meant| {
+            let mut versions = meant.versions.iter();
+            versions.any(|one| one == look) && !versions.any(|one| one == now)
+        })
+    }
+
     /// Whether the bank said `old` of a purchase, and `new` of the same one later.
     pub(super) fn corrected(&self, old: &Says, new: &Says) -> bool {
         self.bank.iter().any(|meant| {

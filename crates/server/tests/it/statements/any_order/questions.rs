@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::ids::TransactionId;
 use coffer_store::TransactionRecord;
 
-use super::bank::{Card, Listed, Purchases, Says, recorded, says, showing};
+use super::bank::{Listed, Purchases, Says, says, showing};
 
 /// The most purchases that one line is asked about with.
 const MOST_ASKED: usize = 8;
@@ -64,46 +64,5 @@ pub(super) fn assert_asked(landed: &TransactionRecord, listed: &Listed, before: 
         assert_eq!(many, MOST_ASKED, "a line isn't asked about with the most");
         let within = asked.iter().all(|(old, many)| owed.get(old) >= Some(many));
         assert!(within, "a line is asked about with another");
-    }
-}
-
-/// Whether one file of `card` lists a line of each.
-fn side_by_side(card: &Card, one: &TransactionRecord, other: &TransactionRecord) -> bool {
-    let lines = |one: &TransactionRecord| -> Vec<(Says, usize)> {
-        let records = one.sources.iter().map(|record| {
-            let (_, number) = record.provider_txn_id.as_str().rsplit_once(':').unwrap();
-            (recorded(&record.fields), number.parse().unwrap())
-        });
-        records.collect()
-    };
-    let (one, other) = (lines(one), lines(other));
-    card.files.iter().any(|listed| {
-        let lists = |lines: &[(Says, usize)]| {
-            lines.iter().any(|(look, number)| {
-                let lines = listed.iter().filter(|(_, says)| says == look);
-                lines.count() >= *number
-            })
-        };
-        lists(&one) && lists(&other)
-    })
-}
-
-/// Checks that merging `gone` into `kept` answered no other question: each is still asked, of
-/// `kept` if it was of `gone`, unless one file lists the two or a person told them `apart`.
-pub(super) fn assert_others_stay(
-    card: &Card,
-    (before, after): (&Purchases, &Purchases),
-    (kept, gone): (TransactionId, TransactionId),
-    apart: &BTreeSet<Pair>,
-) {
-    let now = |one| if one == gone { kept } else { one };
-    let asked = questions(after);
-    for (one, other) in questions(before) {
-        let (one, other) = (now(one), now(other));
-        let stays = one == other
-            || asked.contains(&pair(one, other))
-            || apart.contains(&pair(one, other))
-            || side_by_side(card, &after[&one], &after[&other]);
-        assert!(stays, "a merge answers another question");
     }
 }
