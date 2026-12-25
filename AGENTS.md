@@ -226,7 +226,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   scheduled ones, started by `serve`); `canonical` (changes to
   canonical transactions shared by `sync` and `ledger`: imported fields and
   duplicate candidates; `canonical/side_by_side.rs` says whether one bank's two records make two
-  purchases; `canonical/untouched.rs` deletes purchases nobody worked on, for an unbinding and an undo; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
+  purchases; `canonical/untouched.rs` deletes purchases nobody worked on, for an unbinding and an undo, and says in the audit log which orders went with them; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
   when its last record is gone; `canonical/orders.rs` says what becomes of orders when purchases merge or a
   record moves, and is the only caller of the store's `attach_source`, so that the audit log says it); `cli` and
