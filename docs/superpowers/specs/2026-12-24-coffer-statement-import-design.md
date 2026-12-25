@@ -259,7 +259,8 @@ For each purchase with a record that this import lists and no other does, the fi
   when none of them is listed: one more case in `refusal` (`ledger/transactions/deleting.rs`). A transfer leg is unlinked
   first, as today.
 - **The preview** says each number: "Undo removes 2 purchases. 1 stays because someone worked on it." It carries a `plan`, a
-  digest of each purchase's revision and outcome, which the undo sends back. If it differs by then: 409 `conflict`.
+  digest of the revision and outcome of each purchase the import lists, those that another file keeps included, which the undo
+  sends back. If it differs by then: 409 `conflict`.
 - An undo is worked out under the write lock, by code of its own. From unbinding it shares only `delete_untouched`, made to
   take the purchases rather than a `Plan`. What a deleted one was asked about with is asked about again (M9).
 - **A line of another file may have stood for a record that goes.** That line then gets a record its own import lists and
@@ -267,6 +268,13 @@ For each purchase with a record that this import lists and no other does, the fi
   the record before, so an undo that forgets this fails and loses nothing. The new record is chosen as an import chooses
   (§5): one that its purchase shows first. If no purchase shows it, the undo's preview says so: "Another file lists 1
   entry only as it was before it was merged", with the purchase, where un-merging makes it one of its own again.
+- **A question ends with a line that moves, if its file now lists both** (§5.1): the line is about a purchase it wasn't about
+  before. An undo and a deletion by hand look at the questions about each purchase that a line moved to.
+- **Two purchases that are both the person's own again are no question.** 12.00 and 14.00 were entered by hand, merged with
+  the lines of two files, and asked about as one. Once both files are undone, neither a merge nor a file could answer, and an
+  open question keeps a purchase from being compared with the next file's lines, so 12.00 would count twice, unseen. The
+  question is dropped, and the next file's lines are asked about as at a first import. The same goes for a record taken out
+  by an un-merge or an unbinding.
 - **The receipt of an undone import says what it kept,** and nothing more of its lines: it proves nothing any more. What
   it proved stays answered, though: two purchases that it listed both aren't asked about again.
 - **An answer that two purchases are apart doesn't keep one of them.** It goes with the purchase, and the same file later

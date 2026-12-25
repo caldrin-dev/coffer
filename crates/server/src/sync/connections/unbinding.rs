@@ -370,11 +370,13 @@ async fn carry_out(
             let told = told.filter(|side| side.transaction == kept.id);
             let apart: Vec<TransactionId> = told.map(|side| side.from).collect();
             let changes = plan.without_records(kept);
-            let changes = return_to_person(tx, kept, &apart, changes, &by).await?;
+            let (changes, asked_with) =
+                return_to_person(tx, &actor.into(), kept, &apart, changes, &by).await?;
             let entity = ("transaction", kept.id.to_string());
             let action = "transaction.returned_to_person";
             audit(tx, now, actor, action, entity, changes).await?;
             looked_at.push(kept.id);
+            looked_at.extend(asked_with);
             continue;
         }
         tx.set_flag(kept.id, TransactionFlag::SourceRemoved, true)

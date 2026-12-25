@@ -50,7 +50,7 @@ impl World {
     }
 
     /// The purchase whose only record has `number` among those of its print.
-    async fn numbered(&self, account: AccountId, number: &str) -> TransactionRecord {
+    pub(super) async fn numbered(&self, account: AccountId, number: &str) -> TransactionRecord {
         let mut all = self.purchases(account).await.into_iter();
         let its = all.find(|one| {
             let id = one.sources[0].provider_txn_id.as_str();

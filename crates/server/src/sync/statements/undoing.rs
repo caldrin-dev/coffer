@@ -17,14 +17,17 @@ use serde::Serialize;
 use super::types::{ImportError, Receipt, UndoPreview};
 use super::{StatementImports, audited, count};
 use crate::canonical::by_hand::{ask_about_entered, return_to_person};
+use crate::canonical::side_by_side::drop_proven_by_moved;
 use crate::canonical::untouched::delete_untouched;
 use crate::ledger::digest_of;
 use crate::ledger::transactions::{Revision, revisions};
 use crate::sync::apply::sync_actor;
 
-/// What becomes of a purchase with a record that no other import lists.
+/// What becomes of a purchase with a record that the import lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 enum Outcome {
+    /// Another import lists all that this one lists of it: it stays as it is.
+    InAnotherFile,
     /// Nobody worked on it: it goes with its record.
     Deleted,
     /// A person entered it by hand and merged the line into it: the record goes, and it is theirs
@@ -35,6 +38,7 @@ enum Outcome {
 }
 
 impl Outcome {
+    /// Of one with a record that no other import lists.
     fn of(purchase: &TransactionRecord) -> Self {
         if purchase.sources.len() > 1 {
             Self::Kept
@@ -51,10 +55,8 @@ impl Outcome {
 /// What undoing an import does.
 struct Undoing {
     import: StatementImportRecord,
-    /// Each purchase with a record that no other import lists, in id order.
+    /// Each purchase with a record that it lists, in id order.
     purchases: Vec<(Outcome, TransactionRecord)>,
-    /// How many purchases stay as another import lists all that this one lists of them.
-    in_another_file: u32,
     /// Those of its records that no other import lists and that stay.
     kept: Vec<SourceRecordId>,
     /// The records that go.
@@ -68,7 +70,6 @@ struct Undoing {
 struct Plan {
     import: StatementImportId,
     purchases: Vec<(Outcome, TransactionId, Revision)>,
-    in_another_file: u32,
     /// Each line's import and new record, with the purchase that holds it and whether it shows it.
     moved: Vec<(StatementImportId, SourceRecordId, TransactionId, bool)>,
 }
@@ -77,18 +78,23 @@ impl Undoing {
     /// Reads what `import`, which isn't undone, lists and decides, changing nothing.
     async fn of(tx: &mut StoreTx, import: StatementImportRecord) -> Result<Self, ImportError> {
         let listed = tx.statement_import_records(import.id).await?;
-        let (elsewhere, own): (Vec<_>, Vec<_>) =
-            listed.into_iter().partition(|(.., elsewhere)| *elsewhere);
+        let all: BTreeSet<TransactionId> = listed.iter().map(|(_, holder, _)| *holder).collect();
+        let all: Vec<TransactionId> = all.into_iter().collect();
+        let own = listed.into_iter().filter(|(.., elsewhere)| !elsewhere);
+        let own: Vec<_> = own.collect();
         let holding: BTreeSet<TransactionId> = own.iter().map(|(_, holder, _)| *holder).collect();
-        let others: BTreeSet<TransactionId> =
-            elsewhere.iter().map(|(_, holder, _)| *holder).collect();
-        let in_another_file = count(others.difference(&holding).count());
-        let ids: Vec<TransactionId> = holding.into_iter().collect();
+        let outcome = |one: &TransactionRecord| {
+            if holding.contains(&one.id) {
+                Outcome::of(one)
+            } else {
+                Outcome::InAnotherFile
+            }
+        };
         let mut purchases: Vec<_> = tx
-            .transactions_by_id(&ids)
+            .transactions_by_id(&all)
             .await?
             .into_values()
-            .map(|one| (Outcome::of(&one), one))
+            .map(|one| (outcome(&one), one))
             .collect();
         purchases.sort_unstable_by_key(|(_, one)| one.id);
         let staying: BTreeSet<TransactionId> = purchases
@@ -107,7 +113,6 @@ impl Undoing {
         Ok(Self {
             import,
             purchases,
-            in_another_file,
             kept,
             going,
             moved,
@@ -132,7 +137,6 @@ impl Undoing {
             purchases: purchases
                 .map(|((outcome, one), revision)| (outcome, one.id, revision))
                 .collect(),
-            in_another_file: self.in_another_file,
             moved: moved.collect(),
         })?)
     }
@@ -148,7 +152,7 @@ impl Undoing {
             removed: count(self.those(Outcome::Deleted).count()),
             kept: ids(Outcome::Kept),
             returned: ids(Outcome::Returned),
-            in_another_file: self.in_another_file,
+            in_another_file: count(self.those(Outcome::InAnotherFile).count()),
             left_as_before: before.into_iter().collect(),
         }
     }
@@ -189,7 +193,8 @@ impl Undoing {
         };
         for (one, mut apart) in self.those(Outcome::Returned).zip(apart) {
             apart.retain(|other| !deleted.contains(other));
-            let changes = return_to_person(tx, one, &apart, without(one), &by).await?;
+            let (changes, asked_with) =
+                return_to_person(tx, &actor.into(), one, &apart, without(one), &by).await?;
             let entry = AuditEntry {
                 actor: actor.into(),
                 action: "transaction.returned_to_person".to_owned(),
@@ -199,8 +204,10 @@ impl Undoing {
             };
             tx.append_audit(now, &entry).await?;
             looked_at.push(one.id);
+            looked_at.extend(asked_with);
         }
         looked_at.retain(|one| !deleted.contains(one));
+        drop_proven_by_moved(tx, now, &self.moved).await?;
         ask_about_entered(tx, now, &sync_actor(), import.account, &looked_at, &[]).await?;
         let of = |which| i64::from(count(self.those(which).count()));
         let changes = AuditChanges::new()
@@ -208,7 +215,7 @@ impl Undoing {
             .set("transactions_deleted", of(Outcome::Deleted))
             .set("transactions_kept", of(Outcome::Kept))
             .set("transactions_returned", of(Outcome::Returned))
-            .set("in_another_file", i64::from(self.in_another_file))
+            .set("in_another_file", of(Outcome::InAnotherFile))
             .set("lines_moved", i64::from(count(self.moved.len())));
         let entry = audited(actor, "statement.undo", import.id, changes);
         tx.append_audit(now, &entry).await?;

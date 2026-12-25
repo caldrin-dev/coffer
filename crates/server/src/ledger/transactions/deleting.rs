@@ -13,6 +13,7 @@ use super::{Revision, check_revision};
 use crate::bills::SaidOfBills;
 use crate::canonical::by_hand::ask_about_entered;
 use crate::canonical::drop_candidate;
+use crate::canonical::side_by_side::drop_proven_by_moved;
 use crate::http::problem::ProblemCode;
 use crate::ledger::transfer_links::refuse_deleting_leg;
 use crate::ledger::{Ledger, LedgerError, audit};
@@ -139,10 +140,11 @@ impl Ledger {
         }
         let mut asking = tx.listed_as_candidate(id).await?;
         let mut changes = said.unset(AuditChanges::new());
+        let mut moved = Vec::new();
         if !current.sources.is_empty() {
             // Those of statements that no import lists. A line may still stand for one.
             let going: Vec<_> = current.sources.iter().map(|one| one.id).collect();
-            let moved = tx.statement_lines_without(&going, None).await?;
+            moved = tx.statement_lines_without(&going, None).await?;
             tx.move_statement_lines(&moved).await?;
             tx.delete_statement_records(&going).await?;
             let going: Vec<String> = going.iter().map(ToString::to_string).collect();
@@ -169,6 +171,7 @@ impl Ledger {
         for one in &asking {
             drop_candidate(&mut tx, now, &actor.into(), *one, id).await?;
         }
+        drop_proven_by_moved(&mut tx, now, &moved).await?;
         asking.extend(&current.duplicate_candidates);
         let by = crate::sync::apply::sync_actor();
         ask_about_entered(&mut tx, now, &by, current.account, &asking, &[]).await?;

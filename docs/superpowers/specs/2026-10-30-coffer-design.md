@@ -938,6 +938,8 @@ into another it was told apart from, asks about each side left with its next nea
 - Un-merging its last record or unbinding its account is a person's act: it is a manual transaction again,
   with the day, amount, description and memo that were entered, and what it was told apart from, by an
   answer that waits for held records too.
+  A question left between two that are both manual again is dropped: they can't be merged, and an open
+  question keeps each from being asked about with what a bank or a statement reports next.
 - Its only record can be un-merged. While it holds a record it can't be deleted by hand: it is un-merged
   first. Once the bank has withdrawn them all, so that none is left, it is deleted like any entered one,
   imported as it still is. Unbinding the account after that changes nothing of it: it stays as the bank
