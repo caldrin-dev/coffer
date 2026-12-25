@@ -91,7 +91,7 @@ async fn user_state_survives_reimport() {
                 payee: Patch::Set("Neighbourhood shop".into()),
                 notes: Patch::Set("milk and bread".into()),
                 review: Some(ReviewStatus::Reviewed),
-                assignee: Patch::Set(bob),
+                assignee: Patch::Set(bob.into()),
                 splits: Some(splits(&[(food, -1_250)])),
                 ..TransactionPatch::default()
             },

@@ -105,8 +105,9 @@ pub struct TransactionQuery {
     to: Option<Date>,
     /// Only reviewed, or only unreviewed, transactions.
     review: Option<ReviewStatus>,
-    /// Only transactions assigned to this member (an id), or to nobody
-    /// (`none`).
+    /// Only transactions whose `person` is this member (an id), or that show no member
+    /// (`none`): nothing says who, somebody said nobody, or the bank's name for the buyer is
+    /// no member's.
     #[param(value_type = Option<String>)]
     assignee: Option<Assignee>,
     /// Only transactions with a split in one of these categories: 1 to 100

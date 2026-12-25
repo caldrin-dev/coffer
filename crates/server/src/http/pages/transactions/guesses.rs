@@ -5,6 +5,7 @@
 //! `POST /api/v1/transactions/batch` makes and changes nothing else: a rule never reviews, the
 //! person does here. Only the rows shown are sent, never a hidden page.
 
+use coffer_domain::buyers::PersonFrom;
 use coffer_domain::transactions::ReviewStatus;
 use maud::{Markup, html};
 
@@ -41,12 +42,13 @@ pub(super) fn form(items: &[TransactionView], names: &Names, csrf: &str, back: &
 
 /// Whether nobody has reviewed a transaction and what is set on it is only rules' choice: a rule
 /// filed or assigned it, and whatever else is set a rule set too. A filing or assignee anyone
-/// else chose makes it not a guess, so confirming never reviews a person's change with it.
+/// else chose makes it not a guess, so confirming never reviews a person's change with it. A
+/// rule's assignee that the bank's buyer hides isn't shown, so it is no guess to confirm: only
+/// the category a rule filed is.
 fn is_guess(transaction: &TransactionView) -> bool {
-    let set = [
-        transaction.categorized_by.as_ref(),
-        transaction.assigned_by.as_ref(),
-    ];
+    let hidden = transaction.person.from == Some(PersonFrom::Buyer);
+    let assigned_by = transaction.assigned_by.as_ref().filter(|_| !hidden);
+    let set = [transaction.categorized_by.as_ref(), assigned_by];
     let by_rule = |attribution: &AttributionView| attribution.rule.is_some();
     transaction.review == ReviewStatus::Unreviewed
         && set.iter().flatten().any(|attribution| by_rule(attribution))
@@ -63,7 +65,8 @@ fn button_words(count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use coffer_domain::ids::{AccountId, RuleId};
+    use coffer_domain::buyers::{Person, PersonFrom};
+    use coffer_domain::ids::{AccountId, MemberId, RuleId};
     use coffer_domain::transactions::ReviewStatus;
 
     use super::form;
@@ -163,6 +166,43 @@ mod tests {
         assert!(page.contains("name=\"review\" value=\"reviewed\""));
         assert!(page.contains("name=\"back\" value=\"review=unreviewed\""));
         assert!(page.contains("name=\"csrf\""));
+    }
+
+    #[test]
+    fn a_guess_of_the_person_that_the_banks_buyer_hides_is_none_to_confirm() {
+        let checking = AccountId::new();
+        let by_buyer = Person {
+            member: Some(MemberId::new()),
+            from: Some(PersonFrom::Buyer),
+        };
+        let hidden = TransactionView {
+            assigned_by: Some(by_rule()),
+            person: by_buyer,
+            ..unreviewed(checking)
+        };
+        let filed_too = TransactionView {
+            categorized_by: Some(by_rule()),
+            assigned_by: Some(by_rule()),
+            person: by_buyer,
+            ..unreviewed(checking)
+        };
+        let filed_by_a_person = TransactionView {
+            categorized_by: Some(by_member()),
+            assigned_by: Some(by_rule()),
+            person: by_buyer,
+            ..unreviewed(checking)
+        };
+
+        let items = [hidden.clone(), filed_too.clone(), filed_by_a_person.clone()];
+        let page = render(&items, &[checking]);
+        assert!(page.contains("Confirm the guess rules made on this page"));
+        assert!(
+            page.contains(&filed_too.id.to_string()),
+            "its category is a guess still"
+        );
+        for left in [&hidden, &filed_by_a_person] {
+            assert!(!page.contains(&left.id.to_string()), "nothing to confirm");
+        }
     }
 
     #[test]

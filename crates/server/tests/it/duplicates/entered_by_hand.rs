@@ -260,7 +260,7 @@ async fn one_worked_on_is_asked_about_and_a_merge_keeps_the_work() {
             };
             let goal = serde_json::from_value(goal["id"].clone()).unwrap();
             let work = TransactionPatch {
-                assignee: Patch::Set(world.alice.member),
+                assignee: Patch::Set(world.alice.member.into()),
                 splits: Some(vec![part(food, -250, None), part(home, -1_000, Some(goal))]),
                 ..TransactionPatch::default()
             };

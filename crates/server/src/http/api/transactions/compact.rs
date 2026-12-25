@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 
+use coffer_domain::buyers::Person;
 use coffer_domain::ids::{AccountId, MemberId, TransactionId};
 use coffer_domain::money::Money;
 use coffer_domain::transactions::{ReviewStatus, SplitInput, TransactionFlag};
@@ -16,12 +17,17 @@ use utoipa::{PartialSchema, ToSchema};
 use super::TransactionList;
 use crate::ledger::transactions::{Revision, TransactionPage, TransactionView, TransferLinkRef};
 
+/// Whether `person` is empty: nobody is shown, and nothing says that it is nobody.
+fn nothing_says_who(person: &Person) -> bool {
+    *person == Person::default()
+}
+
 /// What a compact page leaves out of each transaction, and how to get it.
 const LEFT_OUT_OF_A_PAGE: &str = "Each transaction also has `transacted_on`, `origin`, \
     `entered_by_hand`, `sources`, `reviewed_by`, `categorized_by`, `assigned_by`, `orders_by`, \
     `created_at` and `updated_at`, and what each of its `orders` opens: read one by its id for \
     them, or list again with `view` set to `full`. \
-    `pending`, `payee`, `memo`, `notes`, `assignee`, `flags`, `duplicate_candidates`, \
+    `pending`, `payee`, `memo`, `notes`, `assignee`, `person`, `flags`, `duplicate_candidates`, \
     `transfer_link`, `orders` and `orders_settled` are here only on a transaction where they aren't false, null or empty. A \
     split's `minor_units` is in the currency of the transaction's `amount`; its `id`, and a \
     `goal` that is null, aren't here.";
@@ -111,6 +117,10 @@ pub struct CompactTransaction {
     pub review: ReviewStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignee: Option<MemberId>,
+    /// Who it is shown to be by, and what says so. Not there when nothing says who.
+    #[serde(skip_serializing_if = "nothing_says_who")]
+    #[schema(required = false)]
+    pub person: Person,
     /// In order, as a patch takes them; empty when uncategorized.
     pub splits: Vec<SplitInput>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -162,6 +172,7 @@ impl From<TransactionView> for CompactTransaction {
             notes,
             review,
             assignee,
+            person,
             splits,
             flags,
             origin: _,
@@ -192,6 +203,7 @@ impl From<TransactionView> for CompactTransaction {
             notes,
             review,
             assignee,
+            person,
             splits: splits
                 .into_iter()
                 .map(|split| SplitInput {

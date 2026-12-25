@@ -3,7 +3,7 @@
 //! taking one back, and asking for a sync.
 
 use axum::extract::State;
-use coffer_domain::ids::{MemberId, TransactionId};
+use coffer_domain::ids::TransactionId;
 use coffer_domain::money::Currency;
 use coffer_domain::plan::EmergencyFundTarget;
 use coffer_domain::policy::{AccountLevel, WriteArea};
@@ -19,7 +19,9 @@ use crate::http::api::household::{self, EmergencyFundPath};
 use crate::http::api::transactions::compact::{AnswerView, tool_batch_view};
 use crate::http::api::transactions::{self, BatchQuery, BatchRequest};
 use crate::http::api::{accounts, connections, future};
-use crate::ledger::transactions::{BatchOperation, Patch, Revision, TransactionPatch};
+use crate::ledger::transactions::{
+    AssigneeChoice, BatchOperation, Patch, Revision, TransactionPatch,
+};
 
 /// One operation of `review_transactions`: only what a review changes.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -30,10 +32,11 @@ pub struct ReviewOperation {
     /// `reviewed` records who reviewed it (unless it already was); `unreviewed` forgets
     /// the reviewer.
     review: Option<ReviewStatus>,
-    /// An active member; `null` unassigns.
+    /// Who bought it: an active member, or `null` for nobody, an answer too, which no rule or
+    /// bank then fills. Leave it out unless the member said who. `automatic` forgets an answer.
     #[serde(default)]
-    #[schema(value_type = Option<MemberId>)]
-    assignee: Patch<MemberId>,
+    #[schema(value_type = Option<AssigneeChoice>)]
+    assignee: Patch<AssigneeChoice>,
     /// Replaces every split and records who categorized it: `[]` uncategorizes, otherwise
     /// 1 to 50 non-zero splits on categories that are not archived, summing exactly to
     /// the amount. Each is written `{category, minor_units}`, with the transaction's sign,

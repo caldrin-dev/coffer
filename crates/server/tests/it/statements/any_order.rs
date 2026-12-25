@@ -341,7 +341,7 @@ impl Story<'_> {
         let mut patch = TransactionPatch::default();
         match chance.below(5) {
             0 => patch.review = Some(ReviewStatus::Reviewed),
-            1 => patch.assignee = Patch::Set(alice.member),
+            1 => patch.assignee = Patch::Set(alice.member.into()),
             2 => patch.payee = Patch::Set("The corner shop".into()),
             3 => patch.splits = Some(vec![part(self.category, one.amount_minor)]),
             _ => {}
@@ -546,22 +546,28 @@ impl Story<'_> {
         let preview = self.preview(card, &listed).await;
         let late = chance.one_in(3);
         if late {
-            match chance.below(5) {
-                0 => self.work_on(chance, card).await,
-                1 => self.settle(chance, card).await,
-                2 => self.mistake(chance, card).await,
-                3 => self.take_back(chance, card, false).await,
-                _ => {
-                    let other = self.cards[card].export(chance);
-                    let shown = self.preview(card, &other).await;
-                    let held = self.import(card, &other, &shown).await;
-                    assert!(held, "nothing happened since the preview");
-                }
-            }
+            // On the heap: whatever happens meanwhile is as large as a step of its own.
+            Box::pin(self.meanwhile(chance, card)).await;
         }
         let held = self.import(card, &listed, &preview).await;
         assert!(late || held, "nothing happened since the preview");
         self.happened.stale += usize::from(!held);
+    }
+
+    /// Something between a file's preview and its import.
+    async fn meanwhile(&mut self, chance: &mut Chance, card: usize) {
+        match chance.below(5) {
+            0 => self.work_on(chance, card).await,
+            1 => self.settle(chance, card).await,
+            2 => self.mistake(chance, card).await,
+            3 => self.take_back(chance, card, false).await,
+            _ => {
+                let other = self.cards[card].export(chance);
+                let shown = self.preview(card, &other).await;
+                let held = self.import(card, &other, &shown).await;
+                assert!(held, "nothing happened since the preview");
+            }
+        }
     }
 
     async fn step(&mut self, chance: &mut Chance) {

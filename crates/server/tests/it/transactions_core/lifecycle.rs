@@ -156,7 +156,7 @@ async fn no_op_patch_not_audited() {
         payee: Patch::Set("Grocer".into()),
         notes: Patch::Set("weekly".into()),
         review: Some(ReviewStatus::Reviewed),
-        assignee: Patch::Set(bob),
+        assignee: Patch::Set(bob.into()),
         splits: Some(splits(&[(food, -700)])),
         ..TransactionPatch::default()
     };
