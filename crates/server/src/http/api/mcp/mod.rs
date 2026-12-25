@@ -14,6 +14,7 @@ mod arguments;
 mod schema;
 mod tools;
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,31 +35,31 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::Value;
-use tokio::sync::Semaphore;
 
 use super::router::BODY_LIMIT;
-use crate::http::AppState;
 use crate::http::extract::ApiActor;
-use crate::http::late_body::Lateness;
+use crate::http::late_body::{BODY_TIME, Lateness};
 use crate::http::problem::{Outcome, Problem, ProblemCode};
 use crate::http::routes::Classes;
+use crate::http::{AppState, busy, places};
+use crate::places::{Entry, Held, Refusal, WAIT, holding};
 
 /// The endpoint. It answers `POST` alone: with no session and nothing to push there is no
 /// stream to `GET` and nothing to `DELETE`, which the protocol lets a server answer 405.
 pub(in crate::http) const PATH: &str = "/mcp";
 
-/// The most tool calls running at once, whoever they are from. A call past it is refused
-/// at once and does nothing. Each holds a store connection for a moment at a time, so this
-/// is far more than an agent asks of it, and bounds what a token holder can pile up.
-const MAX_RUNNING_TOOLS: usize = 16;
 /// What an answer says when it can't tell whether a change went through.
 const READ_IT_BACK: &str =
     "a change may or may not have been made: read it back before trying again";
-/// The longest a tool may run: past any wait for the store's write lock (15 s).
+/// The longest a tool may run once it has its places: past any wait for the store's write lock
+/// (15 s).
 const TOOL_LIMIT: Duration = Duration::from_secs(30);
-/// The longest a whole request may take, so a client sending its body slowly can't hold
-/// a connection and a task for as long as it likes.
-const REQUEST_LIMIT: Duration = Duration::from_secs(45);
+/// The longest a whole request may take, so that none is held for ever: its body's time, the
+/// wait for its places, its tool's time and 5 s to answer, 80 s in all.
+const REQUEST_LIMIT: Duration = Duration::from_secs(
+    BODY_TIME.as_secs() + WAIT.as_secs() + TOOL_LIMIT.as_secs() + ANSWERING_SECONDS,
+);
+const ANSWERING_SECONDS: u64 = 5;
 
 /// What a model is told once, on connecting, by a client that passes it on.
 const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, transactions and \
@@ -100,7 +101,6 @@ pub(in crate::http) fn router(state: &AppState, api: &Classes) -> Routes {
     let handler = Handler {
         state: state.clone(),
         classes: Arc::new(api.clone()),
-        running: Arc::new(Semaphore::new(MAX_RUNNING_TOOLS)),
     };
     let service = Arc::new(StreamableHttpService::new(
         move || Ok(handler.clone()),
@@ -157,14 +157,23 @@ async fn answer(
     if let Err(problem) = agents_only(&actor) {
         return problem.into_response();
     }
+    let _counted = busy::begun(state, &actor, Class::PerTool);
+    // Before the body is read, so that a token can't have any number of them kept in memory.
+    let entry = match places::enter(&state.places, &actor) {
+        Ok(entry) => entry,
+        Err(problem) => return problem.into_response(),
+    };
     parts.extensions.insert(actor);
+    parts.extensions.insert(Arc::clone(&entry));
     let lateness = parts.extensions.get::<Lateness>().cloned();
     let handled = service.handle(Request::from_parts(parts, body));
     match tokio::time::timeout(REQUEST_LIMIT, handled).await {
         Ok(response) => {
             // The library answers 500 to a late body, which is the client's and becomes a 408.
             let late = lateness.is_some_and(|lateness| lateness.is_late());
-            if response.status().is_server_error() && !late {
+            if late {
+                entry.refuse(Refusal::LateBody);
+            } else if response.status().is_server_error() {
                 tracing::warn!(status = response.status().as_u16(), "an MCP request failed");
             }
             response.map(Body::new)
@@ -175,7 +184,7 @@ async fn answer(
             "The request took too long",
         )
         .with_detail(READ_IT_BACK.to_owned())
-        .with_outcome(crate::http::problem::Outcome::Unknown)
+        .with_outcome(Outcome::Unknown)
         .into_response(),
     }
 }
@@ -193,18 +202,19 @@ fn origin_allowed(headers: &HeaderMap, public_origin: &str) -> bool {
 #[derive(Clone)]
 struct Handler {
     state: AppState,
-    running: Arc<Semaphore>,
     /// The API's, where each tool's class is read.
     classes: Arc<Classes>,
 }
 
-/// The actor [`answer`] authenticated for this request.
-fn actor_of(context: &RequestContext<RoleServer>) -> Result<Actor, ErrorData> {
+/// What [`answer`] put among the request's extensions for its handler.
+fn put_by_answer<T: Clone + Send + Sync + 'static>(
+    context: &RequestContext<RoleServer>,
+) -> Result<T, ErrorData> {
     context
         .extensions
         .get::<Parts>()
-        .and_then(|parts| parts.extensions.get::<Actor>())
-        .copied()
+        .and_then(|parts| parts.extensions.get::<T>())
+        .cloned()
         .ok_or_else(|| ErrorData::internal_error("the request has no actor", None))
 }
 
@@ -214,7 +224,7 @@ impl Handler {
         &self,
         context: &RequestContext<RoleServer>,
     ) -> Result<(Actor, AccountAccess), ErrorData> {
-        let actor = actor_of(context)?;
+        let actor = put_by_answer::<Actor>(context)?;
         let access = self.state.access.resolve(&actor).await.map_err(|error| {
             tracing::error!(%error, "a token's accounts could not be read");
             ErrorData::internal_error("the token's rights could not be read", None)
@@ -284,24 +294,34 @@ impl rmcp::ServerHandler for Handler {
         Ok(result)
     }
 
+    /// Waits for the places of the tool's class, among its own token's, then runs it.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let actor = actor_of(&context)?;
-        let Some(work) = tools::prepare(
-            &request.name,
-            self.state.clone(),
-            ApiActor(actor),
-            request.arguments,
-        ) else {
-            return Err(ErrorData::invalid_params("no such tool", None));
+        let no_such_tool = || ErrorData::invalid_params("no such tool", None);
+        let actor = put_by_answer::<Actor>(&context)?;
+        let entry = put_by_answer::<Arc<Entry>>(&context)?;
+        let class = tools::class_of(&request.name, &self.classes).ok_or_else(no_such_tool)?;
+        tracing::debug!(class = class.word(), "a tool call's class");
+        let mut cancelled = pin!(context.ct.cancelled());
+        let placed = tokio::select! {
+            placed = places::hold(&self.state, entry, actor, class) => placed,
+            () = &mut cancelled => {
+                return Err(ErrorData::internal_error("the client went away", None));
+            }
         };
-        if let Some(class) = tools::class_of(&request.name, &self.classes) {
-            tracing::debug!(class = class.word(), "a tool call's class");
-        }
-        let result = match guarded(&self.running, context.ct.cancelled(), TOOL_LIMIT, work).await {
+        let answer = match placed {
+            Ok((actor, held)) => {
+                let state = self.state.clone();
+                let work = tools::prepare(&request.name, state, ApiActor(actor), request.arguments)
+                    .ok_or_else(no_such_tool)?;
+                guarded(held, cancelled, TOOL_LIMIT, work).await
+            }
+            Err(problem) => Err(problem),
+        };
+        let result = match answer {
             Ok(value) => answered(&value),
             Err(problem) => {
                 let hints = tools::definition(&request.name).and_then(|tool| tool.annotations);
@@ -344,13 +364,13 @@ fn internal_problem() -> Problem {
     )
 }
 
-/// Runs `work` on its own task, if one of the `running` slots is free, so a panic becomes
-/// a fixed answer rather than a request nothing ever answers. It is dropped past `limit` or
+/// Runs `work` on its own task, which owns what the call `held`, so a panic becomes a fixed
+/// answer rather than a request nothing ever answers. It is dropped past `limit` or
 /// once `cancelled`, which the transport does when the client goes away or the request
 /// runs out of time, as dropping a handler does on the API. An unfinished write rolls back
 /// with its transaction; one that had committed stays, which the answer warns of.
 async fn guarded<F>(
-    running: &Arc<Semaphore>,
+    held: Held,
     cancelled: impl Future<Output = ()>,
     limit: Duration,
     work: F,
@@ -358,21 +378,7 @@ async fn guarded<F>(
 where
     F: Future<Output = Result<Value, Problem>> + Send + 'static,
 {
-    let Ok(slot) = Arc::clone(running).try_acquire_owned() else {
-        return Err(Problem::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ProblemCode::Busy,
-            "Too many tools are running",
-        )
-        .with_detail("nothing was done: try again shortly".to_owned())
-        .with_retry_after(SLOT_RETRY_SECONDS)
-        // The work is dropped here without having been polled once.
-        .with_outcome(Outcome::NotStarted));
-    };
-    let mut task = tokio::spawn(async move {
-        let _slot = slot;
-        work.await
-    });
+    let mut task = tokio::spawn(holding(held, work));
     tokio::select! {
         finished = &mut task => match finished {
             Ok(answer) => answer,
@@ -392,9 +398,6 @@ where
         }
     }
 }
-
-/// How long a call that found no slot is told to wait: a tool rarely takes a second.
-const SLOT_RETRY_SECONDS: u32 = 1;
 
 fn took_too_long() -> Problem {
     Problem::new(
@@ -422,8 +425,10 @@ mod tests {
     use coffer_domain::identity::{Role, Scope, Via};
     use coffer_domain::ids::{AgentTokenId, AppSessionId, MemberId};
     use coffer_domain::policy::TokenAreas;
+    use coffer_store::Credential;
 
     use super::*;
+    use crate::places::Places;
 
     #[test]
     fn an_app_session_is_refused_and_an_agent_token_is_not() {
@@ -442,42 +447,65 @@ mod tests {
         assert!(agents_only(&by(agent)).is_ok());
     }
 
-    fn slots(free: usize) -> Arc<Semaphore> {
-        Arc::new(Semaphore::new(free))
+    /// What a call of a tool that writes holds, of `places`.
+    async fn held(places: &Arc<Places>) -> Held {
+        let token = Credential::Agent(AgentTokenId::new());
+        let entry = places.enter(token).unwrap();
+        entry.hold(Class::Write.needs()).await.unwrap()
     }
 
-    async fn answer_of<F>(running: &Arc<Semaphore>, work: F) -> String
+    /// Waits until nothing is held of `places`. An aborted task is dropped a moment later.
+    async fn all_given_back(places: &Arc<Places>) {
+        while places.credentials() > 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn answer_of<F>(places: &Arc<Places>, work: F) -> String
     where
         F: Future<Output = Result<Value, Problem>> + Send + 'static,
     {
-        let problem = guarded(running, std::future::pending(), TOOL_LIMIT, work)
-            .await
-            .unwrap_err();
+        let problem = guarded(
+            held(places).await,
+            std::future::pending(),
+            TOOL_LIMIT,
+            work,
+        )
+        .await
+        .unwrap_err();
         serde_json::to_string(&problem.body()).unwrap()
+    }
+
+    #[test]
+    fn a_request_has_the_time_of_all_its_parts() {
+        assert_eq!(REQUEST_LIMIT, Duration::from_secs(80));
     }
 
     #[tokio::test]
     async fn a_panicking_tool_gets_a_fixed_answer_without_its_message() {
-        let body = answer_of(&slots(1), async { panic!("a secret in a panic") }).await;
+        let places = Arc::default();
+        let body = answer_of(&places, async { panic!("a secret in a panic") }).await;
         assert!(body.contains("\"code\":\"internal\""));
         assert!(!body.contains("secret"));
+        all_given_back(&places).await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_tool_past_its_limit_is_dropped_and_says_a_change_may_stand() {
-        let running = slots(1);
-        let body = answer_of(&running, std::future::pending()).await;
+        let places = Arc::default();
+        let body = answer_of(&places, std::future::pending()).await;
         assert!(body.contains("\"code\":\"busy\""));
         assert!(body.contains("read it back"));
-        // Dropping the work is what gives its slot back.
-        let _ = running.acquire().await.unwrap();
+        assert!(body.contains("\"outcome\":\"unknown\""));
+        // Dropping the work is what gives its places back.
+        all_given_back(&places).await;
     }
 
     #[tokio::test]
     async fn a_client_going_away_drops_the_tool() {
-        let running = slots(1);
+        let places = Arc::default();
         let problem = guarded(
-            &running,
+            held(&places).await,
             std::future::ready(()),
             TOOL_LIMIT,
             std::future::pending(),
@@ -485,42 +513,20 @@ mod tests {
         .await
         .unwrap_err();
         assert!(problem.body().detail.unwrap().contains("read it back"));
-        let _ = running.acquire().await.unwrap();
+        all_given_back(&places).await;
     }
 
     #[tokio::test]
-    async fn a_call_past_the_cap_is_refused_and_never_runs() {
-        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let touched = Arc::clone(&ran);
-        let body = answer_of(&slots(0), async move {
-            touched.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(Value::Null)
-        })
-        .await;
-        assert!(body.contains("\"code\":\"busy\""));
-        assert!(body.contains("nothing was done"));
-        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_call_past_the_cap_was_not_started_and_one_past_its_limit_is_unknown() {
-        let refused = answer_of(&slots(0), std::future::pending()).await;
-        assert!(refused.contains("\"outcome\":\"not_started\""));
-        assert!(refused.contains("\"retry_after\":1"));
-        let dropped = answer_of(&slots(1), std::future::pending()).await;
-        assert!(dropped.contains("\"outcome\":\"unknown\""));
-    }
-
-    #[tokio::test]
-    async fn a_finished_tool_gives_its_slot_back() {
-        let running = slots(1);
-        for _ in 0..2 {
-            let answer = guarded(&running, std::future::pending(), TOOL_LIMIT, async {
-                Ok(Value::Null)
-            })
-            .await;
-            assert!(answer.is_ok());
-        }
+    async fn a_finished_tool_gives_its_places_back() {
+        let places = Arc::default();
+        let answer = guarded(
+            held(&places).await,
+            std::future::pending(),
+            TOOL_LIMIT,
+            async { Ok(Value::Null) },
+        );
+        assert!(answer.await.is_ok());
+        all_given_back(&places).await;
     }
 
     #[test]

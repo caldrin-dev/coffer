@@ -14,6 +14,7 @@ use axum::http::Method;
 use axum::routing::MethodRouter;
 
 use super::AppState;
+use crate::places::Needs;
 
 /// What kind of request a route takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,12 +59,34 @@ impl Class {
             Self::Open => "open",
         }
     }
+
+    /// What a request of this class takes besides its entry, which [`Self::Open`] doesn't take
+    /// either. One that asks a provider takes that provider's place in its handler, and may wait
+    /// minutes for a bank, so it has no running place.
+    pub(crate) fn needs(self) -> Needs {
+        let (turn, report, running) = match self {
+            Self::Read | Self::Long => (false, false, true),
+            Self::Report => (false, true, true),
+            Self::Write => (true, false, true),
+            Self::ReportingWrite => (true, true, true),
+            Self::Provider(_) | Self::PerTool | Self::Open => (false, false, false),
+        };
+        Needs {
+            turn,
+            report,
+            running,
+        }
+    }
 }
+
+/// The largest body of a route that sets no limit of its own: axum's.
+const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// The classes of the routes of a router.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Classes {
     paths: HashMap<String, Vec<(Method, Class)>>,
+    body_limits: HashMap<String, usize>,
     /// Those of the API's operations again, by `operationId`, which is how a tool finds its own.
     operations: HashMap<String, Class>,
 }
@@ -106,6 +129,12 @@ impl Classes {
         self.operations.get(operation).copied()
     }
 
+    /// The largest body the route `path` takes.
+    pub(crate) fn body_limit(&self, path: Option<&str>) -> usize {
+        path.and_then(|path| self.body_limits.get(path))
+            .map_or(DEFAULT_BODY_LIMIT, |limit| *limit)
+    }
+
     /// Every route with its class.
     #[cfg(feature = "testkit")]
     pub(crate) fn all(&self) -> impl Iterator<Item = (&str, &Method, Class)> {
@@ -120,6 +149,7 @@ impl Classes {
         for (path, routed) in other.paths {
             self.paths.entry(path).or_default().extend(routed);
         }
+        self.body_limits.extend(other.body_limits);
         self.operations.extend(other.operations);
     }
 }
@@ -215,6 +245,9 @@ impl Routes {
     /// Limits the body of the routes added so far.
     pub(crate) fn body_limit(mut self, limit: usize) -> Self {
         self.router = self.router.layer(DefaultBodyLimit::max(limit));
+        for path in self.classes.paths.keys() {
+            self.classes.body_limits.insert(path.clone(), limit);
+        }
         self
     }
 

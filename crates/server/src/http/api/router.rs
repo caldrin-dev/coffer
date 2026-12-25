@@ -1,16 +1,15 @@
 //! [`ApiRouter`]: the only way to add an API route, so every route is in
 //! the OpenAPI document.
 
-use axum::Router;
-use axum::extract::DefaultBodyLimit;
 use axum::http::Method;
 use utoipa::IntoResponses as _;
-use utoipa::openapi::OpenApi;
+use utoipa::openapi::path::Operation;
+use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
 use super::openapi;
 use crate::http::AppState;
-use crate::http::problem::LateBodyProblem;
+use crate::http::problem::{LateBodyProblem, PlacesProblem};
 use crate::http::routes::{Class, Classes, Routes};
 
 /// The largest request body any `/api/v1` operation accepts.
@@ -69,17 +68,18 @@ impl ApiRouter {
     /// them.
     pub(super) fn split(self) -> (Routes, OpenApi) {
         let (router, mut document) = self.router.split_for_parts();
-        document_late_bodies(&mut document);
-        let router: Router<AppState> = router.layer(DefaultBodyLimit::max(BODY_LIMIT));
-        (Routes::classed(router, self.classes), document)
+        document_what_layers_answer(&mut document, &self.classes);
+        let routes = Routes::classed(router, self.classes).body_limit(BODY_LIMIT);
+        (routes, document)
     }
 }
 
-/// Documents the answer to a late body on every operation that takes one, since one layer
-/// gives it for them all.
-fn document_late_bodies(document: &mut OpenApi) {
+/// Documents what a layer answers for the operations: a late body, on each that takes one, and
+/// the refusals for want of a place, on each that takes any.
+fn document_what_layers_answer(document: &mut OpenApi, classes: &Classes) {
     for path in document.paths.paths.values_mut() {
         let operations = [
+            &mut path.get,
             &mut path.put,
             &mut path.post,
             &mut path.patch,
@@ -91,6 +91,26 @@ fn document_late_bodies(document: &mut OpenApi) {
                     .responses
                     .responses
                     .extend(LateBodyProblem::responses());
+            }
+            let id = operation.operation_id.as_deref();
+            let class = id.and_then(|id| classes.of_operation(id));
+            if class != Some(Class::Open) {
+                document_places(operation);
+            }
+        }
+    }
+}
+
+/// Adds [`PlacesProblem`] to the operation's answers, beside what it says of the same status.
+fn document_places(operation: &mut Operation) {
+    let answers = &mut operation.responses.responses;
+    for (status, refusal) in PlacesProblem::responses() {
+        match (answers.get_mut(&status), refusal) {
+            (Some(RefOr::T(own)), RefOr::T(refusal)) => {
+                own.description = format!("{} Or {}", own.description, refusal.description);
+            }
+            (_, refusal) => {
+                answers.insert(status, refusal);
             }
         }
     }
