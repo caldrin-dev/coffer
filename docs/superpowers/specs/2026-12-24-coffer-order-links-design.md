@@ -75,8 +75,6 @@ flags the two as possible duplicates instead.
 - Two agents' lists over 10 answer `conflict`, not `merge_conflict`, since discarding doesn't help.
 - When only the one to be deleted was entered by hand, that one is kept instead. `discard_duplicate_state` then says
   nothing of the other's orders, and two people's that differ are refused.
-- Until step 4, `orders_stayed_on` is only in the ledger's result and the audit entry of the un-merge, not in the
-  API's answer or on the page.
 - The audit log says `none` for a person's emptied list, and an unchecked address as its site and mark, never its path.
 - What replaces a hold is the record matching put in its place, or one that names it, whatever the clock says. Withdrawn
   without either, the hold leaves its orders on the purchase, where they name no record.
@@ -109,13 +107,27 @@ flags the two as possible duplicates instead.
   merge had noted records on them, which are then forgotten (`orders_kept` in the audit log).
 - The merge page compares the revisions it showed only when its box is ticked, for all that the box discards, and
   refuses a ticked form without them. It shows both lists as plain text, an unchecked address too.
-- `orders_stayed_on` is not in the API's answer yet: it comes with the page, in step 4.
+
+**Settled in step 4:**
+
+- `orders_stayed_on` is in the API's answer to an un-merge, `null` when orders went along or the purchase it would name
+  holds no order now, a person's emptied list included. The new purchase's page says it once, from its address, and
+  believes that address only of a purchase of the same account that holds an order.
+- The other purchases with a purchase's numbers are the latest 20 of them, however many numbers each shares.
+- The warning page's address holds the purchase and the entry's random id, never the address it warns of. No request can
+  make it show another, and coffer never redirects there. The page also leads out only by links without a referrer or
+  an opener.
+- A purchase's page names at most the latest 20 others with its orders' numbers, and says when there are more. An
+  unchecked address finds none.
+- A form sends the whole list at the revision its page showed. On any change since, even to something else of the
+  purchase, nothing is saved, and the page is shown as it is now. What was typed isn't shown again.
+- A person who saves an empty list where there was none says that the purchase has no order.
 
 ## 3. Shops
 
 | Shop | Number | Opens |
 |---|---|---|
-| `amazon.com` | 3, 7 and 7 digits, hyphens between | From step 4: `https://www.amazon.com/gp/your-account/order-details?orderID=<number>` ([source](https://github.com/alexdlaird/amazon-orders)) |
+| `amazon.com` | 3, 7 and 7 digits, hyphens between | `https://www.amazon.com/gp/your-account/order-details?orderID=<number>` ([source](https://github.com/alexdlaird/amazon-orders)) |
 | `apple.com` | General | Purchase history, `https://reportaproblem.apple.com` |
 | `walmart.com`, `target.com`, `bestbuy.com`, `ebay.com`, `etsy.com`, `doordash.com`, `ubereats.com`, `costco.com`, `instacart.com`, any other site | General | Nothing yet: a copy button |
 

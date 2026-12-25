@@ -44,12 +44,8 @@ pub enum Opens {
     Nothing,
     /// The page listing what was bought, the same for every order.
     PurchaseHistory(&'static str),
-    /// The order's own page: this text followed by the number. Not opened while `enabled` is
-    /// false.
-    OrderPage {
-        before_number: &'static str,
-        enabled: bool,
-    },
+    /// The order's own page: this text followed by the number.
+    OrderPage { before_number: &'static str },
 }
 
 /// One shop.
@@ -75,10 +71,8 @@ pub const SHOPS: [Shop; 11] = [
     Shop {
         site: "amazon.com",
         number: NumberShape::DigitGroups(&[3, 7, 7]),
-        // The design's step 4 enables it, after a real order opened on an iPhone.
         opens: Opens::OrderPage {
             before_number: "https://www.amazon.com/gp/your-account/order-details?orderID=",
-            enabled: false,
         },
     },
     Shop {
@@ -109,12 +103,11 @@ impl Shop {
         SHOPS.iter().find(|shop| is_or_under(host, shop.site))
     }
 
-    /// The address of an order's own page, for a shop that has one and a number of its shape,
-    /// whether or not it is enabled yet.
+    /// The address of an order's own page, for a shop that has one and a number of its shape.
     #[must_use]
     pub fn order_address(&self, number: &str) -> Option<String> {
         match self.opens {
-            Opens::OrderPage { before_number, .. } if self.number.fits(number) => {
+            Opens::OrderPage { before_number } if self.number.fits(number) => {
                 Some(format!("{before_number}{number}"))
             }
             _ => None,
@@ -124,10 +117,8 @@ impl Shop {
     pub(super) fn link(&self, number: &str) -> Link {
         match self.opens {
             Opens::PurchaseHistory(address) => Link::History(address),
-            Opens::OrderPage { enabled: true, .. } => {
-                self.order_address(number).map_or(Link::None, Link::Order)
-            }
-            Opens::Nothing | Opens::OrderPage { .. } => Link::None,
+            Opens::OrderPage { .. } => self.order_address(number).map_or(Link::None, Link::Order),
+            Opens::Nothing => Link::None,
         }
     }
 }

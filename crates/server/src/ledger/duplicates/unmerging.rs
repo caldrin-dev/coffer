@@ -23,13 +23,15 @@ use crate::ledger::{Ledger, LedgerError, audit, complete_created};
 const SOURCE_NOT_OWN: &str = "the source is not one of the transaction's records";
 const LAST_SOURCE: &str = "a transaction keeps at least one source record";
 
-/// What an un-merge did.
-#[derive(Debug)]
+/// The transaction an un-merge made for the record.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 pub struct Unmerged {
-    /// The transaction made for the record.
+    #[serde(flatten)]
     pub created: TransactionView,
-    /// The transaction the record left, when it took no orders along and there are some that
-    /// name no record: a person changed the list since the merge, or it never was one record's.
+    /// The transaction the record left, when its orders all stayed there: a person changed them
+    /// since the merge, or an agent gave them and they name no bank record. `null` when orders
+    /// went along, or that transaction holds none now.
+    #[schema(required)]
     pub orders_stayed_on: Option<TransactionId>,
 }
 
@@ -162,12 +164,12 @@ impl Ledger {
         }
         look_again(&mut tx, now, moving, told, &looked_at).await?;
         let record = tx.get_transaction(created.id).await?;
-        let view = view_in_tx(&mut tx, &access, &record).await?;
-        complete_created(&mut tx, slot, &view).await?;
-        tx.commit().await?;
-        Ok(Unmerged {
-            created: view,
+        let done = Unmerged {
+            created: view_in_tx(&mut tx, &access, &record).await?,
             orders_stayed_on,
-        })
+        };
+        complete_created(&mut tx, slot, &done).await?;
+        tx.commit().await?;
+        Ok(done)
     }
 }
