@@ -39,8 +39,8 @@ const MEMBERS_ANSWER: &str = "a member said who this is themselves, and an agent
      or take it back: leave it as it is and tell the member";
 const MEMBERS_FOR_ALL: &str = "a member said who this is for the whole household, and that covers \
      every account: an agent can't say otherwise for one, so leave it as it is and tell the member";
-const MEMBER_TOOK_BACK: &str = "a member took this answer back, and an agent can't give it again: \
-     tell the member";
+const MEMBER_TOOK_BACK: &str = "a member took this answer back, here or for an account it would show \
+     on again, and an agent can't give it again: tell the member";
 const MEMBERS_HOLDERS: &str = "a member said whose this account is themselves, and an agent can't \
      change that or take it back: leave it as it is and tell the member";
 
@@ -199,6 +199,9 @@ impl Ledger {
     /// for single accounts goes with it, each audited too, and no agent says or takes back anything
     /// of it there. What members said for an account stays, and wins there.
     ///
+    /// **What a member took back, no agent says again** in that place, for an account if it was the
+    /// household's, nor for the household if it was an account's: it would show there again.
+    ///
     /// # Errors
     ///
     /// [`LedgerError::Denied`] without write access to the account, or to every account for the
@@ -258,11 +261,7 @@ impl Ledger {
             }
             if speaker.is_member() {
                 tx.note_buyer_taken_back(scope, buyer, is, false).await?;
-            } else if tx.is_buyer_taken_back(scope, buyer, is).await?
-                || tx
-                    .is_buyer_taken_back(BuyerScope::Household, buyer, is)
-                    .await?
-            {
+            } else if tx.is_buyer_taken_back(scope, buyer, is).await? {
                 return Err(answered(MEMBER_TOOK_BACK));
             }
         }

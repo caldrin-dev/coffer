@@ -167,8 +167,9 @@ comparison. "Close" is the same first word, or the same words in another order.
   Agents' answers of that name for single accounts go in the same change, each audited; `agents_answers` said how many.
   Taking the household's answer back doesn't bring them back. Members' own answers for an account stay, and win there.
 - An agent's answer for the household changes no answer given for an account.
-- An answer a member took back, no agent gives again in that place, nor for any account if it was the household's.
-  `without_asking` is `false` after it. Another answer it may give.
+- An answer a member took back, no agent gives again in that place, nor for any account if it was the household's,
+  nor for the household if it was an account's: it would show on that account again. `without_asking` is `false` there
+  after it. Another answer it may give.
 - A member who repeats an agent's answer, or its holders, makes it theirs.
 - Holders have one author, who said last whose the account is. After a member, no agent changes them.
 - A disabled member whose name is close still makes an agent ask, and is never in `maybe`.

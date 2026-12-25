@@ -557,8 +557,8 @@
       `buyers` and `write` on that account, or on every account for the household. No token had that area before the
       upgrade that brought it, but `everything` covers it. Such a token changes who every past and later purchase with
       the name is shown to be by, and so spending by person, but no purchase, amount or permission. It never replaces
-      or takes back what a member said, gives again what a member took back, or answers for one account what a member
-      answered for the household. Each change is audited with the token, listed (`by=agents`), and undone by one call.
+      or takes back what a member said, gives again what a member took back (for the household neither, if it was one
+      account's), or answers for one account what a member answered for the household. Each change is audited with the token, listed (`by=agents`), and undone by one call.
       Purchases are narrowed to the accounts a token reads at `transactions` before names are grouped, counted, ordered
       or cut, and a hidden name answers as a missing one, so two households that differ only in a hidden account answer
       alike. A name's id is made with a random key kept in the database, since it is sent in URLs: without the key,

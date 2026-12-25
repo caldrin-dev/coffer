@@ -247,7 +247,9 @@ impl StoreTx {
         rows.iter().map(link_from_row).collect()
     }
 
-    /// Whether a member took back that `buyer` is `is` in just this scope.
+    /// Whether a member took back that `buyer` is `is` where saying it in `scope` would bring it
+    /// back: in that place, for the household, which covers every account, or, when `scope` is the
+    /// household, for any account.
     ///
     /// # Errors
     ///
@@ -260,11 +262,12 @@ impl StoreTx {
     ) -> Result<bool, StoreError> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM buyer_answers_taken_back \
-             WHERE buyer_key = ? AND account_id IS ? AND member_id IS ?)",
+             WHERE buyer_key = ?1 AND member_id IS ?2 \
+             AND (?3 IS NULL OR account_id IS NULL OR account_id = ?3))",
         )
         .bind(buyer.key())
-        .bind(scope.account().map(|account| account.to_string()))
         .bind(is.member().map(|member| member.to_string()))
+        .bind(scope.account().map(|account| account.to_string()))
         .fetch_one(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)

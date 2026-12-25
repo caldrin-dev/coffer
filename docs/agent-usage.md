@@ -690,8 +690,10 @@ What an answer is refused for:
   was lost is this too. These two operations take no `Idempotency-Key`: `was` keeps a retry from
   writing twice.
 - 409 `answered_by_member`: a member's word stands. An agent can't change or take back what a member
-  said, nor give again an answer a member took back. **A member's answer for the household covers the
-  name in every account**: agents' answers for single accounts go with it (`agents_answers` said how
+  said, nor give again an answer a member took back: not in that place, not for one account if it was
+  the household's, and not for the household if it was one account's, where it would show again.
+  Another answer is possible. **A member's answer for the household covers the name in every
+  account**: agents' answers for single accounts go with it (`agents_answers` said how
   many), and no agent gives another there. What a member said for one account stays. Tell the member;
   don't look for another way.
 - 404: no such name on purchases the token reads. 422: a member who is disabled or doesn't exist.

@@ -118,6 +118,29 @@ async fn what_a_member_took_back_for_all_comes_back_for_none() {
     assert_eq!(home.shown().await, [Value::Null, json!(home.ada)]);
 }
 
+/// Taken back for one account by a member, an agent gives the same answer for the household either:
+/// it would show on that account again. Any other it may, and the same for another account.
+#[tokio::test]
+async fn what_a_member_took_back_for_one_account_comes_back_through_no_answer_for_all() {
+    let home = family().await;
+    let (is_ada, nobody) = (member(home.ada), json!("not_a_member"));
+    home.says(&home.phone, Some(home.card), &is_ada).await;
+    home.says(&home.phone, Some(home.card), &Value::Null).await;
+    let written = home.world.audit_count().await;
+    let refused = home.answer(&home.agent, None, &is_ada).await;
+    assert_eq!(refusal(&refused), A_MEMBERS);
+    assert_eq!(home.listed(None).await["without_asking"], false);
+    assert_eq!(home.world.audit_count().await, written);
+    assert_eq!(home.shown().await, [Value::Null, Value::Null]);
+
+    home.says(&home.agent, Some(home.other), &is_ada).await;
+    home.says(&home.agent, None, &nobody).await;
+    assert_eq!(home.shown().await, [Value::Null, json!(home.ada)]);
+    // Said there again by a member, it is no more taken back.
+    home.says(&home.phone, Some(home.card), &is_ada).await;
+    home.says(&home.agent, None, &is_ada).await;
+}
+
 #[tokio::test]
 async fn agents_answers_for_single_accounts_go_when_a_member_answers_for_all() {
     // A new answer, another in place of an agent's, and an agent's made the member's.
