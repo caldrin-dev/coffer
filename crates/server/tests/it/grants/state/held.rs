@@ -398,6 +398,8 @@ async fn a_write_between_the_reading_and_the_wait_is_not_missed() {
         let mut meanwhile: BTreeMap<usize, Meanwhile> = BTreeMap::new();
         if over_midnight {
             server.clock.set(today);
+            // Read before the question comes: a clock found put back has the state read again.
+            assert_eq!(server.clock.now(), today);
             meanwhile.insert(3, Box::new(next_day));
         }
         let writes = move || {
@@ -650,17 +652,17 @@ async fn thirty_two_waiting_measured() {
     let (world, _) = world_with_passkey().await;
     let (server, agents) = serving_eight_agents(&world).await;
     println!("none waiting: {}", process());
-    tokio::time::sleep(SECOND * 20).await;
-    println!("20 s later: {}", process());
+    tokio::time::sleep(SECOND * 10).await;
+    println!("10 s later: {}", process());
     let mut clients = Vec::new();
     for (agent, since) in agents.iter().cycle().take(32) {
         clients.push(server.hold(agent, since).await);
     }
     until("not all wait", || world.waiting() == 32).await;
     println!("32 waiting: {}", process());
-    tokio::time::sleep(SECOND * 20).await;
+    tokio::time::sleep(SECOND * 10).await;
     assert_eq!(world.waiting(), 32);
-    println!("20 s later: {}", process());
+    println!("10 s later: {}", process());
     write(&world.server.store).await;
     until("not all answered", || world.waiting() == 0).await;
     println!("all answered after a write: {}", process());
