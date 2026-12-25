@@ -120,6 +120,30 @@ async fn a_sync_asked_too_soon_is_told_how_long_to_wait() {
     assert_eq!(refused["retry_after"], 3000);
 }
 
+/// What `not_started` promises: no run was queued, and the same call after the wait is right.
+#[tokio::test]
+async fn a_sync_asked_too_soon_was_not_started_and_the_same_call_works_after_the_wait() {
+    let writers = writers().await;
+    let bank = connection(&writers.server, writers.alice.member).await;
+    let token = writers.writer_of(WriteArea::Sync).await;
+    let server = &writers.server;
+    let arguments = json!({"connection_id": bank});
+    let run = value(tool(server, &token, "request_sync", arguments.clone()).await);
+    let run_id: SyncRunId = run["id"].as_str().unwrap().parse().unwrap();
+    server.sync.run(run_id).await.unwrap();
+    server.clock.advance(SignedDuration::from_mins(10));
+
+    let refused = problem(tool(server, &token, "request_sync", arguments.clone()).await);
+
+    assert_eq!(refused["outcome"], "not_started");
+    let runs = value(tool(server, &token, "list_sync_runs", arguments.clone()).await);
+    assert_eq!(runs["items"].as_array().unwrap().len(), 1, "the first one");
+    let wait = refused["retry_after"].as_i64().unwrap();
+    server.clock.advance(SignedDuration::from_secs(wait));
+    let again = value(tool(server, &token, "request_sync", arguments).await);
+    assert_eq!(again["status"], "queued");
+}
+
 #[tokio::test]
 async fn the_balance_and_sync_tools_say_what_they_do_not_promise() {
     let writers = writers().await;

@@ -108,6 +108,12 @@ fn a_rule_and_trying_it() {
     passes("rules::access::");
 }
 
+/// Its tests write while others wait for their turn, so those that wait hold no connection.
+#[test]
+fn rules_that_wait_for_their_turn() {
+    passes("rules::waiting::");
+}
+
 #[test]
 fn a_transfer_link() {
     passes("transfer_links::access::");

@@ -7,6 +7,8 @@ use coffer_domain::policy::{Denied, DenyReason};
 use serde::Serialize;
 use utoipa::{IntoResponses, ToSchema};
 
+pub use super::outcome::Outcome;
+use super::outcome::{is_unsaid, look_first_after};
 use crate::auth::{AuthError, denied_message};
 
 /// Who can change what a token may do. Its scope is fixed, hence the new one.
@@ -121,6 +123,11 @@ pub struct ProblemBody {
     /// when there is no wait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u32>,
+    /// What became of the change asked for: `not_started` when nothing was done, so the same
+    /// request can be sent again; `unknown` when it may have been made, or part of it. Absent
+    /// from an ordinary refusal, such as a 404 or a 422, and from the failure of a read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
 }
 
 /// The errors any authenticated operation may answer, for its OpenAPI
@@ -190,6 +197,8 @@ pub struct Problem {
     pub help: Option<&'static str>,
     /// Seconds after which a retry may succeed, sent as `Retry-After`.
     pub retry_after: Option<u32>,
+    /// What became of the change asked for, when that is known to be said.
+    pub outcome: Option<Outcome>,
 }
 
 impl Problem {
@@ -203,7 +212,36 @@ impl Problem {
             detail: None,
             help: None,
             retry_after: None,
+            outcome: None,
         }
+    }
+
+    /// This problem saying what became of the change asked for. [`Outcome::NotStarted`] only
+    /// where nothing was changed whatever happened before: a caller may enter it twice otherwise.
+    #[must_use]
+    pub(crate) fn with_outcome(mut self, outcome: Outcome) -> Self {
+        self.outcome = Some(outcome);
+        self
+    }
+
+    /// This problem as the answer to a change of which part was made before it arose, whatever
+    /// its status.
+    #[must_use]
+    pub(crate) fn partly_done(mut self) -> Self {
+        self.outcome = Some(Outcome::Unknown);
+        self.detail = Some(look_first_after(self.detail.as_deref()));
+        self
+    }
+
+    /// This problem as the answer to a change: a failure of the server's that doesn't say its
+    /// outcome may have come after the change was made.
+    #[must_use]
+    pub(super) fn of_a_change(mut self) -> Self {
+        if is_unsaid(self.status, self.outcome) {
+            self.outcome = Some(Outcome::Unknown);
+            self.detail = Some(look_first_after(self.detail.as_deref()));
+        }
+        self
     }
 
     /// This problem saying who can give the token what it lacks. The words are fixed, so they
@@ -267,6 +305,7 @@ impl Problem {
             detail: self.detail.clone(),
             help: self.help.map(str::to_owned),
             retry_after: self.retry_after,
+            outcome: self.outcome,
         }
     }
 }
@@ -389,6 +428,10 @@ impl IntoResponse for Problem {
         }
         if let Some(seconds) = self.retry_after {
             set_retry_after(headers, seconds);
+        }
+        if self.status.is_server_error() {
+            // For `outcome::say_when_unknown`, which knows whether a change was asked for.
+            response.extensions_mut().insert(self);
         }
         response
     }

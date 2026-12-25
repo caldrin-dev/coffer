@@ -45,21 +45,29 @@ where
 pub(crate) struct Outliving {
     places: Arc<Semaphore>,
     closed: watch::Sender<bool>,
+    /// How long a caller waits for a place.
+    wait: Duration,
 }
 
 impl Default for Outliving {
     fn default() -> Self {
-        Self {
-            places: Arc::new(Semaphore::new(OUTLIVING_AT_ONCE as usize)),
-            closed: watch::Sender::new(false),
-        }
+        Self::waiting(PLACE_WAIT)
     }
 }
 
 impl Outliving {
-    /// Waits for a place to work in, [`PLACE_WAIT`] at most; `None` when none came
-    /// free or the places are closed. Nothing has started yet, so a caller dropped
-    /// here leaves nothing behind.
+    /// Places whose callers wait `wait` at most for one.
+    pub(crate) fn waiting(wait: Duration) -> Self {
+        Self {
+            places: Arc::new(Semaphore::new(OUTLIVING_AT_ONCE as usize)),
+            closed: watch::Sender::new(false),
+            wait,
+        }
+    }
+
+    /// Waits for a place to work in, first come first served, [`PLACE_WAIT`] at most or as
+    /// long as [`Self::waiting`] was told; `None` when none came free or the places are
+    /// closed. Nothing has started yet, so a caller dropped here leaves nothing behind.
     pub(crate) async fn place(&self) -> Option<Place> {
         let mut closed = self.closed.subscribe();
         let free = Arc::clone(&self.places).acquire_owned();
@@ -67,7 +75,7 @@ impl Outliving {
             // First, so that a place freed while the server stops goes to nobody.
             biased;
             () = stopped(&mut closed) => None,
-            held = tokio::time::timeout(PLACE_WAIT, free) => {
+            held = tokio::time::timeout(self.wait, free) => {
                 held.ok()?.ok().map(|held| Place { _held: held })
             }
         }
@@ -76,6 +84,17 @@ impl Outliving {
     /// Gives no more places, to those who wait for one either. Work that has one goes on.
     pub(crate) fn close(&self) {
         self.closed.send_replace(true);
+    }
+
+    /// Whether a place is free now.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn has_room(&self) -> bool {
+        self.places.available_permits() > 0
+    }
+
+    /// Whether the places are closed, for work that can end early without harm.
+    pub(crate) fn is_closed(&self) -> bool {
+        *self.closed.borrow()
     }
 
     /// Resolves once no work goes on. Call it when no request can start any.
@@ -109,7 +128,7 @@ impl Place {
             let _place = self;
             tracing::debug!(task, "goes on whether or not its request does");
             if let Err(result) = answer.send(run_apart(task, work).await) {
-                tracing::info!(task, "finished after its request went away");
+                tracing::info!(%task, "finished after its request went away");
                 unheard(result).await;
             }
         };

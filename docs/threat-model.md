@@ -187,7 +187,11 @@
   What asks a provider first (adding, reconnecting or removing a connection, a Plaid link token)
   reads the credential again before that call too; one ended during the call writes nothing, but
   what the provider did stands, and a removal not saved after the provider disconnected is logged
-  with the connection's id. A long rule run stops at its next batch and keeps what is done; a
+  with the connection's id. A rule being run or taken back goes on when its client leaves, as a
+  connection being added does, at most 4 at once (others wait their turn for 25 seconds, holding no
+  connection to the database, and the credential is read again after the wait; the places have no share per member or token,
+  so one write token sending many side by side can make others' runs wait and be refused), and asks before each batch of 100 whether the
+  actor still may: ending the credential stops it at its next batch, and what is done stays. A
   sync already queued is the server's own work and goes on. What a request only reads isn't
   checked again. A token's narrowed grants or areas apply from its next request. Agent tokens aren't revoked, nor
   are the pending invites and re-enroll links an admin made, and re-enrolling leaves the member's
@@ -246,6 +250,12 @@
   whose end isn't committed yet, to read what it could read a moment before: its writes are
   refused by `Store::begin_for`. The idle limit counts from the last use recorded, so a skipped
   one can only end a session earlier, never later.
+- **A secret shown once is made only when its page can be drawn.** All that the page needs is read
+  before an agent token, an invite or a re-enroll link is stored, so a failed read creates none.
+  After an invite, the list of invites is read once more: if that fails, the link is shown with
+  the list read before, but a database with no free connection can delay it by up to 10 s.
+  *What remains:* an answer lost on its way leaves a live secret nobody saw. A token and an invite
+  are listed and can be revoked; a link works once and expires.
 - **What outlives a session needs the passkey again** (spec §6.3), so a stolen signed-in
   browser can't take its member over: adding or removing a passkey, creating an agent token or
   widening its grants or areas, creating an invite or a re-enroll link, and raising a member to
@@ -591,7 +601,7 @@
     its own, which outlives the request. So a tool is dropped on its own limit, and also when the
     library says the request is over, a client having gone away or the 45 seconds having run out,
     and an unfinished write rolls back. But any writing tool may have committed just before,
-    or the 45 seconds may end as it commits, so both the 503 and the 408 tell the agent to read it
+    or the 45 seconds may end as it commits, so both the 503 and the 408 say `outcome` `unknown` and tell the agent to read it
     back. A batch is atomic, so what it finds is all of it or none. A create retried without its
     `idempotency_key` adds twice. That the library's signal
     reaches a tool is read from its source, and tested only as far as the tool's own side.

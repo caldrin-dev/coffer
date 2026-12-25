@@ -37,6 +37,7 @@ mod net_worth;
 mod older_database;
 mod one_connection;
 mod openapi;
+mod outcomes;
 mod pages;
 mod panics;
 mod passkey_check;

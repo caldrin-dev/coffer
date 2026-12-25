@@ -161,6 +161,34 @@ async fn a_server_told_to_stop_claims_no_queued_token() {
     );
 }
 
+/// The refusal says `not_started`, so whoever sends the same again may be sure that the token is
+/// unspent, the key free and no connection made.
+#[tokio::test]
+async fn a_create_that_got_no_place_says_it_was_not_started_and_was_not() {
+    let world = world().await;
+    let (id, token) = world.token(Scope::Write).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(serve_with(world.server.app_state(), listener, async {
+        let _ = stopped.await;
+    }));
+    let full = world.fill_places(&token).await;
+    let queued = world.queue(id, &token).await;
+
+    stop.send(()).unwrap();
+    let (_, refused) = settled(queued).await;
+
+    assert_eq!(refused["code"], "busy");
+    assert_eq!(refused["outcome"], "not_started");
+    assert_eq!(refused["retry_after"], 10);
+    assert!(!world.reserved(Some(id), "queued").await, "its key is free");
+    full.finish().await;
+    let served = tokio::time::timeout(WAIT, serving).await.unwrap();
+    served.unwrap().unwrap();
+    // The bridge answers every token at once now, so one more claimed would have made one more.
+    assert_eq!(world.connections().await, 1 + PLACES);
+}
+
 #[tokio::test]
 async fn a_token_revoked_while_its_create_is_queued_claims_nothing() {
     let world = world().await;

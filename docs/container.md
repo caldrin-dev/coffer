@@ -82,7 +82,7 @@ volumes:
 ```
 
 `docker stop` sends SIGTERM; coffer finishes in-flight requests, and any connection
-being added, reconnected or removed, and exits. That usually takes a moment, and never more
+being added, reconnected or removed, ends a rule being run at its next batch, and exits. That usually takes a moment, and never more
 than 160 seconds: a slow bank connection can need that long to be saved or given up. Keep the
 grace period of 180 seconds, which Docker otherwise sets to 10: a stop that cuts a new
 connection short can lose the access the bank just gave.
