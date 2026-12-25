@@ -63,6 +63,19 @@ the one kept. The answer (`orders_stayed_on`) and the page say so.
 Purchases entered by hand follow the same rules. A bind that meets a refusal above
 flags the two as possible duplicates instead.
 
+**Settled in step 2:**
+
+- A record may be placed in a purchase whose list refuses the orders that came with it. They then stay on the purchase it
+  left and forget the record, so nobody's word is lost and nothing takes them away later.
+- `orders_stayed_on` is said whenever the record took none along and the one kept has an order that names no record, an
+  agent's too: it may have been about the record that left.
+- Two agents' lists over 10 answer `conflict`, not `merge_conflict`, since discarding doesn't help.
+- When only the one to be deleted was entered by hand, that one is kept instead. `discard_duplicate_state` then says
+  nothing of the other's orders, and two people's that differ are refused.
+- Until steps 3 and 4, `orders_stayed_on` is only in the ledger's result and the audit entry of the un-merge, not in the
+  API's answer or on the page.
+- The audit log says `none` for a person's emptied list, and an unchecked address as its site and mark, never its path.
+
 ## 3. Shops
 
 | Shop | Number | Opens |

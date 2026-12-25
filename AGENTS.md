@@ -58,7 +58,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   payment by itself, `may_be.rs` the payments offered for an open bill and why they weren't linked,
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
   `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
-  `orders`, the orders a purchase paid for, read by nothing yet: `address.rs` what an order's text
+  `orders`, the orders a purchase paid for, written by nothing yet: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
@@ -77,6 +77,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
+  the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
+  `sources.rs`, the one place a record gets another transaction, puts it, and the trigger of migration 0057 hands a
+  hold's to its posted record),
   what undoing a binding takes out and puts back (`unbinding.rs`, `rebinding.rs`, and `parted.rs`,
   the records of two provider accounts a bind took apart),
   exchange rates and their coverage, the daily net worth
@@ -221,7 +224,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   duplicate candidates; `canonical/side_by_side.rs` says whether one bank's two records make two
   purchases; `canonical/by_hand.rs` asks about purchases entered by hand that a bank
   reports too, paired by `coffer_domain::matching::pair_by_hand`, and gives one back to the person
-  when its last record is gone); `cli` and
+  when its last record is gone; `canonical/orders.rs` says what becomes of orders when purchases merge or a
+  record moves, and is the only caller of the store's `attach_source`, so that the audit log says it); `cli` and
   the `coffer` binary (`src/main.rs`); `cli/server_key.rs` alone decides whether a key goes with
   the database, makes one only for an unused database, and replaces a lost one. It never imports `sqlx`.
 

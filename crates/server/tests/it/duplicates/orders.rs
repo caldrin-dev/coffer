@@ -299,6 +299,34 @@ async fn what_was_entered_by_hand_keeps_its_orders_when_its_record_goes() {
     }
 }
 
+/// It holds one bank's record when it takes another's: its own orders are still the entry's.
+#[tokio::test]
+async fn what_was_entered_by_hand_notes_no_record_on_its_own_orders() {
+    let world = world().await;
+    let checking = account(&world, "Checking").await;
+    let entered = enter(&world, &checking, 2, -2_000).await;
+    let links = [link(&world, &checking).await, link(&world, &checking).await];
+    let ids = one_each(&world, &[&links[0], &links[1]], &[-2_000, -2_100]).await;
+    let second = ids[1];
+    let mut two = Two {
+        world,
+        links,
+        kept: entered,
+        gone: ids[0],
+    };
+    assert!(is(&two.merge("agent", false).await, MERGED));
+    two.give(entered, "agent", &[X]).await;
+    two.gone = second;
+    two.give(second, "agent", &[Y]).await;
+    assert!(is(&two.merge("agent", false).await, MERGED));
+
+    let (apart, stayed) = two.unmerge(0).await;
+
+    assert!(stayed, "nobody is told");
+    assert_eq!(two.list(apart).await, None);
+    assert_eq!(two.list(entered).await, of("agent", &[X, Y]));
+}
+
 /// The design's example: 20.00 absorbed 21.00 with an order.
 #[tokio::test]
 async fn un_merging_a_record_takes_its_orders_along_with_who_set_them() {
