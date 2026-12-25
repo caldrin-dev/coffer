@@ -343,7 +343,14 @@ async fn each_order_says_what_it_opens_to_whom() {
 
     let one = |order: &str, site: &str, link: &str, url: Option<&str>| json!({"order": order, "site": site, "link": link, "url": url});
     let same = [
-        one(amazon, "amazon.com", "none", None),
+        one(
+            amazon,
+            "amazon.com",
+            "order",
+            Some(
+                "https://www.amazon.com/gp/your-account/order-details?orderID=112-1234567-1234567",
+            ),
+        ),
         one(
             apple,
             "apple.com",

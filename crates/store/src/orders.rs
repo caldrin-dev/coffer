@@ -8,11 +8,15 @@ use std::collections::{HashMap, HashSet};
 
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::orders::{Entry, EntryMark, MAX_ORDERS, Merged, Order, OrderList, SetBy, merge};
+use coffer_domain::policy::AccountScope;
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::convert::{corrupt, int, parsed, parsed_opt, text_opt, time};
+#[cfg(any(test, feature = "testkit"))]
+use crate::Store;
+use crate::convert::{corrupt, int, parsed, parsed_opt, text, text_opt, time};
+use crate::transactions::push_in;
 use crate::{SaidBy, StoreError, StoreTx};
 
 macro_rules! columns {
@@ -195,7 +199,85 @@ pub(crate) fn push_or_order_like(query: &mut QueryBuilder<Sqlite>, pattern: Stri
         .push(" ESCAPE '\\')");
 }
 
+/// What [`StoreTx::purchases_with_orders`] asks, after `start`: the purchases are picked first, so
+/// that `limit` counts them and not the orders they share.
+fn others_query(
+    start: &str,
+    scope: &AccountScope,
+    except: TransactionId,
+    orders: &[&str],
+    limit: u32,
+) -> QueryBuilder<Sqlite> {
+    let mut query = QueryBuilder::<Sqlite>::new(start);
+    query.push(
+        "SELECT DISTINCT latest.id, o.order_text, latest.posted_on FROM \
+         (SELECT DISTINCT o.transaction_id AS id, t.posted_on \
+         FROM transaction_orders o CROSS JOIN transactions t ON t.id = o.transaction_id \
+         WHERE o.transaction_id <> ",
+    );
+    query.push_bind(except.to_string());
+    push_in(&mut query, "o.order_text", orders);
+    if let AccountScope::Only(ids) = scope {
+        push_in(&mut query, "t.account_id", ids);
+    }
+    query
+        .push(" ORDER BY t.posted_on DESC, o.transaction_id DESC LIMIT ")
+        .push_bind(limit)
+        .push(
+            ") latest CROSS JOIN transaction_orders o ON o.transaction_id = latest.id WHERE 1 = 1",
+        );
+    push_in(&mut query, "o.order_text", orders);
+    query.push(" ORDER BY latest.posted_on DESC, latest.id DESC, o.order_text");
+    query
+}
+
+#[cfg(any(test, feature = "testkit"))]
+impl Store {
+    /// How `SQLite` finds the other purchases with an order, step by step.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn explain_purchases_with_orders_for_tests(&self) -> Result<Vec<String>, StoreError> {
+        let scope = AccountScope::Only([coffer_domain::ids::AccountId::new()].into());
+        let orders = ["shop.example:1", "shop.example:2"];
+        let start = "EXPLAIN QUERY PLAN ";
+        let mut query = others_query(start, &scope, TransactionId::new(), &orders, 1);
+        let rows = query.build().fetch_all(&self.pool).await;
+        let rows = rows.map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| text(row, "detail")).collect()
+    }
+}
+
 impl StoreTx {
+    /// The purchases of `scope` other than `except` that hold one of `orders`, stored texts, the
+    /// latest posted first and at most `limit` of them, each with those of the texts it holds.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a stored id that no longer parses.
+    pub async fn purchases_with_orders(
+        &mut self,
+        scope: &AccountScope,
+        except: TransactionId,
+        orders: &[&str],
+        limit: u32,
+    ) -> Result<Vec<(TransactionId, Vec<String>)>, StoreError> {
+        let mut query = others_query("", scope, except, orders, limit);
+        let rows = query.build().fetch_all(&mut *self.tx).await;
+        let rows = rows.map_err(StoreError::from_sqlx)?;
+        let mut found: Vec<(TransactionId, Vec<String>)> = Vec::new();
+        for row in &rows {
+            let id = parsed(row, "id")?;
+            let order = text(row, "order_text")?;
+            match found.last_mut() {
+                Some((last, orders)) if *last == id => orders.push(order),
+                _ => found.push((id, vec![order])),
+            }
+        }
+        Ok(found)
+    }
+
     /// The orders of each of `ids` that has a list, as shown: by the order they were given in.
     ///
     /// # Errors

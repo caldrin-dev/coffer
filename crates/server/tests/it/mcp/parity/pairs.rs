@@ -312,7 +312,10 @@ async fn a_repeated_unmerge_answers_the_transaction_it_made() {
     assert_eq!(made["sources"][0]["id"], one.record.as_str());
     let uri = format!("/api/v1/transactions/{}", made["id"].as_str().unwrap());
     let (_, stored) = api(server, write, Method::GET, &uri, None).await;
-    assert!(stored == made, "the one stored");
+    // The answer says one thing more than the transaction: where its orders stayed.
+    let mut expected = stored;
+    expected["orders_stayed_on"] = Value::Null;
+    assert!(expected == made, "the one stored");
     assert!(unmerge(&one).await == Answer::Value(made), "the same again");
 
     let Answer::Problem(refused) = unmerge(&other).await else {

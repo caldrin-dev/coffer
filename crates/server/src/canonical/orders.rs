@@ -216,7 +216,8 @@ pub(crate) async fn attach_source(
 }
 
 /// Whether un-merging a record that took no orders along leaves some of `kept` that may have been
-/// about it: those that name no record, as a person's do once they changed the list.
+/// about it: those that name no record, as a person's do once they changed the list. A person's
+/// emptied list holds no order, so nothing of it stays to be said.
 ///
 /// # Errors
 ///
@@ -229,5 +230,8 @@ pub(crate) async fn stayed_on(
         return Ok(false);
     }
     let list = tx.orders_of(&[kept.id]).await?.remove(&kept.id);
-    Ok(list.is_some_and(|list| list.entries.iter().any(|entry| entry.row.source.is_none())))
+    Ok(list.is_some_and(|list| {
+        let mut entries = list.entries.iter();
+        entries.any(|entry| entry.order.is_some() && entry.row.source.is_none())
+    }))
 }
