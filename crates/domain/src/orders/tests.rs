@@ -26,6 +26,24 @@ fn on(host: &str, domain: &str) -> bool {
     labels.ends_with(&wanted)
 }
 
+/// A shop listed later, or coffer moved to that host, refuses the text anew and never takes the
+/// order from the purchase that has it.
+#[test]
+fn what_is_stored_is_read_back_whatever_the_rules_say_now() {
+    for text in [
+        "https://www.amazon.com/orders/1",
+        "https://coffer.example/1",
+        "coffer.example:AB-1234",
+    ] {
+        assert!(Order::parse(text, OWN).is_err(), "{text}");
+        let read = Order::from_stored(text).map(|order| order.stored_text());
+        assert_eq!(read.as_deref(), Some(text));
+    }
+    for text in ["", "shop.example", "https://shop.example"] {
+        assert_eq!(Order::from_stored(text), None, "{text}");
+    }
+}
+
 #[test]
 fn accepted_texts_print_as_written() {
     let longest = format!("https://shop.example/{}", "a".repeat(279));
@@ -360,6 +378,7 @@ proptest! {
     fn what_is_printed_parses_to_the_same_order(text in text()) {
         if let Ok(order) = Order::parse(&text, OWN) {
             prop_assert_eq!(order.stored_text(), text);
+            prop_assert_eq!(Order::from_stored(&order.stored_text()), Some(order.clone()));
             prop_assert_eq!(Order::parse(&order.stored_text(), OWN), Ok(order));
         }
     }

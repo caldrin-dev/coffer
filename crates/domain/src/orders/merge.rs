@@ -1,5 +1,5 @@
-//! Which list the one kept gets when two purchases merge (the design's section 2). The store's
-//! merges and binds (step 2) call it.
+//! Which list the one kept gets when two purchases merge (the design's section 2), or when a bank
+//! record brings its orders to another purchase.
 
 #[cfg(test)]
 mod tests;
