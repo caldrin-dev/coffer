@@ -552,6 +552,16 @@
     counts as a confirmed name, and a bill that has a name is never paid by an amount alone; a member's link, answer or
     refusal stands above it; and coffer's links are audited as `system:bills`. Nothing reads these links yet. Whether a
     typed payment should only be offered is decided again before the forecast does.
+  - *What naming a biller lets an injected instruction do.* This is accepted risk (bill matching design §15). The words
+    `listBillNames` gives come from banks and shops. A shop's text that misleads an agent with the `plan` area can have it confirm
+    a name or mark a bill approximate, and coffer then links that shop's payments to the bill each month. What bounds it:
+    - each payment closes one bill at most, within the limits of the rules, and moves no money;
+    - a name an agent confirmed is listed for 30 days, on the plan page too, and audited (`bill_names.update`) with the old and new names;
+    - a member's name or mark is out of an agent's reach, and a name a member took off can't be given back by one, though it can confirm other words of the same text;
+    - words are letters and marks alone, of at most 100 characters, without those that show nothing. The API says they are data;
+    - an agent's proposal is confirmed when a member saves the form, whichever line they came for. The line says so.
+    The words and counts are of every account's payments, so reading them needs the forecast's access and writing also `plan`, both decided before
+    anything is read: a token that doesn't see every account is refused in the same words whatever exists.
   - *DNS rebinding.* An `Origin` that is present must be the public origin, or the request
     is a 403 before anything else is read, as the protocol requires. Every browser sends one on
     a `POST`, so a page led here by a rebound name is refused; a program sends none and

@@ -62,7 +62,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps. No I/O.
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
-  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/said.rs` what people said of a payment merged
+  read, `bills/kept.rs` what a change of plan leaves of paid bills, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/said.rs` what people said of a payment merged
   or deleted, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
@@ -70,7 +70,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
-  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/settled.rs` the
+  bills (`bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` who marked a bill approximate and the names a member took off, in `bills/settled.rs` the
   answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, and in
   `bills/pauses.rs` the months an item was paused through), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
@@ -128,7 +128,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed by tier, added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
   `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
-  the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
+  `plan/names.rs` the form "Who your bills pay", the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and
@@ -145,7 +145,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
   unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
-  `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

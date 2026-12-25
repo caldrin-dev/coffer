@@ -96,7 +96,7 @@ fn form(list: &BillNameList, zone: &TimeZone, csrf: &str) -> Result<Markup, Ledg
             section.card id="bill-names" {
                 h2 { "Who your bills pay" }
                 p {
-                    "Give each bill the words its bank always writes when it is paid, such as "
+                    "Give each bill the words your bank always writes when it is paid, such as "
                     "“edf” for electricity. A good one is in the bill's payments and in few "
                     "others. Put a comma between two names."
                 }

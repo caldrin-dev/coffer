@@ -111,6 +111,24 @@ or more.
   those words, a tick for "also sells other things", one beside the name for "approximate: the amount changes, and one
   payment pays it", and one button.
 
+**How the two work in detail.**
+
+- *Every name of a bill is sent.* An operation of the `PUT` holds all the names its bill is to have, so one left out is taken off.
+  It carries the `revision` it was decided on, and one that is stale is a 409 `conflict`: of two writers at once, the second reads
+  again. A bill that isn't sent stays as it is. Like the other batch of the API, it takes no idempotency key: a retry whose first
+  answer was lost finds the revision moved.
+- *Whose word it is.* An agent can't change or take off a name that a member confirmed, nor a member's mark: 409
+  `answered_by_member`. It may add another name beside a member's. A name that a member takes off is kept as refused, and no agent
+  confirms or proposes it again. Otherwise an agent doing its chore would bring back each day what a member undid. A name sent
+  as it is stays whose it was.
+- *The mark that is proposed* goes with a proposed name. Whoever confirms the name says too whether the bill is approximate.
+- *Undoing* is sending the bill without the name, or with `approximate: false`. The answer lists what this opens (§7).
+- *Bounds.* 500 bills in a request, 5 names for a bill, and 100 characters for a name, also once folded. A letter that shows nothing ends
+  a word. A longer word of a bank's text is never offered.
+- *The form* sends only the lines somebody changed and those with a proposal, which saving confirms. It refuses the whole form when a line it sends was changed
+  meanwhile. Two names in one field stand apart by a comma. Names whose biller sells more have a field of their own. It lists what an agent confirmed in the last
+  30 days on its bill's line. Bills that are paused are left out unless they have a name. It doesn't say what a mark closes: step 8 shows bills.
+
 Whoever links a payment can confirm its name with the same answer.
 
 **What an agent confirmed is listed for 30 days,** with a way to undo it. A confirmed name that later looks wrong puts its bill
@@ -143,7 +161,9 @@ CREATE TABLE bill_payments (
 | `bill_answers (item_id, due_on)` | What was said of a bill: `paid_in_full`, `paid_another_way`, `skipped`, `still_owed`; by whom and when, and whether the settlement its month has now gave it (`of_settlement`). The last word on a date replaces the one before. Taking back a settlement takes back only the answers marked as its own: once it ends or is replaced, its answers lose the mark and stay |
 | `bill_refusals (transaction_id, item_id)` | "This payment isn't that bill's", by whom and when |
 | `bill_names (item_id, words)` | A name, `sells_more`, `proposed` or `confirmed`, by which member and agent and when, for a confirmed one too. A proposed one also holds whether it is proposed that the bill is approximate |
-| `planned_item_versions.is_approximate` | The mark. It is the item's, and counts from a month on, like its amount |
+| `planned_item_versions.is_approximate` | The mark. It is the item's, and counts from a month on, like its amount. Marking writes the values of each month from then on once more, so that no month's amount changes |
+| `bill_marks (item_id)` | Who said last whether the bill is approximate, and when. Made in step 6: without it nobody could tell a member's mark from an agent's |
+| `bill_names_refused (item_id, words)` | The names a member took off, by whom and when (§4). Made in step 6 |
 | `bill_amounts (item_id, due_on)` | The amount and currency a paid bill was paid at, kept when the plan changes for its month |
 | `cover_dates (cover_id, due_on, minor_units)` | What a cover takes from each date of a bill (§8). Made in step 9, which is the first to write it |
 | `planned_items.paid_outside_from` | From this date on, coffer can't see this item's payments (§6). Made in step 8, with the answer that writes it |
