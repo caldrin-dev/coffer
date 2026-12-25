@@ -1,10 +1,12 @@
 //! An undone file proves nothing (the statement import design, §6): two purchases that only it
-//! listed both, and that resemble each other, are asked about as if it had never come.
+//! listed both, and that resemble each other, are asked about as if it had never come, if another
+//! file lists one of them.
 
 use std::time::Instant;
 
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_server::sync::statements::{ImportError, Imported};
+use coffer_store::TransactionRecord;
 
 use super::guards::contents;
 use super::{COFFEE, STORE, World, world};
@@ -103,10 +105,28 @@ async fn two_that_another_file_lists_both_are_not_asked_about() {
     assert!(world.asks(twelve, tipped).await);
 }
 
-/// Neither of the files left had a reason to list the other purchase, so only the same day and
-/// amount would make a question of them (§5). Without any file left, that of the undone one stands.
+/// 14.40 stays for its note alone, and the file that lists 12.00 may be about the same purchase. If
+/// that file had no reason to list 14.40, they don't resemble each other (§5).
 #[tokio::test]
-async fn two_of_two_months_are_asked_about_only_if_no_file_is_left() {
+async fn one_that_only_a_note_keeps_is_asked_about_beside_one_of_another_file() {
+    for (other, asked) in [(TIPPED, 1), (NEXT_MONTH, 0)] {
+        let world = world().await;
+        let (_, account) = world.first(&[STORE]).await;
+        let both = world.land(&[STORE, other], account).await;
+        let [twelve, tipped] = world.twelve_and_tipped(account).await;
+        world.note(tipped, "with Bea").await;
+        let preview = world.undo_preview(both.receipt.id).await;
+        assert_eq!((preview.kept.len(), preview.in_another_file), (1, 1));
+        assert_eq!(preview.asked_again, asked);
+        world.undo(both.receipt.id).await;
+        assert_eq!(world.asks(twelve, tipped).await, asked == 1);
+    }
+}
+
+/// Neither of the files left had a reason to list the other purchase, so only the same day and
+/// amount would make a question of them (§5). Without any file left, nothing does.
+#[tokio::test]
+async fn two_of_two_months_are_not_asked_about() {
     let world = world().await;
     let (both, account, [twelve, tipped]) = world.both_then_each(NEXT_MONTH).await;
     assert_eq!(world.undo_preview(both.receipt.id).await.asked_again, 0);
@@ -121,9 +141,9 @@ async fn two_of_two_months_are_asked_about_only_if_no_file_is_left() {
         world.note(one, "with Bea").await;
     }
     let preview = world.undo_preview(both.receipt.id).await;
-    assert_eq!((preview.kept.len(), preview.asked_again), (2, 1));
+    assert_eq!((preview.kept.len(), preview.asked_again), (2, 0));
     world.undo(both.receipt.id).await;
-    assert!(world.asks(twelve, tipped).await);
+    assert!(!world.asks(twelve, tipped).await);
 }
 
 /// Two of 12.00 and 14.40, then a file with 12.00 and 14.40 that is about the second 12.00, as the
@@ -154,7 +174,7 @@ async fn a_line_that_moves_still_proves_that_they_are_two() {
 }
 
 /// For how long the undo that asks the most holds the write lock: 5,000 lines that say the same,
-/// each with a note, beside 20,000 purchases.
+/// each with a note, of which another file lists 8, beside 20,000 purchases.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
@@ -162,6 +182,7 @@ async fn the_most_asked_again_measured() {
     let world = world().await;
     let account = world.card(&[COFFEE]).await;
     super::large::plant_older(&world, account).await;
+    world.land(&[STORE; 8], account).await;
     let all = world.land(&vec![STORE; 5_000], account).await;
     let sql = "UPDATE transactions SET notes = ? WHERE raw_description = 'ACME STORE'";
     let store = &world.server.store;
@@ -182,21 +203,40 @@ async fn the_most_asked_again_measured() {
     println!("{kept} stay, {asked} pairs: preview {previewed:.2?}, undo {took:.2?}");
 }
 
-/// Twelve of one day and amount, all kept: each is asked about with 8 others at most, and every
-/// one is on the list.
+/// Twelve of one day and amount, all kept, and no file left that lists any: they were twelve lines
+/// of one file, and nothing left could count one of them twice.
 #[tokio::test]
-async fn many_alike_are_each_asked_about_with_the_most() {
+async fn many_alike_of_the_undone_file_alone_are_not_asked_about() {
     let world = world().await;
-    let (all, account) = world.first(&[STORE; 12]).await;
+    let (all, account) = world.first(&[COFFEE; 12]).await;
     for one in world.purchases(account).await {
         world.note(one.id, "with Bea").await;
     }
-    // 1 + 2 + … + 8, then 8 for each of the 3 others.
-    assert_eq!(world.undo_preview(all.receipt.id).await.asked_again, 60);
+    let preview = world.undo_preview(all.receipt.id).await;
+    assert_eq!((preview.kept.len(), preview.asked_again), (12, 0));
+    world.undo(all.receipt.id).await;
+    let all = world.purchases(account).await;
+    assert_eq!(all.len(), 12);
+    let asked =
+        |one: &TransactionRecord| !one.flags.is_empty() || !one.duplicate_candidates.is_empty();
+    assert!(!all.iter().any(asked));
+}
+
+/// Another file lists nine of the twelve: each of the three others is asked about with 8 of these
+/// at most, and every one is on the list.
+#[tokio::test]
+async fn many_alike_are_each_asked_about_with_the_most() {
+    let world = world().await;
+    let (_, account) = world.first(&[STORE; 9]).await;
+    let all = world.land(&[STORE; 12], account).await;
+    for one in world.purchases(account).await {
+        world.note(one.id, "with Bea").await;
+    }
+    assert_eq!(world.undo_preview(all.receipt.id).await.asked_again, 24);
     world.undo(all.receipt.id).await;
     let all = world.purchases(account).await;
     let pairs = all.iter().map(|one| one.duplicate_candidates.len());
-    assert_eq!(pairs.sum::<usize>(), 60);
+    assert_eq!(pairs.sum::<usize>(), 24);
     let listed = all.iter().flat_map(|one| &one.duplicate_candidates);
     let listed: std::collections::BTreeSet<_> = listed.collect();
     assert!(

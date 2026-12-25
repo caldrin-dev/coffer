@@ -335,8 +335,8 @@ impl Noted {
     }
 
     /// The pairs that undoing `import` owes a question about, once `all` is what it left: it
-    /// listed both, no file left does, they resemble each other, and nobody told them apart. Not
-    /// those `open` already.
+    /// listed both, no file left does but one lists one of them, they resemble each other, and
+    /// nobody told them apart. Not those `open` already.
     pub(super) fn owed_again(
         &self,
         card: usize,

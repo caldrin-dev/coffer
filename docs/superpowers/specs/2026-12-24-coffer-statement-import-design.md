@@ -278,15 +278,17 @@ For each purchase with a record that this import lists and no other does, the fi
   by an un-merge or an unbinding.
 - **The receipt of an undone import says what it kept,** and nothing more of its lines: it proves nothing any more.
 - **An undone file proves nothing, so the undo asks again** about two purchases that it listed both, each as it is, when both
-  stay and resemble each other (§5). Files A {12.00}, B {12.00, 14.40} and C {14.40}, imported as B, A, C: once B is undone,
+  stay, resemble each other (§5) and another file lists one of them: that file and the other purchase may be about one. Files A {12.00}, B {12.00, 14.40} and C {14.40}, imported as B, A, C: once B is undone,
   12.00 and 14.40 stay and are asked about, as when only A and C were ever imported. Not asked about: two that another file
   lists both, by the lines as they stand after the undo; two that a person told apart; two that are on the list already.
-  - Whether a file had a reason to list the other (§5) goes by the files left that list one of the two. If none is left, by the
-    undone one, which listed both.
+  - Two that no file left lists aren't asked about either. Both were lines of one file and stay only because somebody worked on
+    them, and nothing left could be counting one of them twice. Twelve coffees of one day, each with a note, leave no question.
+  - Whether a file had a reason to list the other (§5) goes by the files left that list one of the two.
   - Each purchase is listed with 8 earlier ones at most, the nearest first. The questions are audited like those of an import.
     Sharing the file again ends them, as any import does.
-  - A file with many purchases alike that somebody worked on can so leave many questions: twelve coffees of one day, each with
-    a note, are 60. The preview says how many before anything happens.
+  - Many purchases alike can still leave many questions: of twelve coffees of one day, each with a note, another file lists
+    nine, and each of the three others is asked about with 8 of these, 24 in all. The preview says how many before anything
+    happens.
 - **An answer that two purchases are apart doesn't keep one of them.** It goes with the purchase, and the same file later
   asks again.
 - **A closed account's imports can be undone,** as its purchases can be deleted.

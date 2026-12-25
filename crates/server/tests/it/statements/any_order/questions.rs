@@ -58,13 +58,10 @@ pub(super) fn asked_again(
             days().any(|one| one <= day) && days().any(|one| one >= day)
         })
     };
-    // Without a file left, the undone one had a reason to list both.
-    let none = one_in.is_empty() && other_in.is_empty();
-    alike(
-        one,
-        other,
-        none || covers(one_in, other.1) || covers(other_in, one.1),
-    )
+    // Without a file left, both were lines of the undone one, and nothing counts one of them twice.
+    let some_left = !one_in.is_empty() || !other_in.is_empty();
+    let inside = covers(one_in, other.1) || covers(other_in, one.1);
+    some_left && alike(one, other, inside)
 }
 
 /// Checks that of the pairs `owed` an undo asks about each, or for a purchase with too many

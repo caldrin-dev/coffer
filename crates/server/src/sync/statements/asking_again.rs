@@ -1,6 +1,6 @@
 //! What an undo asks about again: an undone file proves nothing, so two purchases that it listed
-//! both, that stay and that resemble each other may be one again, unless something else says that
-//! they are two (the statement import design, §6).
+//! both, that stay and that resemble each other may be one again if another file lists one of
+//! them, unless something else says that they are two (the statement import design, §6).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -15,7 +15,6 @@ use super::types::ImportError;
 pub(super) type Pair = (TransactionId, TransactionId);
 
 /// The files that still list a purchase as it is, and the first and last clearing date of each.
-#[derive(Default)]
 struct Files {
     imports: BTreeSet<StatementImportId>,
     days: Vec<(Date, Date)>,
@@ -29,13 +28,13 @@ impl Files {
     }
 
     /// Whether a purchase of these files that cleared on `day` and one of `others` that cleared on
-    /// `other_day` may be one: no file lists both, and what they agree on is enough for a file
-    /// that lists the one and not the other. Without any file left, only the undone one had a
-    /// reason to list them, and it had it for both.
+    /// `other_day` may be one: a file lists the one, none lists both, and what they agree on is
+    /// enough for a file that lists the one and not the other. Without any file left, both were
+    /// lines of the undone one, and nothing could be counting one of them twice.
     fn may_be_one(&self, day: Date, others: &Self, other_day: Date, agreement: Agreement) -> bool {
         let none_left = self.imports.is_empty() && others.imports.is_empty();
-        let expected = none_left || self.cover(other_day) || others.cover(day);
-        self.imports.is_disjoint(&others.imports) && agreement.is_enough(expected)
+        let expected = self.cover(other_day) || others.cover(day);
+        !none_left && self.imports.is_disjoint(&others.imports) && agreement.is_enough(expected)
     }
 }
 
@@ -67,9 +66,9 @@ pub(super) async fn pairs(
             files.insert(file);
         }
     }
-    // Most often a few files list them all, and those of one never have to be compared.
+    // Most often the same files list them all, or none does: nothing has to be compared then.
     let alike: BTreeSet<&BTreeSet<StatementImportId>> = listed_by.values().collect();
-    if alike.len() == 1 && alike.iter().all(|files| !files.is_empty()) {
+    if alike.len() == 1 {
         return Ok(Vec::new());
     }
     let mut days = BTreeMap::new();
