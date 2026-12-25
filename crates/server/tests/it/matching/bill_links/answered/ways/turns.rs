@@ -383,16 +383,23 @@ async fn members_words_stand(is_weekly: bool, turns: Vec<Move>) {
     }
 }
 
+// A member and an agent take turns in every way there is to say something of a bill or to change
+// what it rests on. After each of the agent's, every word of the member's is as it was, and so is
+// each bill they answered for, on the day it has since. Two tests, so that they run side by side.
 proptest! {
-    #![proptest_config(Config::with_cases(40))]
+    #![proptest_config(Config::with_cases(20))]
 
-    /// A member and an agent take turns in every way there is to say something of a bill or to
-    /// change what it rests on. After each of the agent's, every word of the member's is as it was,
-    /// and so is each bill they answered for, on the day it has since. The rent is due every month
-    /// or every week.
+    /// The rent is due every month when the turns begin.
     #[test]
-    fn no_turn_of_an_agents_changes_a_members_word(is_weekly in any::<bool>(), turns in turns()) {
+    fn no_turn_of_an_agents_changes_a_members_word_on_monthly_bills(turns in turns()) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(is_weekly, turns));
+        runtime.block_on(members_words_stand(false, turns));
+    }
+
+    /// The rent is due every week when the turns begin.
+    #[test]
+    fn no_turn_of_an_agents_changes_a_members_word_on_weekly_bills(turns in turns()) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(members_words_stand(true, turns));
     }
 }

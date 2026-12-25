@@ -40,7 +40,6 @@ use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::{AccountId, CategoryId};
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use coffer_domain::transactions::SplitInput;
-use coffer_server::http::router;
 use coffer_server::secrets::SecretToken;
 use coffer_server::testkit::TestServer;
 use http_body_util::BodyExt as _;
@@ -239,10 +238,7 @@ impl World {
                 .unwrap(),
             None => request.body(Body::empty()).unwrap(),
         };
-        let response = router(self.server.app_state())
-            .oneshot(request)
-            .await
-            .unwrap();
+        let response = self.server.app().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8(bytes.to_vec()).unwrap())
