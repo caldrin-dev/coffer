@@ -16,6 +16,7 @@ mod identity;
 mod kept_apart;
 mod ledger;
 mod net_worth;
+mod orders;
 mod plan;
 mod plan_schedules;
 mod plan_tiers;
