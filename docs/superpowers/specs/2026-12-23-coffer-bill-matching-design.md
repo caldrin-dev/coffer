@@ -370,8 +370,8 @@ can't read the forecast.
   of it is a member's. On a date whose month is settled, the settlement stays, and taking that back later leaves what was said since.
   Settling the month again the same way writes its answers again where they went or were replaced.
 
-**MCP:** `list_bills`, `answer_bills`, `undo_bill_answer`, `list_bill_names` and `set_bill_names`, each calling
-its operation's handler. The two settlement tools stay until the forecast reads the new answers (§14).
+**MCP:** `list_bills`, `answer_bills` and `undo_bill_answer` are built, `list_bill_names` and `set_bill_names` to come, each calling
+its operation's handler. `list_bills` answers `view=compact` unless asked for `full`: the same bills without what is false, null, 0 or empty. The two settlement tools stay until the forecast reads the new answers (§14).
 
 **Pages:** none new. The forecast page's caution gets the buttons above. The plan page gets the form for names. A
 transaction's page says which bill it paid and on what basis, with "Not this bill".

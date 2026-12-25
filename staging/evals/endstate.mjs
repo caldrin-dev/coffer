@@ -2,14 +2,14 @@
 // same end state and audit log always give the same result, and no reply or model has a say.
 
 // The kinds of audit event a task allows: an action on one entity, with for each field it may
-// change a test of the new value.
+// change a test of the new value, and of the one before.
 export const allow = (action, entity, fields) => ({ action, entity, fields });
 
 const isAbout = ({ action, entity }, event) => event.action === action && event.entity_id === entity;
 
 const allowedBy = (one, event) =>
   isAbout(one, event) &&
-  Object.entries(event.changes).every(([field, { after }]) => one.fields[field]?.(after) === true);
+  Object.entries(event.changes).every(([field, { before, after }]) => one.fields[field]?.(after, before) === true);
 
 export function judge(task, seen) {
   const wrongChanges = [];
