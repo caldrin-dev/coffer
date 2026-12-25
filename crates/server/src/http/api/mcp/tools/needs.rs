@@ -51,7 +51,7 @@ impl Needs {
             Self::Read | Self::Household => Accounts::Any,
             Self::ReadOne(level) => Accounts::One(level),
             Self::ReadEvery(level) | Self::HouseholdEvery(level) => Accounts::Every(level),
-            Self::Area(WriteArea::Review | WriteArea::Balances) => {
+            Self::Area(WriteArea::Review | WriteArea::Balances | WriteArea::Buyers) => {
                 Accounts::One(AccountLevel::Write)
             }
             Self::Area(WriteArea::Categories | WriteArea::Plan | WriteArea::Sync) => {

@@ -27,11 +27,11 @@ const OPERATIONS: &[(&str, &str)] = &[
         "report",
         "dryRunRule getBuckets getCashProjection getForecast whatIfForecast getFreeMoney
          getFuture getNeedsALook getNetWorth getPlanVsActual getSpending getSpendingComparison
-         listBillNames listBills",
+         listBillNames listBills listBuyers",
     ),
     (
         "write",
-        "updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
+        "setAccountHolders updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
          createAccount updateAccount setBalance removeBalance createCategory updateCategory
          createCategoryGroup updateCategoryGroup createRule updateRule deleteRule
          createTransaction batchUpdateTransactions mergeTransactions unmergeTransaction
@@ -41,7 +41,7 @@ const OPERATIONS: &[(&str, &str)] = &[
          syncConnection bindProviderAccount unbindProviderAccount
          createAccountForProviderAccount dismissProviderAccount restoreProviderAccount",
     ),
-    ("reporting_write", "createCover answerBills undoBillAnswer"),
+    ("reporting_write", "createCover answerBills undoBillAnswer setBuyer"),
     ("long", "applyRule undoRule"),
     (
         "provider",

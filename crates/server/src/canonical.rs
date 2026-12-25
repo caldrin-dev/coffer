@@ -207,7 +207,7 @@ pub(crate) async fn apply_imported_fields(
         return Ok(changes);
     }
     if current.buyer != fields.buyer {
-        let name = coffer_domain::transactions::Buyer::as_str;
+        let name = coffer_domain::transactions::Buyer::shown;
         changes = changes.change(
             "buyer",
             current.buyer.as_ref().map(name),

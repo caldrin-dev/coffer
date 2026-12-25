@@ -612,7 +612,7 @@ impl Apply<'_> {
                 fields
                     .buyer
                     .as_ref()
-                    .map(coffer_domain::transactions::Buyer::as_str),
+                    .map(coffer_domain::transactions::Buyer::shown),
             )
             .set("source", source)
             .set("provider_account", self.provider_account);

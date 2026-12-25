@@ -387,19 +387,21 @@ pub(super) const ROWS: &[Row] = &[
         lead: "What needs a look this month. Each entry has its bucket's name \
                and amounts. By `kind`:\n\
                - `needs_a_source`: overspent past what free money absorbs. Tell the member its \
-               `sources` and let them choose; never choose for them. Send the one they choose to \
-               `create_cover` with its `takes` as the amount, and `confirmed: true` only once \
-               they said yes to one that `needs_confirmation`. Then read the list again before \
+               `sources`; never choose for them. Send their choice to \
+               `create_cover` with its `takes` as the amount, and `confirmed: true` only after \
+               a yes to one that `needs_confirmation`; read the list again before \
                the next cover: two entries can offer the same money. With no `sources`, a member \
                can leave it, or take back a cover this item gave (`list_covers`, \
                `remove_cover`), which uncovers as much elsewhere. Never do that unasked.\n\
-               - `cover_not_needed`: ask to take that cover back before the month ends.\n\
-               - `covered_from_free_money`, `ahead_of_pace`: tell the member.\n\
-               - `bill_differs`: tell the member; `transaction` is what paid it.\n\
+               - `cover_not_needed`: ask to take it back before the month ends.\n\
+               - `covered_from_free_money`, `ahead_of_pace`, `bill_differs` (paid by \
+               `transaction`): tell the member.\n\
                - `transactions_to_check`: how many wait in `list_review_queue`.\n\
                - `possible_duplicates`: how many `list_transactions` finds with `flag` \
-               `possible_duplicate`, of any date, reviewed or not. Until settled, one purchase \
-               may count twice.\n\
+               `possible_duplicate`, of any date, reviewed or not. Until settled, one may count \
+               twice.\n\
+               - `buyer_unknown`: ask a member who `name` is. `more_buyers_unknown`: `count` \
+               more.\n\
                - `auto_covered`: no action.\n\n\
                With `cover_limit_reached` the month takes no new cover. Never report a \
                `provisional` `status` without its `cautions`; when it is `unavailable`, \

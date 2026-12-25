@@ -462,7 +462,8 @@ async fn check_spending(
             SpendingPerson::NotAMember(_, buyer) => {
                 record.person.member.is_none()
                     && record.person.from == Some(PersonFrom::Buyer)
-                    && record.buyer.as_ref().map(Buyer::key) == Some(buyer.key())
+                    && record.buyer.as_ref().map(Buyer::key)
+                        == Buyer::parse(buyer.as_str()).ok().map(|name| name.key())
             }
             SpendingPerson::Nobody => {
                 record.person.member.is_none() && record.person.from != Some(PersonFrom::Buyer)

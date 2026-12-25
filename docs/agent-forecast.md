@@ -1298,6 +1298,8 @@ come in the order below, and each has a `kind`.
 | `ahead_of_pace` | A budget with money left runs out on `runs_out_on` at the pace it has. | Warn the member |
 | `bill_differs` | A payment matched a bill or a one-off of this month at another amount: `difference` is below 0 when it cost less. One that cost more can be an overspend too, listed apart. | Tell the member |
 | `transactions_to_check` | `count` transactions wait for a review. | Offer to go through them |
+| `buyer_unknown` | A bank's `name` for who bought, on `purchases`, that nobody has said anything of. At most 20, those with the most purchases first. `candidates` are the places it can be answered in. | Ask who it is, or answer alone where `without_asking` is `true`: [Who bought](agent-usage.md#who-bought) |
+| `more_buyers_unknown` | `count` more such names. | `GET /api/v1/buyers?unlinked=true` lists them |
 | `auto_covered` | Free money absorbed an overspend at or below the threshold. | Nothing |
 
 - **What counts as `over`** is the bucket's `uncovered`: what covers took is no longer in it. For a

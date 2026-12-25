@@ -23,11 +23,16 @@ pub enum HolderError {
 }
 
 /// The members who hold an account from a day until the next period starts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct HolderPeriod {
-    /// `None` for the first period, which reaches back to the start.
+    /// The first day of the period (ISO 8601); `null` for the first one, which reaches back to
+    /// the start.
+    #[cfg_attr(feature = "openapi", schema(required))]
     pub from: Option<Date>,
     /// Empty when the account is no one's in particular.
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<MemberId>))]
     pub members: BTreeSet<MemberId>,
 }
 

@@ -3,6 +3,7 @@
 //! holds. And what stays when a person merges a purchase with its correction.
 
 use coffer_domain::accounts::AccountKind;
+use coffer_domain::buyers::{BuyerIs, BuyerScope};
 use coffer_domain::ids::{AccountId, CategoryId, StatementOperationId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::RuleMatchKind;
@@ -13,7 +14,7 @@ use coffer_server::ledger::accounts::{NewAccountInput, OpeningBalance};
 use coffer_server::ledger::categories::{CategoryGroupInput, CategoryInput};
 use coffer_server::ledger::rules::RuleInput;
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
-use coffer_server::sync::statements::{ImportError, ImportRequest, Target};
+use coffer_server::sync::statements::{ImportError, ImportRequest, Receipt, Target};
 use coffer_server::testkit::{captured_log_text, log_marker};
 use coffer_store::TransactionRecord;
 use jiff::civil::date;
@@ -151,6 +152,112 @@ async fn a_correction_merged_into_a_purchase_entered_by_hand_keeps_it_the_person
     assert!(after.entered_by_hand);
     assert_eq!(after.notes, Some(Notes::parse("by hand").unwrap()));
     assert_eq!(after.sources.len(), 2);
+}
+
+/// The names a receipt asks about, each with the purchases that wait and in how many places it can
+/// be answered.
+fn asked(receipt: &Receipt) -> Vec<(&str, u64, usize)> {
+    let names = receipt.unknown_buyers.first.iter();
+    let names = names.map(|one| (one.name.as_str(), one.purchases, one.candidates.len()));
+    names.collect()
+}
+
+#[tokio::test]
+async fn a_receipt_lists_the_names_nobody_knows() {
+    let world = world().await;
+    let ledger = world.server.ledger.clone();
+    let other = "2026-11-20,2026-11-21,ELSEWHERE,,Bought,1.00";
+    world
+        .card(&[&format!("{other},ada  b"), &format!("{other},Dan")])
+        .await;
+    let rows = [
+        "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,12.00,Ada B",
+        "2026-11-28,2026-11-29,COFFEE,Cup,Bought,4.50,Ada B",
+        "2026-11-27,2026-11-28,BOOKS,,Bought,8.00,1234",
+        "2026-12-01,2026-12-02,ACME REFUND,,Returned,-3.25,",
+    ];
+    let text = file(&rows);
+    let operation = StatementOperationId::new();
+    let second = Target::New {
+        name: "Second card".into(),
+    };
+    let done = world.try_import(operation, &text, &second).await.unwrap();
+    // The household, this card and the other one; digits only for this card. Not Dan: he is in
+    // the other file alone.
+    assert_eq!(asked(&done.receipt), [("Ada B", 3, 3), ("1234", 1, 1)]);
+    assert_eq!(done.receipt.unknown_buyers.more, 0);
+
+    // Read again, it says what is true by then.
+    let account = done.receipt.account;
+    let scope = BuyerScope::Account(account);
+    let digits = Buyer::parse("1234").unwrap();
+    let alice = &world.alice;
+    let is = Some(BuyerIs::Member(alice.member));
+    let said = ledger.set_buyer(alice, scope, &digits, is, None).await;
+    said.unwrap();
+    let again = world.import(&text, &Target::Account(account)).await;
+    assert!(again.known);
+    assert_eq!(asked(&again.receipt), [("Ada B", 3, 3)]);
+
+    // Undone, it asks only about a purchase that stayed since somebody had worked on it.
+    let coffee = world.purchases(account).await[1].id;
+    world.note(coffee, "with Dan").await;
+    let undone = world.undo(done.receipt.id).await;
+    assert_eq!(undone.kept, [coffee]);
+    assert_eq!(asked(&undone), [("Ada B", 2, 3)]);
+}
+
+/// A receipt asks of a name only while its own purchases wait for an answer, whatever waits on
+/// another card, and never where another card's digits can be answered.
+#[tokio::test]
+async fn a_receipt_asks_nothing_for_another_card() {
+    let world = world().await;
+    let rows = |date: &str| {
+        let row = |shop: &str, buyer: &str| {
+            format!("2026-11-{date},2026-11-{date},{shop},,Bought,8.00,{buyer}")
+        };
+        file(&[&*row("BOOKS", "1234"), &row("COFFEE", "Ada B")])
+    };
+    let mut receipts = Vec::new();
+    for (name, date) in [("First card", "20"), ("Second card", "28")] {
+        let (operation, into) = (
+            StatementOperationId::new(),
+            Target::New { name: name.into() },
+        );
+        let done = world.try_import(operation, &rows(date), &into).await;
+        receipts.push(done.unwrap().receipt);
+    }
+    let [first, second] = [receipts[0].account, receipts[1].account];
+    // The name in the household and on both cards, the digits on the second alone.
+    assert_eq!(asked(&receipts[1]), [("Ada B", 2, 3), ("1234", 1, 1)]);
+
+    let read_again = async |date: &str, account| {
+        let into = Target::Account(account);
+        world.import(&rows(date), &into).await.receipt
+    };
+    let alice = &world.alice;
+    for (name, first_asks, second_asks) in [
+        (
+            "1234",
+            vec![("Ada B", 2, 3), ("1234", 1, 1)],
+            vec![("Ada B", 2, 3)],
+        ),
+        ("Ada B", vec![("1234", 1, 1), ("Ada B", 1, 2)], vec![]),
+    ] {
+        let (scope, buyer) = (BuyerScope::Account(second), Buyer::parse(name).unwrap());
+        let is = Some(BuyerIs::Member(alice.member));
+        let said = world
+            .server
+            .ledger
+            .set_buyer(alice, scope, &buyer, is, None);
+        said.await.unwrap();
+        assert_eq!(asked(&read_again("20", first).await), first_asks, "{name}");
+        assert_eq!(
+            asked(&read_again("28", second).await),
+            second_asks,
+            "{name}"
+        );
+    }
 }
 
 fn buyer(one: &TransactionRecord) -> Option<&str> {

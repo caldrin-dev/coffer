@@ -263,7 +263,7 @@ fn assignees_are_members_or_nobody() {
     let child = |n: u32, net_minor| SpendingSplit {
         person: SpendingPerson::NotAMember(
             BuyerLinkId::from_uuid(id(n)),
-            Buyer::parse("CLEO").unwrap(),
+            crate::transactions::Buyer::parse("CLEO").unwrap().shown(),
         ),
         ..split(n, 1, net_minor)
     };
