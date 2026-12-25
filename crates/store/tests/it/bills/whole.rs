@@ -355,7 +355,7 @@ async fn nothing_is_remembered_while_an_item_is_paused() {
         tx.commit().await.unwrap();
     };
     assert_eq!(closed.reads_for_a_write().await, 1);
-    assert_eq!(closed.compared(), []);
+    assert!(closed.compared().is_empty(), "no item is paused");
 
     sets_active(0).await;
     for _ in 0..2 {
@@ -366,7 +366,7 @@ async fn nothing_is_remembered_while_an_item_is_paused() {
     sets_active(1).await;
     assert_eq!(closed.reads_for_a_write().await, 1, "none was kept");
     assert_eq!(closed.reads_for_a_write().await, 0, "taken up again");
-    assert_eq!(closed.compared(), []);
+    assert!(closed.compared().is_empty(), "no item is paused");
 }
 
 /// Whatever a member, a sync or the server's own work changes moves the number of changes, so the

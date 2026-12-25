@@ -396,7 +396,7 @@ a throwaway server and seed. What holds it together:
   them. What changes them is audited, and a rate an admin enters is (N16).
 - A write an actor asked for opens with `Store::begin_for(actor, now)`, never `Store::begin()`,
   which is the server's own work, nor `begin_ceremony()`, which is for enrolling, signing in and
-  signing out. `append_audit` refuses an actor the transaction didn't check, and
+  signing out. `begin_for_a_key` only reserves an idempotency key: it looks at no bill. `append_audit` refuses an actor the transaction didn't check, and
   `tests/it/write_openings.rs` lists every other opening with its reason. Ask a provider for
   something only after `SyncService::asking_now`.
 - **Work that holds a transaction asks the database only through it**: never `self.store`, which
