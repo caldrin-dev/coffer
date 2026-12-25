@@ -1339,7 +1339,8 @@ There is no OAuth, so a hosted client that insists on it can't connect.
 so scopes, [areas](#areas), [account grants](#account-grants), refusals and the audit log
 can't differ:
 an account the token can't see answers `not_found` here as it does there. The schema of a
-tool's arguments is read from the OpenAPI document, and it answers the same values, once, as JSON
+tool's arguments is read from the OpenAPI document and accepts the same, in fewer
+words. It answers the same values, once, as JSON
 text. Its
 description is its own, shorter than the operation's. It has no output schema: what each field means is in `GET /api/v1/openapi.json`. Everything
 above about money, `status`, cautions and blockers applies word for word.
