@@ -37,14 +37,19 @@ impl Store {
             return Err(StoreError::Conflict("a fresh database needs a new file"));
         }
         let template = TEMPLATE.get_or_try_init(|| template(path)).await?;
-        write_new(path, template).map_err(StoreError::backend)?;
-        let store = Self::open(path).await?;
-        sqlx::raw_sql(RENEW)
-            .execute(&store.pool)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        Ok(store)
+        copy(path, template).await
     }
+}
+
+/// Opens a copy of `template` at `path`, with what is each database's own made anew.
+async fn copy(path: &Path, template: &[u8]) -> Result<Store, StoreError> {
+    write_new(path, template).map_err(StoreError::backend)?;
+    let store = Store::open(path).await?;
+    sqlx::raw_sql(RENEW)
+        .execute(&store.pool)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+    Ok(store)
 }
 
 /// The template another process left, or a new one, migrated at `path`, which is free again
@@ -70,13 +75,34 @@ async fn template(path: &Path) -> Result<Vec<u8>, StoreError> {
 /// Where the processes of this very build of the test binary share their template. A change to
 /// a migration, to how the store opens a database or to `SQLite` makes another binary, so
 /// a template is never older than what it stands for.
+///
+/// A build is told by the binary's times and size. A digest would cost each test process more
+/// than the copy saves.
 fn shared_file() -> Option<PathBuf> {
     let binary = std::env::current_exe().ok()?;
     let built = fs::metadata(&binary).ok()?;
     let at = built.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     let name = binary.file_name()?.to_str()?;
-    let file = format!("{name}@{}-{}.db", at.as_nanos(), built.len());
+    let file = format!(
+        "{name}@{}-{}{}.db",
+        at.as_nanos(),
+        built.len(),
+        changed(&built)
+    );
     Some(binary.parent()?.join("fresh-databases").join(file))
+}
+
+/// When the file or what is recorded of it last changed. A restored cache can bring back the
+/// modification time, not this one.
+#[cfg(unix)]
+fn changed(file: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt as _;
+    format!("-{}.{:09}", file.ctime(), file.ctime_nsec())
+}
+
+#[cfg(not(unix))]
+fn changed(_file: &fs::Metadata) -> String {
+    String::new()
 }
 
 /// Leaves `template` at `shared` for other processes, whole or not at all, and removes those of
@@ -88,10 +114,12 @@ fn share(shared: &Path, template: &[u8]) -> io::Result<()> {
     let name = name.to_string_lossy();
     fs::create_dir_all(folder)?;
     let part = folder.join(format!("{name}.{}", std::process::id()));
-    let mut file = File::create(&part)?;
-    file.write_all(template)?;
-    file.sync_all()?;
-    fs::rename(&part, shared)?;
+    let written = write_synced(&part, template).and_then(|()| fs::rename(&part, shared));
+    if let Err(error) = written {
+        // The failure to report is the first; a part that stays goes with the next build's.
+        let _ = fs::remove_file(&part);
+        return Err(error);
+    }
     let binary = name.split_inclusive('@').next().unwrap_or(&name);
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
@@ -102,6 +130,12 @@ fn share(shared: &Path, template: &[u8]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn write_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(contents)?;
+    file.sync_all()
 }
 
 /// Writes the file of a database that isn't there yet, with the mode `SQLite` gives one.
@@ -123,6 +157,8 @@ mod tests {
         let folder = dir.path().join("fresh-databases");
         share(&folder.join("it-1@100-5.db"), b"earlier").unwrap();
         share(&folder.join("it-2@100-5.db"), b"another binary's").unwrap();
+        // What a process killed while sharing an earlier build's leaves.
+        fs::write(folder.join("it-1@100-5.db.4242"), b"half").unwrap();
 
         share(&folder.join("it-1@200-5.db"), b"now").unwrap();
         share(&folder.join("it-1@200-5.db"), b"now").unwrap();
@@ -132,5 +168,47 @@ mod tests {
         left.sort();
         assert_eq!(left, ["it-1@200-5.db", "it-2@100-5.db"]);
         assert_eq!(fs::read(folder.join("it-1@200-5.db")).unwrap(), b"now");
+    }
+
+    #[test]
+    fn a_template_that_cant_be_put_in_place_leaves_no_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("fresh-databases");
+        // A directory where the template goes makes the rename fail.
+        fs::create_dir_all(folder.join("it-1@100-5.db")).unwrap();
+
+        assert!(share(&folder.join("it-1@100-5.db"), b"now").is_err());
+
+        let entries = fs::read_dir(&folder).unwrap();
+        let left: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["it-1@100-5.db"]);
+    }
+
+    #[tokio::test]
+    async fn a_copy_has_migration_times_of_its_own() {
+        const OLD: &str = "2000-01-01 00:00:00";
+        let dir = tempfile::tempdir().unwrap();
+        let migrated = dir.path().join("migrated");
+        let store = Store::open(&migrated).await.unwrap();
+        let aged = sqlx::query("UPDATE _sqlx_migrations SET installed_on = ?")
+            .bind(OLD)
+            .execute(&store.pool)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert!(aged > 0);
+        // Closing the last connection moves the journal into the file.
+        store.pool.close().await;
+        let template = fs::read(&migrated).unwrap();
+
+        let copied = copy(&dir.path().join("copied"), &template).await.unwrap();
+
+        let renewed: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE installed_on > ?")
+                .bind(OLD)
+                .fetch_one(&copied.pool)
+                .await
+                .unwrap();
+        assert_eq!(u64::try_from(renewed).unwrap(), aged);
     }
 }

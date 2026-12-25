@@ -98,10 +98,10 @@ async fn a_copied_database_is_a_migrated_one_with_a_key_of_its_own() {
         assert!(other.shared == migrated.shared, "{case}: other contents");
         assert_eq!(settings(path).await, expected, "{case}");
         assert!(keys.insert(other.key), "{case}: another's key");
-        assert_eq!(other.migrated_at.len(), migrated.migrated_at.len());
-        assert!(
-            other.migrated_at.iter().min() >= migrated.migrated_at.iter().min(),
-            "{case}: migrated before it was made"
+        assert_eq!(
+            other.migrated_at.len(),
+            migrated.migrated_at.len(),
+            "{case}"
         );
         #[cfg(unix)]
         {
@@ -109,6 +109,130 @@ async fn a_copied_database_is_a_migrated_one_with_a_key_of_its_own() {
             let mode = |path: &Path| std::fs::metadata(path).unwrap().mode();
             assert_eq!(mode(path), mode(&paths[0]), "{case}");
         }
+    }
+}
+
+/// The migrations that read the clock, each with why what it writes is no matter in a copy.
+const READS_THE_CLOCK: [(&str, &str); 1] = [(
+    "0048_bill_payments.sql",
+    "dates the planned items already there, and a new database has none",
+)];
+
+enum Token {
+    Word(String),
+    Text(String),
+    Mark(char),
+}
+
+/// The words, strings and marks of `sql`, in lower case, without its comments.
+fn tokens(sql: &str) -> Vec<Token> {
+    let sql = sql.to_ascii_lowercase();
+    let mut rest = sql.as_str();
+    let mut tokens = Vec::new();
+    let in_a_word = |c: char| c.is_alphanumeric() || c == '_';
+    while let Some(first) = rest.chars().next() {
+        let length = if let Some(comment) = rest.strip_prefix("--") {
+            2 + comment.find('\n').unwrap_or(comment.len())
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            2 + comment.find("*/").map_or(comment.len(), |end| end + 2)
+        } else if first == '\'' {
+            // A quote written twice reads as two strings, which changes nothing here.
+            let text = &rest[1..];
+            let end = text.find('\'').unwrap_or(text.len());
+            tokens.push(Token::Text(text[..end].to_owned()));
+            text.len().min(end + 1) + 1
+        } else if in_a_word(first) {
+            let end = rest.find(|c| !in_a_word(c)).unwrap_or(rest.len());
+            tokens.push(Token::Word(rest[..end].to_owned()));
+            end
+        } else {
+            if !first.is_whitespace() {
+                tokens.push(Token::Mark(first));
+            }
+            first.len_utf8()
+        };
+        rest = &rest[length..];
+    }
+    tokens
+}
+
+/// Whether `sql` asks for the present time: by name, as `'now'`, or by giving a date function
+/// no time to work on.
+fn reads_the_clock(sql: &str) -> bool {
+    use Token::{Mark, Text, Word};
+
+    let tokens = tokens(sql);
+    let named = tokens.iter().any(|token| match token {
+        Word(word) => ["current_timestamp", "current_date", "current_time"].contains(&&**word),
+        Text(text) => text == "now",
+        Mark(_) => false,
+    });
+    let without_a_time = tokens.windows(3).any(|call| {
+        matches!(call, [Word(name), Mark('('), Mark(')')]
+            if ["date", "time", "datetime", "julianday", "unixepoch"].contains(&&**name))
+    });
+    let formatted_without_a_time = tokens.windows(4).any(
+        |call| matches!(call, [Word(name), Mark('('), Text(_), Mark(')')] if name == "strftime"),
+    );
+    named || without_a_time || formatted_without_a_time
+}
+
+/// Each migration's file name and text.
+fn migrations() -> Vec<(String, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut migrations: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            (name, std::fs::read_to_string(entry.path()).unwrap())
+        })
+        .collect();
+    migrations.sort();
+    migrations
+}
+
+/// A copy has the times of when its template was migrated, and two databases migrated in one
+/// second, or day, don't show it. So a migration that reads the clock is looked at here: it
+/// goes in `READS_THE_CLOCK` with why that is no matter, or `RENEW` in `src/fresh.rs` makes
+/// its value anew.
+#[test]
+fn no_migration_writes_the_time_into_a_new_database_unnoticed() {
+    let reading: Vec<String> = migrations()
+        .into_iter()
+        .filter(|(_, sql)| reads_the_clock(sql))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(reading, READS_THE_CLOCK.map(|(name, _)| name));
+}
+
+#[test]
+fn every_way_of_reading_the_clock_is_seen() {
+    let (name, sql) = migrations().pop().unwrap();
+    assert!(!reads_the_clock(&sql), "{name}");
+    for added in [
+        "UPDATE t SET at = CURRENT_TIMESTAMP;",
+        "UPDATE t SET at = current_date;",
+        "UPDATE t SET at = Current_Time;",
+        "UPDATE t SET at = datetime('NOW');",
+        "UPDATE t SET at = date ( );",
+        "UPDATE t SET at = time();",
+        "UPDATE t SET at = julianday( /* today */ );",
+        "UPDATE t SET at = unixepoch() * 1000;",
+        "UPDATE t SET at = strftime('%Y-%m');",
+        "UPDATE t SET at = strftime('%s', 'now');",
+        "CREATE TABLE t (at TEXT DEFAULT (datetime('now', '-1 day')));",
+    ] {
+        assert!(reads_the_clock(&format!("{sql}\n{added}\n")), "{added}");
+    }
+    for added in [
+        "-- CURRENT_TIMESTAMP, date('now')",
+        "/* datetime() */",
+        "UPDATE t SET at = date(created_at / 1000, 'unixepoch');",
+        "UPDATE t SET at = strftime('%Y-%m', owed_from);",
+        "UPDATE t SET at = 'known -- now';",
+    ] {
+        assert!(!reads_the_clock(&format!("{sql}\n{added}\n")), "{added}");
     }
 }
 
