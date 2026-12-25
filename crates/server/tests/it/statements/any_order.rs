@@ -49,7 +49,7 @@ mod plan;
 mod questions;
 mod undoing;
 
-const STEPS: usize = 18;
+const STEPS: usize = 36;
 
 /// What a merge of two that one file lists is refused with.
 const REPORTED_APART: &str =
@@ -625,7 +625,8 @@ impl Story<'_> {
             assert!(shown + hidden >= told, "a purchase is lost");
             let alike = all.values().filter(|one| says(one) == *look);
             let known = |one: &&TransactionRecord| {
-                self.asked.contains(&one.id) || self.noted.shows_kept(card, one)
+                let asked = self.asked.contains(&one.id) || self.noted.was_asked(one);
+                asked || self.noted.shows_kept(card, one)
             };
             let known = alike.filter(known).count();
             assert!(shown <= told + known, "one counts twice, never asked about");
@@ -670,11 +671,11 @@ impl Story<'_> {
                 self.cards[card].correct(chance);
             }
         }
-        match chance.below(19) {
-            0..=6 => self.share(chance, card).await,
+        match chance.below(23) {
+            0..=6 | 22 => self.share(chance, card).await,
             7 | 8 => self.work_on(chance, card).await,
-            9 | 10 => self.settle(chance, card).await,
-            11 => self.mistake(chance, card).await,
+            9 | 10 | 21 => self.settle(chance, card).await,
+            11 | 18 | 19 => self.mistake(chance, card).await,
             12 if card == 0 => self.enter(chance, card).await,
             12 => self.close(chance, card).await,
             13 | 14 => self.take_back(chance, card, true).await,
@@ -755,6 +756,7 @@ async fn live(seed: u64) -> Happened {
     let (text, into) = (file(&[STORE]), Target::Account(fed));
     let refused = world.preview(&text, Some(&into)).await;
     assert_eq!(conflict(refused), BANK_FEEDS);
+    story.happened.moved = story.noted.moved;
     story.happened
 }
 

@@ -64,6 +64,11 @@ pub(super) struct Noted {
     shared: Vec<Shared>,
     /// Of each card, the records that no file lists any more and that an undo left for the person.
     kept: [BTreeSet<SourceRecordId>; 2],
+    /// The record that each purchase showed when coffer asked about it. A purchase merged and
+    /// taken out again has another id, but the same record.
+    asked: BTreeSet<SourceRecordId>,
+    /// How many lines came to stand for another record.
+    pub(super) moved: usize,
 }
 
 impl Noted {
@@ -132,11 +137,27 @@ impl Noted {
         lowest
     }
 
-    /// The files of `card` that weren't undone, or those that were.
+    /// The files of `card` that weren't undone, or those that were and weren't shared again since.
     pub(super) fn files(&self, card: usize, undone: bool) -> Vec<&Shared> {
-        let files = self.shared.iter();
-        let its = files.filter(|file| file.card == card && file.undone == undone);
-        its.collect()
+        let its = self.shared.iter().filter(|file| file.card == card);
+        let (out, of_now): (Vec<_>, Vec<_>) = its.partition(|file| file.undone);
+        if !undone {
+            return of_now;
+        }
+        let lines = |file: &Shared| {
+            let mut lines: Vec<_> = file.listed.iter().map(|(_, says)| says.clone()).collect();
+            lines.sort_unstable();
+            lines
+        };
+        let is_in = |file: &Shared| of_now.iter().any(|one| lines(one) == lines(file));
+        out.into_iter().filter(|file| !is_in(file)).collect()
+    }
+
+    /// Whether coffer asked about `one` as it is, whatever it was merged with and parted from since.
+    pub(super) fn was_asked(&self, one: &TransactionRecord) -> bool {
+        let last = self.came(one);
+        let mut records = one.sources.iter();
+        records.any(|record| Some(self.came[&record.id]) == last && self.asked.contains(&record.id))
     }
 
     /// The records of `card` that a file lists which wasn't undone, but for those of `except`.
@@ -247,6 +268,7 @@ impl Noted {
                 });
                 let ((_, before, _), (other, holder)) = others.next().unwrap();
                 file.stood.insert(*other);
+                self.moved += 1;
                 if *before {
                     as_before.insert(*holder);
                 }
@@ -353,6 +375,15 @@ impl Noted {
         for (one, other) in self.open[card].difference(&asked) {
             let proven = self.lists_both(true, &all[one], &all[other]);
             assert!(proven, "a question that nobody ended is gone");
+        }
+        for one in asked
+            .iter()
+            .flat_map(|(one, other)| [&all[one], &all[other]])
+        {
+            let last = self.came(one);
+            let mut records = one.sources.iter().map(|record| record.id);
+            self.asked
+                .extend(records.find(|id| Some(self.came[id]) == last));
         }
         self.open[card] = asked;
     }
