@@ -5,12 +5,14 @@
 //! [`StoreTx::commit`] does by itself, for any transaction that changed a row, triggers and
 //! cascades included. Staying quiet has to be asked for, with a reason from [`Quiet`].
 
+use std::sync::Arc;
+
 use coffer_domain::time::IanaZone;
 use sqlx::{Row as _, SqliteConnection};
 
 use crate::open_tx::OpenTx;
 use crate::writer::Writer;
-use crate::{Matcher, Store, StoreError, StoreTx};
+use crate::{Store, StoreError, StoreTx};
 
 /// Why a transaction doesn't move the number: what it writes shows in no answer that is ever
 /// said to be unchanged.
@@ -58,24 +60,26 @@ impl Store {
 }
 
 impl StoreTx {
-    /// The transaction `tx` has just begun, before anything is written in it.
+    /// The transaction `tx` has just begun in `store`, before anything is written in it.
     pub(crate) async fn begun(
         mut tx: OpenTx,
         writer: Writer,
-        matcher: Matcher,
+        store: &Store,
     ) -> Result<Self, StoreError> {
         let changed_before = rows_changed(&mut tx).await?;
         Ok(Self {
             tx,
             writer,
-            matcher,
+            matcher: Arc::clone(&store.matcher),
+            bells: store.bells.clone(),
             changed_before,
         })
     }
 
     /// Commit the transaction, once the bills and payments it touched are matched
     /// ([`Store::match_bills_with`]). If it or the matching changed a row, the household's
-    /// number of changes moves with it, both or neither.
+    /// number of changes moves with it, both or neither, and the store's bell rings
+    /// ([`Store::bell`]).
     ///
     /// # Errors
     ///
@@ -98,7 +102,7 @@ impl StoreTx {
              ON CONFLICT (id) DO UPDATE SET number = excluded.number",
             self.changed_before
         );
-        self.tx.commit_after(count).await
+        self.tx.commit_after(count, &self.bells).await
     }
 
     /// Commit the transaction without counting it as a change, for the reason `_why`. Every

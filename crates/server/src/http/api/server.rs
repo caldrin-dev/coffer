@@ -11,8 +11,9 @@ use crate::http::problem::{CommonProblems, Problem};
 /// may need: 2 has a purchase's orders; 3 has what became of each bill, takes once for a
 /// whole item that it ended, is paid where coffer can't see or costs now what a payment paid, says
 /// who bought each purchase (`person`), takes `null`, "nobody", and `"automatic"` for the
-/// assignee in an edit, and takes who a bank's name for a buyer is (`listBuyers`, `setBuyer`) and
-/// whose an account is (`setAccountHolders`).
+/// assignee in an edit, takes who a bank's name for a buyer is (`listBuyers`, `setBuyer`) and
+/// whose an account is (`setAccountHolders`), and holds the question whether anything changed
+/// until something does (`getChanges` with `since` and `wait`).
 const LEVEL: u32 = 3;
 
 /// The least level an app has to be written for. It goes up only when something an older app

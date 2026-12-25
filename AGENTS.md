@@ -73,7 +73,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
   the number that moves with every write and the commits that move it (`changes.rs`: `StoreTx::commit` counts
-  by itself, `commit_quietly` says why not), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
+  by itself, `commit_quietly` says why not), the bell each counted commit rings for whoever waits (`bell.rs`), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bill_items.rs`: what was said once of an item, that it ended or is paid outside; `bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
@@ -120,7 +120,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   that starts a task takes them along); `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the phone app's answers are
-  tagged with: the number of changes, the household's day, who asks and a key made at each start); `auth` (passkey
+  tagged with: the number of changes, the household's day, who asks and a key made at each start); `held_questions` (the
+  places of the app's questions that wait for that state to move, at most 4 for each credential and 32 in all, and what ends a wait; one reads in the places of a Read, which `api/changes.rs` takes and gives back before each wait); `auth` (passkey
   ceremonies (`passkeys/sign_ins.rs` keeps those begun without a credential, with no limit per
   username), identity (`identity/links.rs` issues enrollment links; `identity/passkey_use.rs`: a member's passkeys and signing in; `identity/app_sign_in.rs`:
   a passkey approving the phone app, with the one address its code goes to),
@@ -139,7 +140,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document, which `schema/shorter.rs` writes in fewer characters without changing what it
   accepts, leaving as it is any shape it has no rule for; `schema/words.rs` is the one table of what a tool says in place of the
-  document's words, each row for the places it names, which `schema/worded.rs` puts there), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone), `api/explain.rs` (why a request was refused, from the
+  document's words, each row for the places it names, which `schema/worded.rs` puts there), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone, at once or once it moves), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),

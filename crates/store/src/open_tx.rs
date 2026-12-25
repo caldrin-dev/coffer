@@ -25,6 +25,7 @@ use sqlx::{Either, Executor as _, Sqlite, SqliteConnection};
 use tokio::runtime::Handle;
 
 use crate::StoreError;
+use crate::bell::Bells;
 use crate::write_line::Turn;
 
 /// Dereferences to its connection. Dropped without [`OpenTx::commit`], it is rolled back.
@@ -36,6 +37,9 @@ pub(crate) struct OpenTx {
     turn: Option<Turn>,
     /// Whether there may be something to roll back.
     open: bool,
+    /// Who to tell once this has ended, when a counted commit was sent and nobody heard what
+    /// came of it: it may have taken effect.
+    unheard: Option<Bells>,
     /// Where the rollback runs, wherever this is dropped.
     runtime: Handle,
 }
@@ -47,6 +51,7 @@ impl OpenTx {
             connection: Some(connection),
             turn,
             open: false,
+            unheard: None,
             runtime: Handle::current(),
         }
     }
@@ -83,15 +88,26 @@ impl OpenTx {
         Ok(())
     }
 
-    /// Runs `statement`, a single one, and commits, both handed to `SQLite` at once: a request
-    /// that goes away leaves no wait between them. If `statement` fails, nothing is committed.
-    pub(crate) async fn commit_after(mut self, statement: String) -> Result<(), StoreError> {
-        let both = sqlx::AssertSqlSafe(format!("{statement}; COMMIT"));
-        let mut ended = 0;
+    /// Runs `count`, a single statement, and commits, both handed to `SQLite` at once: a request
+    /// that goes away leaves no wait between them. If `count` fails, nothing is committed. Rings
+    /// `bells` once it is committed, if `count` changed a row. When the request goes away
+    /// meanwhile, they ring whatever came of it, once that is over.
+    pub(crate) async fn commit_after(
+        mut self,
+        count: String,
+        bells: &Bells,
+    ) -> Result<(), StoreError> {
+        let both = sqlx::AssertSqlSafe(format!("{count}; COMMIT"));
+        let (mut ended, mut counted) = (0, false);
+        self.unheard = Some(bells.clone());
         {
             let mut steps = self.fetch_many(sqlx::raw_sql(both));
             while let Some(step) = steps.try_next().await.map_err(StoreError::from_sqlx)? {
-                ended += usize::from(step.is_left());
+                if let Either::Left(done) = step {
+                    // The commit's own result repeats the count's.
+                    counted |= done.rows_affected() > 0;
+                    ended += 1;
+                }
             }
         }
         // As in `completed`: a connection whose thread died leaves steps that just end.
@@ -99,6 +115,10 @@ impl OpenTx {
             return Err(StoreError::from_sqlx(sqlx::Error::WorkerCrashed));
         }
         self.open = false;
+        self.unheard = None;
+        if counted {
+            bells.ring();
+        }
         Ok(())
     }
 }
@@ -133,7 +153,8 @@ impl Drop for OpenTx {
         };
         let turn = self.turn.take();
         if self.open {
-            self.runtime.spawn(clean_up(connection, turn));
+            let unheard = self.unheard.take();
+            self.runtime.spawn(clean_up(connection, turn, unheard));
         }
     }
 }
@@ -174,8 +195,13 @@ impl<'a> Part<'a> {
 }
 
 /// Rolls back what `connection` was left with, and only then lets `turn` go. A connection that
-/// can't be rolled back is closed, which ends its transaction, instead of going back.
-async fn clean_up(mut connection: PoolConnection<Sqlite>, turn: Option<Turn>) {
+/// can't be rolled back is closed, which ends its transaction, instead of going back. Then
+/// `unheard` ring: a commit nobody waited for may have taken effect.
+async fn clean_up(
+    mut connection: PoolConnection<Sqlite>,
+    turn: Option<Turn>,
+    unheard: Option<Bells>,
+) {
     if roll_back(&mut connection).await.is_err() {
         // Closed or not, nothing is left to do for it.
         let _ = connection.close().await;
@@ -183,6 +209,9 @@ async fn clean_up(mut connection: PoolConnection<Sqlite>, turn: Option<Turn>) {
         drop(connection);
     }
     drop(turn);
+    if let Some(bells) = unheard {
+        bells.ring();
+    }
 }
 
 /// Leaves `connection` without a transaction, whether or not it has one, or fails.

@@ -275,7 +275,9 @@ other operation for an agent needs at least `read`:
 what it needs, and read again only once the `state` differs. Ask it before reading, not after. One answer follows the clock
 rather than the `state`: `GET /api/v1/connections` (`listConnections`), whose `next_sync_at` can move with nothing
 written, so read it again whenever you need it. `/changes` takes a token that
-sees every account at `transactions`, and answers any other 403. It has no tool. The `ETag` the API's document shows on
+sees every account at `transactions`, and answers any other 403. With `?since=<state>&wait=25` it answers when the state
+is no longer `since`, or after 25 seconds; it may answer sooner with nothing changed, so leave 5 seconds before asking
+again then. It has no tool. The `ETag` the API's document shows on
 answers is for the phone app only: an agent's answers never carry one.
 
 Three operations are the phone app's, not an agent's. `POST /api/v1/app-sessions` takes no token: it

@@ -184,6 +184,7 @@ still arrives in a POST.
 | **Long** | A running place. Not the write turn: each batch waits in the write line, and other writes go between |
 | **Provider** | A provider place, where it changes a connection. No running place, since it may wait minutes for a bank |
 | **Per tool** | `/mcp` alone: nothing of its own beyond the entry, and each call of a tool takes its operation's class |
+| **Held read** | `/changes` alone: what a Read takes whenever it reads, and nothing while it waits for a change, not even an entry |
 | **Open** | Not even an entry |
 
 A **GET is Read and anything else Write**, but for these:
@@ -196,6 +197,7 @@ A **GET is Read and anything else Write**, but for these:
 | Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |
 | Provider, without | none | GET `/connections/plaid/new`, `/connections/{id}/plaid/reconnect`: they ask Plaid for a link token, under Plaid's budget |
 | Per tool | none | POST `/mcp` |
+| Held read | `getChanges` | none |
 | Open | `getOpenApi`, `getServer`, `createAppSession`, `endAppSession` | `/login`, `/auth/login/*`, `/app/sign-in`, `/auth/app/*`, `/setup/*`, `/invite/*`, `/auth/enroll/*`, `/logout`, `/healthz`, `/static/*`, `/favicon.ico`, `/browser-reports` |
 
 - **Open isn't free.** `/login` reads the household's look, `/healthz` asks the database, signing in and out write.
@@ -207,8 +209,13 @@ A **GET is Read and anything else Write**, but for these:
 - **`syncConnection` and `/connections/{id}/forget` are Writes:** neither asks a provider.
 - **`HEAD`** has the class of its GET. An unknown path or method is Open and its body isn't read.
 - **`/mcp`** takes an entry once the token is checked. Connecting and listing tools take nothing more.
-- **The app's held question** (`/changes`) will be Open here, with its own limit of 4 per credential and 32 in all.
-  Until it can be held, its short GET is a Read.
+- **The app's held question** (`/changes`) may wait 25 seconds, so while it waits it must not take a place from its
+  credential's other requests, nor count among those running in the log. But one credential asking it again and again
+  must not take the database from the others. So its handler takes an entry and a running place before it reads, gives
+  both back whole before each wait, and takes new ones, with a new 25 seconds to wait for them, to check the credential
+  on waking and for the last read. Each time it can be refused as any other request: 429 with 32 in progress, 503
+  without a place in time. Those that wait have a limit of their own, 4 per credential and 32 in all, past which a
+  question is answered at once.
 
 **Signing in** is being built apart from this (branch `sign-in-places`): pending sign-ins stay in memory, a stranger's no
 longer push out a member's, and the OpenAPI document is built once. Nothing here depends on it.

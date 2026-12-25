@@ -2,6 +2,8 @@
 //! which agent tokens may ask for it, and that a refusal stays one. That every operation keeps
 //! to it is walked in `areas/state.rs`.
 
+mod held;
+
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::household_state::HouseholdState;
 use coffer_server::http::router;
