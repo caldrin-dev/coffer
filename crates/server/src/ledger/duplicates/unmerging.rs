@@ -132,11 +132,14 @@ impl Ledger {
             })
             .await?;
         let told = tx.kept_apart(current.account, &[]).await?;
+        tx.note_open_questions(&[current.id]).await?;
         let along = attach_source(&mut tx, now, &actor.into(), source, created.id).await?;
         let stayed = along.is_none() && stayed_on(&mut tx, &current).await?;
         let orders_stayed_on = stayed.then_some(current.id);
         forget_renamed(&mut tx, moving, &remaining).await?;
-        tx.keep_apart(current.id, &[created.id]).await?;
+        let two = (current.id, created.id);
+        tx.keep_apart(two.0, &[two.1]).await?;
+        tx.answer_noted_questions(&[two]).await?;
         let mut changes = AuditChanges::new()
             .unset("source", source)
             .set("unmerged_into", created.id);
@@ -166,6 +169,7 @@ impl Ledger {
         ] {
             audit(&mut tx, now, actor, action, "transaction", id, changes).await?;
         }
+        super::asking_again::ask_again(&mut tx, now, current.id, created.id).await?;
         look_again(&mut tx, now, moving, told, &looked_at).await?;
         let record = tx.get_transaction(created.id).await?;
         let done = Unmerged {

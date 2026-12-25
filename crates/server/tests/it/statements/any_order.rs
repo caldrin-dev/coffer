@@ -48,6 +48,7 @@ mod answering;
 mod bank;
 mod happened;
 mod noted;
+mod passing;
 mod plan;
 mod questions;
 mod undoing;
@@ -156,11 +157,15 @@ impl Story<'_> {
         one: TransactionId,
         record: SourceRecordId,
     ) -> TransactionRecord {
+        self.watch(card).await;
         let ledger = &self.world.server.ledger;
         let parted = ledger.unmerge(&self.world.alice, one, record, None).await;
         let parted = self.world.one(parted.unwrap().id).await;
         let left = self.world.one(one).await;
         self.noted.told_apart(card, &left, &parted);
+        let all = self.with_entered(card).await;
+        self.noted.parted(card, &all, (one, parted.id));
+        self.watch(card).await;
         parted
     }
 
@@ -216,7 +221,8 @@ impl Story<'_> {
     /// Imports what `preview` showed. False if the plan no longer held.
     async fn import(&mut self, card: usize, listed: &Listed, preview: &Preview) -> bool {
         let before = self.all(card).await;
-        let asked = questions(&self.watch(card).await);
+        let there = self.watch(card).await;
+        let asked = questions(&there);
         let others = self.all(1 - card).await;
         let text = text_of(listed);
         let request = ImportRequest {
@@ -238,7 +244,13 @@ impl Story<'_> {
             done => done.unwrap(),
         };
         let pays = plan::links(world).await;
-        assert!(pays.is_superset(&paid), "an import takes a payment off");
+        for (id, ..) in paid.difference(&pays) {
+            // The link of one on the list waits. If the file answers the last question about it,
+            // it is judged by what the purchase shows since (`plan.rs`).
+            let waits = |one: &TransactionRecord| !one.duplicate_candidates.is_empty();
+            let judged_again = there.get(id).is_some_and(waits) && !waits(&world.one(*id).await);
+            assert!(judged_again, "an import takes a payment off");
+        }
         let after = self.all(card).await;
         if !done.known {
             self.noted.shared(card, done.receipt.id, &after, listed);
@@ -583,7 +595,7 @@ impl Story<'_> {
         }
         self.check(card).await;
         self.watch(card).await;
-        self.happened.paid += plan::check(self.world, &self.owed).await;
+        self.happened.paid += plan::check(self.world, &self.owed, &self.noted.taken_from).await;
     }
 }
 
@@ -624,11 +636,15 @@ async fn live(seed: u64) -> Happened {
     }
     // The clock goes on, stands still or goes back a minute: none of it says what came last.
     let mut clock = Chance(!seed);
+    let mut passing = Chance(seed.rotate_left(32));
     for _ in 0..STEPS {
         let minutes = i64::try_from(clock.below(3)).unwrap() - 1;
         let by = SignedDuration::from_mins(minutes);
         world.server.clock.advance(by);
         Box::pin(story.step(&mut chance)).await;
+        if passing.one_in(3) {
+            Box::pin(story.pass_through(&mut passing, 0)).await;
+        }
     }
     // Every file again, in another order: all of it is there.
     for card in [0, 1] {
@@ -638,6 +654,10 @@ async fn live(seed: u64) -> Happened {
             assert_eq!(again.to_add, 0, "a file adds twice");
         }
     }
+
+    // Once every question is answered no link waits, so none is excused any more.
+    story.answer_all().await;
+    plan::check(&world, &story.owed, &BTreeSet::new()).await;
 
     // A card that the bank feeds takes none of them.
     let fed = account(&world, "USD").await;

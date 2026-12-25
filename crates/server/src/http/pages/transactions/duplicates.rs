@@ -50,7 +50,8 @@ const CANDIDATES_GONE: &str = "The ones it may duplicate are gone.";
 const UNMERGE_FINE: &str = "Moving a record out makes it a transaction of its own, with nothing \
     filed or reviewed. Orders that came with the record go along. They stay if a person changed \
     the list since, as do those an agent gave that name no bank record. This one keeps the rest of \
-    what it holds. Later syncs keep them apart.";
+    what it holds. Later syncs keep them apart. Coffer then asks again whether either is another \
+    purchase it resembles.";
 
 /// The transactions `transaction` may duplicate, as the actor sees them. One gone since, merged
 /// or deleted, is left out.

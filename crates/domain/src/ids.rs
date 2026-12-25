@@ -180,6 +180,10 @@ id_type!(
     AnswerId
 );
 id_type!(
+    /// Identifies a question about two transactions, written down before a merge or an un-merge.
+    NotedQuestionId
+);
+id_type!(
     /// Identifies one import of a card statement.
     StatementImportId
 );

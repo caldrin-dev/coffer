@@ -15,7 +15,7 @@ pub(super) const MOST_DAYS_APART: i32 = 4;
 
 /// How many purchases one line is to be checked with. Thousands may look the same, and each pair
 /// is audited under the write lock.
-pub(super) const MOST_CHECKED: usize = 8;
+pub(crate) const MOST_CHECKED: usize = 8;
 
 /// `day`, `days` later.
 pub(super) fn later(day: Date, days: i32) -> Date {

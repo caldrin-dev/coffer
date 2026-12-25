@@ -2,7 +2,7 @@
 //! near a reported purchase, the questions open about them, and what one was before a bank's
 //! record was merged into it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use coffer_domain::ids::{AccountId, TransactionId};
 use coffer_domain::matching::{Shown, words_of};
@@ -357,31 +357,46 @@ impl StoreTx {
         &mut self,
         transaction: TransactionId,
     ) -> Result<Option<ImportedFields>, StoreError> {
-        let row = sqlx::query(
-            "SELECT posted_on, amount_minor, raw_description, memo FROM entered_by_hand \
-             WHERE transaction_id = ?",
+        let mut entered = self.each_as_entered(&[transaction]).await?;
+        Ok(entered.remove(&transaction))
+    }
+
+    /// [`StoreTx::as_entered`] of many, in one statement: those of `transactions` that a person
+    /// entered and that hold a bank's record since.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn each_as_entered(
+        &mut self,
+        transactions: &[TransactionId],
+    ) -> Result<HashMap<TransactionId, ImportedFields>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT e.transaction_id, e.posted_on, e.amount_minor, e.raw_description, e.memo \
+             FROM json_each(?) one CROSS JOIN entered_by_hand e ON e.transaction_id = one.value",
         )
-        .bind(transaction.to_string())
-        .fetch_optional(&mut *self.tx)
+        .bind(serde_json::to_string(transactions).map_err(StoreError::backend)?)
+        .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        row.map(|row| {
-            let memo = text_opt(&row, "memo")?;
+        let entered = rows.iter().map(|row| {
+            let memo = text_opt(row, "memo")?;
             let memo = memo.as_deref().map(Memo::parse).transpose();
-            Ok(ImportedFields {
-                posted_on: parsed(&row, "posted_on")?,
+            let fields = ImportedFields {
+                posted_on: parsed(row, "posted_on")?,
                 transacted_on: None,
                 pending: false,
                 amount_minor: row.try_get("amount_minor").map_err(StoreError::from_sqlx)?,
-                description: Description::parse(&text(&row, "raw_description")?)
+                description: Description::parse(&text(row, "raw_description")?)
                     .map_err(StoreError::backend)?,
                 payee: None,
                 memo: memo.map_err(StoreError::backend)?,
                 // Only a bank names one.
                 buyer: None,
-            })
-        })
-        .transpose()
+            };
+            Ok((parsed(row, "transaction_id")?, fields))
+        });
+        entered.collect()
     }
 
     /// `transaction`, entered by hand, holds no bank's record any more: it is a manual one

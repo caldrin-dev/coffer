@@ -11,7 +11,7 @@
 //! id it had given up. So once a person was asked, only one answer that lists both says they are
 //! two.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use coffer_domain::ids::{ProviderAccountId, SourceRecordId, StatementImportId, TransactionId};
 use coffer_domain::matching::DATE_TOLERANCE_DAYS;
@@ -57,6 +57,91 @@ pub(crate) async fn listed_by_windows(
         }
     }
     Ok(true)
+}
+
+/// How provider accounts list what they report, each looked up once: for comparing one
+/// transaction with thousands under the write lock.
+#[derive(Default)]
+pub(crate) struct Feeds {
+    windows: HashMap<ProviderAccountId, bool>,
+    statements: HashMap<ProviderAccountId, bool>,
+}
+
+impl Feeds {
+    /// [`listed_by_windows`] of one.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn by_windows(
+        &mut self,
+        tx: &mut StoreTx,
+        one: ProviderAccountId,
+    ) -> Result<bool, StoreError> {
+        if let Some(known) = self.windows.get(&one) {
+            return Ok(*known);
+        }
+        let known = listed_by_windows(tx, &BTreeSet::from([one])).await?;
+        self.windows.insert(one, known);
+        Ok(known)
+    }
+
+    async fn takes_statements(
+        &mut self,
+        tx: &mut StoreTx,
+        one: ProviderAccountId,
+    ) -> Result<bool, StoreError> {
+        if let Some(known) = self.statements.get(&one) {
+            return Ok(*known);
+        }
+        let known = tx.takes_statements(one).await?;
+        self.statements.insert(one, known);
+        Ok(known)
+    }
+
+    /// Whether a bank ends the open question about `one` and `other`, the records of two
+    /// transactions: as [`reported_as_two`], but for what statements say.
+    ///
+    /// # Errors
+    ///
+    /// Storage failures.
+    pub(crate) async fn end_question(
+        &mut self,
+        tx: &mut StoreTx,
+        one: &[SourceRecord],
+        other: &[SourceRecord],
+    ) -> Result<bool, StoreError> {
+        for by in posted_by(one, &[]).intersection(&posted_by(other, &[])) {
+            if !self.takes_statements(tx, *by).await?
+                && (listed_as_two(*by, one, other, Question::Asked)
+                    || !self.by_windows(tx, *by).await?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Whether what `by` listed of `one` and of `other` makes them two purchases, if it lists by
+/// windows: it listed a record of each together, or none of the one near any of the other.
+fn listed_as_two(
+    by: ProviderAccountId,
+    one: &[SourceRecord],
+    other: &[SourceRecord],
+    question: Question,
+) -> bool {
+    let together = |a: &SourceRecord, b: &SourceRecord| match question {
+        Question::Never => !never_side_by_side(a, b),
+        // Whether the last answer that listed the one listed the other.
+        Question::Asked => a.last_seen_at == b.last_seen_at,
+    };
+    let its = |one: &&SourceRecord| one.provider_account == by;
+    let pairs = || {
+        let ones = one.iter().filter(its);
+        ones.flat_map(|a| other.iter().filter(its).map(move |b| (a, b)))
+    };
+    pairs().any(|(a, b)| together(a, b)) || !pairs().any(|(a, b)| near(a, b))
 }
 
 /// A person took `moved` out of the transaction of `left`: none of these is another under a new
@@ -143,11 +228,6 @@ pub(crate) async fn reported_as_two(
     ignored: &[&HashSet<SourceRecordId>],
     question: Question,
 ) -> Result<bool, StoreError> {
-    let together = |a: &SourceRecord, b: &SourceRecord| match question {
-        Question::Never => !never_side_by_side(a, b),
-        // Whether the last answer that listed the one listed the other.
-        Question::Asked => a.last_seen_at == b.last_seen_at,
-    };
     let posted = posted_by(one, ignored);
     for by in posted.intersection(&posted_by(other, ignored)) {
         if tx.takes_statements(*by).await? {
@@ -167,16 +247,9 @@ pub(crate) async fn reported_as_two(
             }
             continue;
         }
-        let its = |sources: &'_ [SourceRecord]| -> Vec<SourceRecord> {
-            let its = sources.iter().filter(|one| one.provider_account == *by);
-            its.cloned().collect()
-        };
-        let (one, other) = (its(one), its(other));
-        let pairs = || one.iter().flat_map(|a| other.iter().map(move |b| (a, b)));
-        if pairs().any(|(a, b)| together(a, b)) || !pairs().any(|(a, b)| near(a, b)) {
-            return Ok(true);
-        }
-        if !listed_by_windows(tx, &BTreeSet::from([*by])).await? {
+        if listed_as_two(*by, one, other, question)
+            || !listed_by_windows(tx, &BTreeSet::from([*by])).await?
+        {
             return Ok(true);
         }
     }

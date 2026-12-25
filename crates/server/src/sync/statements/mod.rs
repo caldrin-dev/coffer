@@ -30,7 +30,12 @@ use jiff::tz::TimeZone;
 use tokio::sync::{Mutex, MutexGuard};
 
 mod asking_again;
+mod may_be_one;
 mod undoing;
+
+pub(crate) use self::asking_again::{may_have_been_asked, once_parted};
+pub(crate) use self::may_be_one::{Pair, pair};
+pub(crate) use self::resembling::MOST_CHECKED;
 
 use self::resembling::around;
 use self::standing::{Standing, by_print, records_for};

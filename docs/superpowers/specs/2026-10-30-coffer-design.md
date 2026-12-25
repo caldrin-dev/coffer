@@ -957,6 +957,39 @@ into another it was told apart from, asks about each side left with its next nea
 - Unbound, it stays in its account; bound to another account, its record takes it along, as any
   transaction a person worked on.
 
+**A question that nobody answered outlives every merge and un-merge.** A merge may end one, as when a bank lists two
+purchases, another bank's may be either, and merged with the one it can't be the other. It may join two into one, or move one
+to the purchase kept, and an un-merge may hide one too. So before any merge or un-merge, **each open question about the
+purchases in it is written down** by the records, and what was entered by hand, that its own two sides hold then
+(`noted_questions`, migration 0062). After an un-merge a question is open exactly when nobody answered it, nothing proves the
+two apart, and the next rule doesn't make it wait.
+- **One that would be open about another purchase, or again, waits while merging the two would be refused, unless both hold
+  the very records they held when it was open:** then it comes back as it was, since a question can be open while the merge it
+  asks about is refused. A person can always answer such a one by telling the two apart.
+- **It is forgotten** when it is open again about all that the two hold, when somebody answers it by telling the two apart or
+  merging them, or when the last that is left of either side is deleted. One that waits is kept for the next un-merge.
+- **What this misses:** when what ended the question goes while the merge stands, as with a statement undone, it is asked
+  again only at the un-merge. Merges from before the table wrote nothing down: theirs go by resemblance alone.
+
+**What came while the two were one was never asked about with either,** so an un-merge also asks at once about what each of
+the two still resembles: within 4 days, of one amount or a hold and what it may
+have posted as (M6). Not about two that a person told apart, nor two that one bank lists side by side, holds included. The
+nearest come first, and each of the two is brought to 8 questions at most this way; those that were open come back however many there are. Two banks'
+purchases are asked about at once, without M7's wait for the slower one: the person is looking at these very purchases, and
+by the time that bank has gone on, its next record may have joined one of them and the chance is gone. The cost is a question
+that a sync might have settled. Once it is answered, M7 doesn't ask about the pair again. Card statements have their own rule for what
+resembles ([statement import](2026-12-24-coffer-statement-import-design.md) §5.4).
+
+**A question open before a merge or an un-merge is still open after it,** about the transaction that stays, unless somebody answered
+exactly it or the record taken out was what it was about.
+- **Answered exactly:** everything left was told from everything the other holds, or one file or one answer of a bank lists
+  the two as they are. An answer counts for the records it was given about. One that a merge brought along says nothing of the
+  other records, and times that overlap say nothing at all (M8).
+- **About the record taken out:** that one resembles the other, and nothing left that nobody told from the other ever did. The
+  question goes along with it. If either may be meant, it stays and the record taken out may be asked about too. Otherwise it
+  stays: a record like neither that passes through a transaction ends nothing. So does one between two entered by hand.
+- Two that list each other are one question. Those that go along come first among the 8, however many, then the nearest.
+
 **What someone answered is remembered.** That two transactions are two purchases, said by dismissing
 the question or by un-merging them, is an answer about the provider records each of the two held then
 (`kept_apart_records`), stored in the transaction of that change with its audit entry.

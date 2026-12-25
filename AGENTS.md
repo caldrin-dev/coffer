@@ -80,6 +80,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
   what a person entered by hand of a transaction that holds a bank's record since (`entered_by_hand.rs`),
+  the open questions as they were before a merge or an un-merge of either side (`noted_questions.rs`; triggers of migration 0062 forget
+  those of deleted records and transactions, so a migration that rebuilds either table makes them again),
   the orders of purchases (`orders.rs`; those that came with a bank's record go where `attach_source` in
   `sources.rs`, the one place a record gets another transaction, puts it, and `delete_source` there
   hands a hold's to the record its caller says replaced it),
@@ -184,7 +186,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   mark, never its path; `transactions/view.rs` is a transaction as a
   caller is served it, with its revision, a digest of exactly that, and the one check of a revision a
   change expects), `review_count` (how many wait for a review, in the accounts
-  the actor reads), merging, un-merging and dismissing possible duplicates, `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two
+  the actor reads), merging, un-merging and dismissing possible duplicates (`duplicates/asking_again.rs` says what an un-merge asks again, and its `carried.rs` alone what becomes of the questions that were open), `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two
   transactions that are one movement of money); `unseen.rs` holds what a token with grants
   doesn't get of a transaction it can read: duplicate candidates and transfer links with a side in
   accounts it can't read and goal links it can't see); `fx` (the `RateProvider` interface,
@@ -227,6 +229,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   offers yet (`mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do, which purchases on its days it doesn't list, and the plan, a digest of the preview and all the result depends on,
   `standing.rs`, the one place that chooses which record each line of a file stands for, merged purchases' included, once, for the import to store: receipts, merges and the list of possible duplicates read that and never choose again, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines and asks about those,
+  `may_be_one.rs`, the one rule by which an undo and an un-merge ask again (`asking_again.rs`),
   `undoing.rs`, whose `Undoing` alone decides what an undo deletes, gives back and keeps, for its preview and the undo both, `asking_again.rs` which purchases that stay it asks about, since an undone file proves nothing,
   and no import changes a purchase but whether it may be a duplicate; which line a merged purchase shows is `ledger/duplicates/shown.rs`'s, by the number each import gets and never by a clock);
   the scheduler, whose worker performs queued runs and whose ticker queues

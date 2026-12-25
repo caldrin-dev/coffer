@@ -41,6 +41,7 @@
 //! (see `coffer_store`'s `kept_apart`). When a merge or an un-merge ends one,
 //! what it kept from being asked is looked at again there and then.
 
+mod asking_again;
 mod said;
 mod shown;
 mod unmerging;
@@ -336,6 +337,10 @@ pub(crate) async fn absorb(
         entity_id: id.to_string(),
         changes,
     };
+    let sides = (target.id, duplicate.id);
+    // An un-merge asks each again, but not whether these two are one: that is answered now.
+    tx.note_open_questions(&[sides.0, sides.1]).await?;
+    tx.answer_noted_questions(&[sides]).await?;
     let said = SaidOfBills::read(tx, duplicate.id).await?;
     let matched = Matched::read(tx, duplicate.id).await?;
     let discarded = orders.unset(said.unset(merged_away(duplicate, target.id)?));
@@ -350,7 +355,6 @@ pub(crate) async fn absorb(
     };
     let noted = [own, shown_record(duplicate)];
     // Before the records, which would each take only their own along.
-    let sides = (target.id, duplicate.id);
     let changes = orders.carry(tx, sides, noted, changes).await?;
     let (changes, listers) = delete_into(tx, (now, by), target, duplicate, changes).await?;
     let own = SaidOfBills::read(tx, target.id).await?;
@@ -587,6 +591,9 @@ impl Ledger {
             tx.clear_duplicate_candidates(current.id).await?;
             tx.keep_apart(current.id, &current.duplicate_candidates)
                 .await?;
+            let others = current.duplicate_candidates.iter();
+            let answered: Vec<_> = others.map(|other| (current.id, *other)).collect();
+            tx.answer_noted_questions(&answered).await?;
             changes = changes.unset("duplicate_candidates", candidates);
         }
         if flagged {

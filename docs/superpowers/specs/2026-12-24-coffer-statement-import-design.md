@@ -244,6 +244,40 @@ is in December's file: nothing is said, or a person who shares a file every mont
 - **What it tells for nothing:** two purchases of one day at one shop, or with any word in common, that cleared on both sides
   of a month's end. Coffer can't tell those from a correction.
 
+### 5.4 When a person takes two apart again
+
+A merge ends a question when one file lists both purchases as they are then. Files {12.00}, then {14.40, 16.00}: 12.00 is
+asked about with both, and merged with 14.40 it can't be 16.00. Once a person takes the two apart, nobody has said that 12.00
+isn't 16.00. **So before a merge or an un-merge each open question about its purchases is written down, and an un-merge asks again those that nobody answered,** in the same
+transaction, by the one rule in the [design](2026-10-30-coffer-design.md) §8.4. It also asks about what each of the two
+resembles, the line taken out and the purchase that stays, unless a file or a person tells them apart: what came while they
+were one was never asked about with either.
+
+- **A question written down isn't asked again, nor about another purchase, when a file refuses to have the two merged** (§5.1), unless both hold the very
+  lines they held when it was open. 12.00 and 13.20 of one file were corrected and merged since, and coffer asks whether they
+  are one. Merging them is refused until the 12.00 is taken out, and the question waits for that. A bakery's line merged into
+  one by mistake and taken out again changes nothing: it is asked as before.
+- **So one question may come back that a file has answered by its lines of before.** 13.20 became 14.00 in a later file and the two
+  were merged, and whether the 12.00 is that purchase was never answered. Once a wrong merge of the 12.00 is taken apart, it is
+  asked again, once. Merging is refused, the person says that they are two, and nothing asks again. The files alone
+  can't settle it: they say as much of the question in the bullet above, which has to come back.
+- **What this misses:** a file that ended a question is undone while the merge stands. It is asked again only at the un-merge.
+  Merges from before coffer wrote questions down go by resemblance alone.
+- **Resembles** is as above. Whether a file had a reason to list the other goes by the files that list one of the two. If none
+  does any more, two of the three are enough, since nothing says that a file had no reason.
+- **Not asked about by resemblance:** two that a person told apart, before the merge too, and two that one file lists, even as one of them was
+  before a merge, since coffer refuses to merge these.
+- **A question the merge carried goes back to the line it was about,** when that resembles the other purchase and nothing left in
+  the one that stays, but for what a person told from it, ever did. A bakery's 30.00 was merged into a shop's 12.00 with its question about 33.00: the question leaves
+  with the 30.00. If either may be meant, both are asked about. If neither, the question stays with the one that stays:
+  a line that passes through a purchase answers nothing, nor does an answer about another line of it.
+- **Between two purchases entered by hand it stays** with the one that stays, whatever it began with. Coffer asks about two such
+  in no other way, so if it left, both could count and nothing would ask again.
+- **Each of the two is brought to 8 questions at most,** the nearest first, so one un-merge raises 16 at most by resemblance. Those that were open come back however many there are.
+  Doing it again adds none. One that already had more keeps them.
+- An undo and an un-merge use one rule (`sync/statements/may_be_one.rs`). They differ in one thing: an undo asks nothing about two
+  that no file lists any more, as both were lines of the undone one (§6).
+
 ## 6. Undo
 
 For each purchase with a record that this import lists and no other does, the first row that fits:
@@ -300,7 +334,7 @@ For each purchase with a record that this import lists and no other does, the fi
 - **A deletion by hand that moves a line of another file says so** in its audit entry: `lines_moved`, how many, and
   `lines_moved_in`, the imports.
 - **A closed account's imports can be undone,** as its purchases can be deleted.
-- A line asked about with 8 purchases that all go isn't asked about a ninth: nothing works out again what a line resembles, but for two that the undone file listed both.
+- A line asked about with 8 purchases that all go isn't asked about a ninth: an undo works out again only what two that the undone file listed both resemble.
 
 ## 7. What happens on "Add"
 
