@@ -96,17 +96,49 @@ impl StoreTx {
         transaction: TransactionId,
         others: &[TransactionId],
     ) -> Result<(), StoreError> {
-        if others.contains(&transaction) {
-            return Err(StoreError::Invalid("a transaction is one purchase"));
+        let account = self.get_transaction(transaction).await?.account;
+        let one = [(transaction, others.to_vec())];
+        self.keep_each_apart(account, &one).await
+    }
+
+    /// [`StoreTx::keep_apart`] of each of `these`, transactions of `account`, and the others
+    /// beside it. The account's answers are read once for them all.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`StoreTx::keep_apart`].
+    pub async fn keep_each_apart(
+        &mut self,
+        account: AccountId,
+        these: &[(TransactionId, Vec<TransactionId>)],
+    ) -> Result<(), StoreError> {
+        for (transaction, others) in these {
+            if others.contains(transaction) {
+                return Err(StoreError::Invalid("a transaction is one purchase"));
+            }
+            self.refuse_across_accounts(*transaction, others).await?;
         }
-        self.refuse_across_accounts(transaction, others).await?;
-        for other in others {
-            self.stay_parted(transaction, *other).await?;
+        let pairs = these
+            .iter()
+            .flat_map(|(one, others)| others.iter().map(|other| (*one, *other)));
+        let pairs: Vec<(TransactionId, TransactionId)> = pairs.collect();
+        if pairs.is_empty() {
+            return Ok(());
         }
-        let known = self.kept_apart_from(transaction).await?;
-        for other in others.iter().filter(|other| !known.contains(other)) {
+        for (one, other) in &pairs {
+            self.stay_parted(*one, *other).await?;
+        }
+        let told = self.kept_apart(account, &[]).await?.into_iter();
+        let told = told.filter(|side| side.stands);
+        // Each is there from both sides.
+        let mut known: HashSet<_> = told.map(|side| (side.transaction, side.from)).collect();
+        for (transaction, other) in pairs {
+            if !known.insert((transaction, other)) {
+                continue;
+            }
+            known.insert((other, transaction));
             let answer = AnswerId::new();
-            for (side, of) in [(1, transaction), (2, *other)] {
+            for (side, of) in [(1, transaction), (2, other)] {
                 let result = sqlx::query(
                     "INSERT INTO kept_apart_records \
                      (answer_id, account_id, side, transaction_id, source_id) \

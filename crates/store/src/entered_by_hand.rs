@@ -43,6 +43,13 @@ const QUESTIONS: &str = "SELECT t.id AS entered, d.candidate_id AS other FROM tr
     CROSS JOIN duplicate_candidates d ON d.candidate_id = t.id \
     WHERE t.origin = 'manual' AND t.account_id = ?1";
 
+const QUESTIONS_BY_HAND_ONLY: &str = "SELECT d.transaction_id, d.candidate_id \
+    FROM duplicate_candidates d JOIN transactions one ON one.id = d.transaction_id \
+    JOIN transactions other ON other.id = d.candidate_id \
+    WHERE (d.transaction_id = ?1 OR d.candidate_id = ?1) \
+    AND one.origin = 'manual' AND other.origin = 'manual' \
+    ORDER BY d.transaction_id, d.candidate_id";
+
 /// How many of the bound pairs, one JSON text, have both sides in the bound account.
 const PAIRS_WITHIN: &str = "SELECT COUNT(*) FROM json_each(?) pair \
     CROSS JOIN transactions later ON later.id = pair.value ->> 0 \
@@ -196,6 +203,26 @@ impl StoreTx {
             .map_err(StoreError::from_sqlx)?;
         rows.iter()
             .map(|row| Ok((parsed(row, "entered")?, parsed(row, "other")?)))
+            .collect()
+    }
+
+    /// The open questions about `transaction` of which neither side holds a bank's record: each
+    /// that lists a candidate, with that one.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or a row that no longer parses.
+    pub async fn questions_by_hand_only(
+        &mut self,
+        transaction: TransactionId,
+    ) -> Result<Vec<(TransactionId, TransactionId)>, StoreError> {
+        let rows = sqlx::query(QUESTIONS_BY_HAND_ONLY)
+            .bind(transaction.to_string())
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
+        rows.iter()
+            .map(|row| Ok((parsed(row, "transaction_id")?, parsed(row, "candidate_id")?)))
             .collect()
     }
 

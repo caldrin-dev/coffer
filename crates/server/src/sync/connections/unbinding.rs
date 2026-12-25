@@ -36,9 +36,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{audit, requester};
+use crate::canonical::apply_imported_fields;
 use crate::canonical::by_hand::return_to_person;
-use crate::canonical::orders::unset_orders;
-use crate::canonical::{apply_imported_fields, drop_candidate};
+use crate::canonical::untouched::delete_untouched;
 use crate::sync::SyncError;
 use crate::sync::apply::{handed_over, look_again_without};
 use crate::sync::engine::SyncService;
@@ -350,7 +350,9 @@ async fn carry_out(
     let latest = tx.latest_record_of(plan.fed.id).await?;
     tx.unbind_provider_account(plan.fed.id).await?;
     tx.take_back_balances(plan.fed.id, plan.account).await?;
-    let mut looked_at = delete_untouched(tx, now, actor, &plan).await?;
+    let gone = plan.deleted.iter();
+    let gone = gone.map(|one| (one, plan.without_records(one))).collect();
+    let mut looked_at = delete_untouched(tx, now, actor, gone).await?;
     let (member, agent) = requester(actor);
     let by = Attribution {
         member: Some(member),
@@ -368,11 +370,13 @@ async fn carry_out(
             let told = told.filter(|side| side.transaction == kept.id);
             let apart: Vec<TransactionId> = told.map(|side| side.from).collect();
             let changes = plan.without_records(kept);
-            let changes = return_to_person(tx, kept, &apart, changes, &by).await?;
+            let (changes, asked_with) =
+                return_to_person(tx, &actor.into(), kept, &apart, changes, &by).await?;
             let entity = ("transaction", kept.id.to_string());
             let action = "transaction.returned_to_person";
             audit(tx, now, actor, action, entity, changes).await?;
             looked_at.push(kept.id);
+            looked_at.extend(asked_with);
             continue;
         }
         tx.set_flag(kept.id, TransactionFlag::SourceRemoved, true)
@@ -414,42 +418,6 @@ async fn carry_out(
         .set("balances_unattributed", i64::from(days.unattributed));
     let entity = ("provider_account", plan.fed.id.to_string());
     audit(tx, now, actor, "provider_account.unbind", entity, changes).await
-}
-
-/// Deletes what `plan` says to, and forgets each question that was about one of them.
-/// Returns the transactions of the other side of each.
-async fn delete_untouched(
-    tx: &mut StoreTx,
-    now: Timestamp,
-    actor: &Actor,
-    plan: &Plan,
-) -> Result<Vec<TransactionId>, SyncError> {
-    let ids: Vec<TransactionId> = plan.deleted.iter().map(|one| one.id).collect();
-    let mut deleted = Vec::new();
-    for gone in &plan.deleted {
-        let changes = unset_orders(tx, gone, plan.without_records(gone)).await?;
-        deleted.push((gone, changes));
-    }
-    let asking = tx.delete_transactions(&ids).await?;
-    for (gone, changes) in deleted {
-        let changes = changes
-            .unset("account", gone.account)
-            .unset("origin", gone.origin.as_str())
-            .unset("posted_on", gone.posted_on)
-            .unset("amount_minor", gone.amount_minor)
-            .unset("description", gone.raw_description.as_str());
-        let entity = ("transaction", gone.id.to_string());
-        audit(tx, now, actor, "transaction.delete", entity, changes).await?;
-    }
-    for (transaction, candidate) in &asking {
-        drop_candidate(tx, now, &actor.into(), *transaction, *candidate).await?;
-    }
-    let listed = plan
-        .deleted
-        .iter()
-        .flat_map(|one| &one.duplicate_candidates);
-    let asking = asking.into_iter().map(|(asked, _)| asked);
-    Ok(asking.chain(listed.copied()).collect())
 }
 
 /// Hands each transaction another provider reports too to that one: it shows what the next

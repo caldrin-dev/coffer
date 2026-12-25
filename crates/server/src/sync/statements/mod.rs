@@ -15,9 +15,11 @@ use std::time::Duration;
 use coffer_domain::accounts::{AccountKind, AccountName};
 use coffer_domain::audit::{AuditChanges, AuditEntry};
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::{AccountId, StatementImportId, StatementOperationId};
+use coffer_domain::ids::{AccountId, StatementImportId, StatementOperationId, TransactionId};
 use coffer_domain::money::Currency;
-use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_every_account};
+use coffer_domain::policy::{
+    AccountAccess, AccountLevel, Action, authorize, authorize_every_account,
+};
 use coffer_domain::time::Clock;
 use coffer_store::{
     AccountRecord, NewStatementImport, StatementCounts, StatementImportRecord, Store, StoreTx,
@@ -25,12 +27,16 @@ use coffer_store::{
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
+
+mod asking_again;
+mod undoing;
 
 use self::resembling::around;
 use self::standing::{Standing, by_print, records_for};
 pub use self::types::{
     Elsewhere, ImportError, ImportRequest, Imported, NotListed, Preview, Receipt, Target,
+    UndoPreview,
 };
 use self::worked::{Added, Covered, Listing, Worked};
 use super::SyncError;
@@ -122,13 +128,22 @@ async fn destination(
     }
 }
 
-/// What an import's lines are about: the purchases that hold now what they stood for.
+/// What an import's lines are about: the purchases that hold now what they stood for, or once it
+/// is undone those that it left.
 struct Found {
     standing: Standing,
     not_listed: NotListed,
+    kept: Vec<TransactionId>,
 }
 
 async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found, ImportError> {
+    if import.undone.is_some() {
+        return Ok(Found {
+            standing: Standing::by([]),
+            not_listed: NotListed::default(),
+            kept: undoing::left_by(tx, import.id).await?,
+        });
+    }
     let days = (import.first_cleared_on, import.last_cleared_on);
     let feed = tx.statement_feed(import.account).await?;
     let feed = feed.ok_or_else(|| internal("an import into an account without statements"))?;
@@ -153,6 +168,7 @@ async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found
     Ok(Found {
         standing,
         not_listed: not_listed.unwrap_or_default(),
+        kept: Vec::new(),
     })
 }
 
@@ -166,6 +182,7 @@ async fn receipt(
         already_there,
         not_final,
     } = import.counts;
+    let about = [found.standing.listed(), found.kept.clone()].concat();
     Ok(Receipt {
         id: import.id,
         account: import.account,
@@ -176,12 +193,13 @@ async fn receipt(
         new: added,
         already_there,
         not_final,
-        to_check: tx.count_flagged(&found.standing.listed()).await?,
+        to_check: tx.count_flagged(&about).await?,
         merged_but_two: found.standing.merged_but_two(),
         listed_as_before: found.standing.listed_as_before(),
         not_listed: found.not_listed.clone(),
         imported_at: import.imported_at,
         undone_at: import.undone.map(|(at, _)| at),
+        kept: found.kept.clone(),
     })
 }
 
@@ -253,12 +271,19 @@ impl StatementImports {
         self
     }
 
-    /// Only a person imports: never an agent token, whatever it may change.
-    async fn authorize(&self, actor: &Actor) -> Result<(), SyncError> {
+    /// Only a person imports and undoes: never an agent token, whatever it may change.
+    async fn authorize(&self, actor: &Actor) -> Result<AccountAccess, SyncError> {
         authorize(actor, Action::ImportStatements)?;
         let access = self.access.resolve(actor).await?;
         authorize_every_account(actor, &access, AccountLevel::Write)?;
-        Ok(())
+        Ok(access)
+    }
+
+    /// Waits for the import or the undo that runs.
+    async fn turn(&self) -> Result<MutexGuard<'_, ()>, ImportError> {
+        tokio::time::timeout(self.wait, self.running.lock())
+            .await
+            .map_err(|_| ImportError::Busy)
     }
 
     /// The statement, and the household's day it was read on.
@@ -273,7 +298,8 @@ impl StatementImports {
     }
 
     /// What importing `content` into `into` would do; without one, into the account of the
-    /// latest import that isn't undone, or else a new one. Changes nothing.
+    /// latest import that isn't undone, or if all are, of the latest; before any, into a new one.
+    /// Changes nothing.
     ///
     /// # Errors
     ///
@@ -331,9 +357,7 @@ impl StatementImports {
         let (statement, read_on) = self.read(layout, request.content).await?;
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
-        let turn = tokio::time::timeout(self.wait, self.running.lock())
-            .await
-            .map_err(|_| ImportError::Busy)?;
+        let turn = self.turn().await?;
         let now = self.clock.now();
         let mut tx = self.store.begin_for(actor, now).await?;
         let operation = request.operation;

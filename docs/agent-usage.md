@@ -530,7 +530,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   holds a record is a 409 `conflict`, so one entered by hand is un-merged first. So is
   an imported one whose record is held since its provider account was unbound:
   binding again puts the record back in it, and it can be deleted once the bank
-  withdraws that record or the connection is removed. `detail` says which.
+  withdraws that record or the connection is removed. `detail` says which. One that holds
+  records of card statements only is deleted with them once every import that lists one
+  is undone.
 - `POST /api/v1/transactions/batch` (`write`) applies
   `{"operations": [{"id": "<transaction id>", "patch": {...}}]}`: 1 to 200
   patches, each to a different transaction, in order and atomically. It

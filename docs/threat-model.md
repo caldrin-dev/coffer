@@ -756,6 +756,12 @@
   they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.
   The refusal of a file that is in another account already names that account. All go only to who may import, who reads every account anyway. No log line holds any of it but the ids of the import and the
   account and two counts.
+- **Undoing an import deletes purchases,** so it asks what an import asks: a member, in a browser or in the phone app, with
+  write access to every account, checked again under the write lock. It isn't only for whoever imported the file. It deletes
+  only what no other import lists and nobody worked on, and only as its preview said: a digest of each purchase's
+  revision, of what becomes of it and of its orders, and of the pairs it will ask about again, is compared under the lock.
+  The undo and each purchase it deletes or gives back are audited, and a deletion names the orders that went with it.
+  What it kept can then be deleted by hand, with the access that deleting any other purchase needs, a token's included.
 - **Which statement line came last goes by a number,** given to each import under the write lock, one more than the last, and
   not by a clock. So a clock that is wrong or set back can't make a merge show an amount that was corrected since. It is
   the order of the imports, not the age of the files, which no file tells: if an older export is shared after a newer one, a

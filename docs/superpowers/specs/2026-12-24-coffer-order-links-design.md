@@ -37,6 +37,9 @@ row without a text, so that decision moves as an order does.
 | The bank withdraws the hold, a statement import is undone, or the account is unbound | Go if coffer deletes the purchase. Notes, a review or other work keeps them | Both stay |
 | Someone deletes the purchase | Go | Go; a token gets a 409 |
 
+An undone import does with orders what an unbinding does. Each deletion's audit entry names the orders that went, and an
+undo is refused if a list was set or changed after its preview.
+
 ### Merging
 
 The resulting list is decided first. The check for a duplicate's own work then ignores only orders carried whole.
