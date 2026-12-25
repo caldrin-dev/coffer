@@ -283,6 +283,7 @@ impl StoreTx {
         schedule: &PlanSchedule,
     ) -> Result<PlanVersion, StoreError> {
         check_values(&values, schedule).map_err(StoreError::Invalid)?;
+        self.remember_bills(id).await?;
         let (next,): (i64,) = sqlx::query_as(
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM planned_item_versions WHERE item_id = ?",
         )

@@ -13,7 +13,6 @@ mod again;
 mod first;
 mod input;
 mod kept;
-mod less;
 pub(crate) mod naming;
 mod said;
 mod standing;
@@ -106,14 +105,14 @@ impl BillMatcher for Matcher {
         Box::pin(self.still_whole(tx, agent, day, before))
     }
 
-    fn keep_owed<'t>(
+    fn note_lowered<'t>(
         &'t self,
         tx: &'t mut StoreTx,
         agent: &'t Actor,
         day: Date,
         reached: ReachedBills,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(less::keep_owed(tx, agent, day, reached))
+        Box::pin(self.write_lowered(tx, agent, day, reached))
     }
 }
 

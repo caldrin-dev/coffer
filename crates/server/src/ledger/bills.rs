@@ -22,12 +22,14 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use self::of_item::{PlanAsRead, said_of_item};
-use super::bill_names::{BillSaidBy, is_listed_since, month_of};
+use super::bill_names::{BillSaidBy, is_listed_since, listed_from, month_of};
 use super::{Ledger, LedgerError, digest_of};
 use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
 
+mod lowered;
 mod of_item;
 
+pub use self::lowered::{LoweredByAgent, LoweredByAgents};
 pub use self::of_item::{ItemByAgent, ItemEnded, ItemPaidOutside, ItemWord, ItemsByAgents};
 
 /// How many bills a page holds unless another number is asked for, and at most.
@@ -353,6 +355,11 @@ pub struct BillPage {
     /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see.
     /// Only on the first page.
     pub items_by_agents: ItemsByAgents,
+    /// The bills that an agent left owed for less in the last 30 days, by more than payments paid,
+    /// where neither of the other two lists says so: it lowered the amount, took the bill's date
+    /// away or deleted the item. One goes once the bill comes to as much again, and once a member
+    /// speaks of it. Only on the first page.
+    pub lowered_by_agents: LoweredByAgents,
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
     pub next: Option<String>,
@@ -705,6 +712,8 @@ impl<'a> Shown<'a> {
             } else {
                 ItemsByAgents::default()
             },
+            // Read from the entries and not from the bills, so it is put in by whoever has them.
+            lowered_by_agents: LoweredByAgents::default(),
         })
     }
 }
@@ -736,8 +745,15 @@ impl Ledger {
             return Err(LedgerError::NotFound);
         }
         let stored = StoredBills::read(&mut tx, today, month).await?;
+        let lowered = if after.is_none() {
+            tx.lowered_bills(listed_from(today, &zone)?).await?
+        } else {
+            Vec::new()
+        };
         drop(tx);
         let is_recent = is_listed_since(today, zone);
-        Shown::new(&stored).page(filter, after, &is_recent)
+        let mut page = Shown::new(&stored).page(filter, after, &is_recent)?;
+        page.lowered_by_agents = LoweredByAgents::of(&lowered, &stored, month, filter, &is_recent);
+        Ok(page)
     }
 }

@@ -90,6 +90,17 @@ impl BillMatcher for Counting {
         Box::pin(stand(tx))
     }
 
+    /// What a bill comes to is the server's to say, and is tested there.
+    fn note_lowered<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _agent: &'t Actor,
+        _day: Date,
+        _reached: coffer_store::ReachedBills,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn keep_whole<'t>(
         &'t self,
         tx: &'t mut StoreTx,
@@ -109,22 +120,10 @@ impl BillMatcher for Counting {
                 return Ok(());
             }
             Err(StoreError::OpensBill(OpenedBills {
-                harm: coffer_store::BillHarm::Opens,
                 bills,
                 may_be_named: true,
             }))
         })
-    }
-
-    /// What is owed for less is the server's to say, and is tested there.
-    fn keep_owed<'t>(
-        &'t self,
-        _tx: &'t mut StoreTx,
-        _agent: &'t Actor,
-        _day: Date,
-        _reached: coffer_store::ReachedBills,
-    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(async { Ok(()) })
     }
 }
 

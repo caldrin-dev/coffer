@@ -14,8 +14,8 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
-    BillAnswerRecord, BillHarm, BillItemAnswer, BillItemSaid, BillPaymentRecord, BillRecords,
-    ItemBills, LinkMadeBy, OpenedBills, SaidBy,
+    BillAnswerRecord, BillItemAnswer, BillItemSaid, BillPaymentRecord, BillRecords, ItemBills,
+    LinkMadeBy, OpenedBills, SaidBy,
 };
 use jiff::civil::Date;
 
@@ -153,9 +153,6 @@ pub(crate) fn opens(opened: &OpenedBills) -> String {
         }
         None => ("a bill".to_owned(), 0),
     };
-    if let BillHarm::OwesLess { is_a_members } = opened.harm {
-        return owes_less(named.map(|one| one.bill.on), is_a_members);
-    }
     let others = match others {
         0 => String::new(),
         1 => ", and so for 1 other bill".to_owned(),
@@ -164,26 +161,6 @@ pub(crate) fn opens(opened: &OpenedBills) -> String {
     format!(
         "a member said that what was paid of {which} was all of it, and this would leave it \
          unpaid{others}. An agent can't open it again: leave this as it is and tell the member"
-    )
-}
-
-/// What an agent is told whose write would leave the bill of `on` closed, or owed less, by more than
-/// payments paid, where no list shows it.
-fn owes_less(on: Option<Date>, is_a_members: bool) -> String {
-    let which = on.map_or_else(|| "a bill".to_owned(), |on| format!("the bill of {on}"));
-    if is_a_members {
-        return format!(
-            "a member linked a payment to {which} or answered for it, and this would leave less of \
-             it owed than payments paid. An agent can't let go of the rest: leave this as it is and \
-             tell the member"
-        );
-    }
-    format!(
-        "this would leave {which} owed for less than was planned, and no list would show it. If \
-         what was paid was all of it, say `paid_in_full` of it with `answerBills`, in the same \
-         request as a new amount; if it won't be paid, say `skipped`; if the item ended, say \
-         `ended_on`. A new amount or schedule can also count from next month on. Otherwise leave \
-         this as it is and tell the member"
     )
 }
 

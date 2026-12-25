@@ -166,6 +166,7 @@ impl StoreTx {
         item: PlannedItemId,
         month: CalendarMonth,
     ) -> Result<(), StoreError> {
+        self.remember_bills(item).await?;
         delete(&mut self.tx, item, month).await?;
         settled::take_back(&mut self.tx, item, month).await?;
         settled::no_longer_waits(&mut self.tx, item, month).await
@@ -183,6 +184,7 @@ impl StoreTx {
         item: PlannedItemId,
         month: CalendarMonth,
     ) -> Result<(), StoreError> {
+        self.remember_bills(item).await?;
         settled::let_go(&mut self.tx, item, month).await?;
         delete(&mut self.tx, item, month).await
     }

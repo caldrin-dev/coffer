@@ -105,6 +105,7 @@ impl StoreTx {
         else {
             return Err(invalid(PlanError::ScheduleChangeNeedsRecurring));
         };
+        self.remember_bills(id).await?;
         let effective_from = from
             .resolve(today, PlanItemType::Recurring)
             .map_err(invalid)?;

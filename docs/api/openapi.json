@@ -17633,6 +17633,7 @@
           "plan_items",
           "closed_by_agents",
           "items_by_agents",
+          "lowered_by_agents",
           "next"
         ],
         "properties": {
@@ -17650,6 +17651,10 @@
           "items_by_agents": {
             "$ref": "#/components/schemas/ItemsByAgents",
             "description": "The items that an agent said in the last 30 days ended, or are paid where coffer can't see.\nOnly on the first page."
+          },
+          "lowered_by_agents": {
+            "$ref": "#/components/schemas/LoweredByAgents",
+            "description": "The bills that an agent left owed for less in the last 30 days, by more than payments paid,\nwhere neither of the other two lists says so: it lowered the amount, took the bill's date\naway or deleted the item. One goes once the bill comes to as much again, and once a member\nspeaks of it. Only on the first page."
           },
           "next": {
             "type": [
@@ -20031,6 +20036,17 @@
           "left_out": {
             "type": "string",
             "description": "What isn't here, and how to get it."
+          },
+          "lowered_by_agents": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LoweredByAgents",
+                "description": "The bills that an agent left owed for less in the last 30 days, by more than payments paid,\nwhere neither of the other two lists says so. Only on the first page."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "next": {
             "type": [
@@ -23668,6 +23684,66 @@
           },
           "source": {
             "$ref": "#/components/schemas/LineSource"
+          }
+        }
+      },
+      "LoweredByAgent": {
+        "type": "object",
+        "description": "A bill that an agent left owed for less.",
+        "required": [
+          "item",
+          "name",
+          "due_on",
+          "before",
+          "after",
+          "lowered_by"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What it comes to since. The rest is owed no more, though nobody paid it."
+          },
+          "before": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What the bill came to before: what payments paid of it and what was left to pay."
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId",
+            "description": "The planned item, which may be deleted since."
+          },
+          "lowered_by": {
+            "$ref": "#/components/schemas/BillSaidBy",
+            "description": "Who did that last."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name when the agent did that."
+          }
+        }
+      },
+      "LoweredByAgents": {
+        "type": "object",
+        "description": "The bills that agents left owed for less.",
+        "required": [
+          "shown",
+          "others"
+        ],
+        "properties": {
+          "others": {
+            "type": "integer",
+            "description": "How many others there are. Ask for one `item`, or with a higher `limit`, to see more.",
+            "minimum": 0
+          },
+          "shown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoweredByAgent"
+            },
+            "description": "As many as a page may have bills, the latest first."
           }
         }
       },

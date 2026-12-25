@@ -148,6 +148,7 @@ impl StoreTx {
         item: PlannedItemId,
         said: BillItemSaid,
     ) -> Result<(), StoreError> {
+        self.remember_bills(item).await?;
         let result = sqlx::query("DELETE FROM bill_item_answers WHERE item_id = ? AND said = ?")
             .bind(item.to_string())
             .bind(said.as_str())

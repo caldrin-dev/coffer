@@ -19,11 +19,11 @@ use crate::{Store, StoreError, StoreTx};
 
 mod first;
 mod left_out;
+pub(crate) mod lowered;
 mod matching;
 mod naming;
 mod noted;
 mod owed;
-pub(crate) mod owing;
 pub(crate) mod pauses;
 pub(crate) mod settled;
 pub(crate) mod whole;
@@ -414,6 +414,7 @@ impl StoreTx {
         bill: BillId,
         to: Date,
     ) -> Result<(), StoreError> {
+        self.remember_bills(bill.item).await?;
         let result = sqlx::query(
             "UPDATE bill_payments SET due_on = ? \
              WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
@@ -600,6 +601,7 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist and an amount no plan can hold.
     pub async fn put_bill_amount(&mut self, record: &BillAmountRecord) -> Result<(), StoreError> {
+        self.remember_bills(record.bill.item).await?;
         sqlx::query(
             "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
              VALUES (?, ?, ?, ?) \

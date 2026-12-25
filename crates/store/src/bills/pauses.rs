@@ -152,6 +152,7 @@ impl StoreTx {
         item: PlannedItemId,
         month: CalendarMonth,
     ) -> Result<Option<BillPauseRecord>, StoreError> {
+        self.remember_bills(item).await?;
         let left_open = sqlx::query(
             "UPDATE planned_item_pauses SET resumed_in = paused_in \
              WHERE item_id = ? AND resumed_in IS NULL AND paused_in <> ? RETURNING *",
@@ -181,6 +182,7 @@ impl StoreTx {
         item: PlannedItemId,
         month: CalendarMonth,
     ) -> Result<Option<BillPauseRecord>, StoreError> {
+        self.remember_bills(item).await?;
         let row = sqlx::query(
             "UPDATE planned_item_pauses SET resumed_in = ? \
              WHERE item_id = ? AND resumed_in IS NULL RETURNING *",

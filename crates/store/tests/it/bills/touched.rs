@@ -161,22 +161,22 @@ impl BillMatcher for HalfDone {
         unreachable!("no agent writes here")
     }
 
+    fn note_lowered<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _agent: &'t Actor,
+        _day: Date,
+        _reached: coffer_store::ReachedBills,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        unreachable!("no agent writes here")
+    }
+
     fn keep_whole<'t>(
         &'t self,
         _tx: &'t mut StoreTx,
         _agent: &'t Actor,
         _day: Date,
         _before: &'t [WholeBill],
-    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        unreachable!("no agent writes here")
-    }
-
-    fn keep_owed<'t>(
-        &'t self,
-        _tx: &'t mut StoreTx,
-        _agent: &'t Actor,
-        _day: Date,
-        _reached: coffer_store::ReachedBills,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
         unreachable!("no agent writes here")
     }

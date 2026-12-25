@@ -784,9 +784,23 @@ pub(super) fn month_of(today: Date) -> Result<CalendarMonth, LedgerError> {
     CalendarMonth::of(today).map_err(|_| LedgerError::Internal(NO_MONTH))
 }
 
+/// The first day of which what an agent did is still listed `today`.
+fn first_listed(today: Date) -> Date {
+    today.saturating_sub(Span::new().days(LISTED_DAYS))
+}
+
 /// Whether what an agent did at a time is still listed `today`. By the day, so that the list stands
 /// as long as the household's state does.
 pub(super) fn is_listed_since(today: Date, zone: TimeZone) -> impl Fn(Timestamp) -> bool {
-    let since = today.saturating_sub(Span::new().days(LISTED_DAYS));
+    let since = first_listed(today);
     move |at| at.to_zoned_datetime(zone.clone()).date() >= since
+}
+
+/// The time from which on what an agent did is listed `today`.
+pub(super) fn listed_from(today: Date, zone: &TimeZone) -> Result<Timestamp, LedgerError> {
+    let midnight = first_listed(today).to_datetime(jiff::civil::Time::midnight());
+    let begins = midnight.to_zoned_datetime(zone.clone());
+    let begins =
+        begins.map_err(|_| LedgerError::Internal("no such day in the household's zone"))?;
+    Ok(begins.timestamp())
 }

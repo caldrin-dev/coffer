@@ -89,8 +89,8 @@ pub use bills::{
     BillPaymentScope, BillRecords, BillRefusalRecord, BillsTouched, BriefPayment, ItemBills,
     LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName,
     SaidBy, TakenUpToTry, WhyJudged,
-    owing::ReachedBills,
-    whole::{BillHarm, OpenedBills, WholeBill},
+    lowered::{BillsThen, LoweredBill, ReachedBills},
+    whole::{OpenedBills, WholeBill},
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
 pub use buyers::{AccountHolding, BuyerLinkRecord, BuyerNames, FoundBuyer, SeenBuyer, TakenBack};
@@ -208,7 +208,7 @@ pub struct StoreTx {
     /// Set for an agent's transaction, while there are bills that members closed.
     before_agent: Option<bills::whole::BeforeAgent>,
     /// Set for an agent's transaction: what it reached of the bills.
-    reaching: Option<bills::owing::Reaching>,
+    reaching: Option<bills::lowered::Reaching>,
     must_match_bills: bool,
     bells: Bells,
     /// What [`changes::rows_changed`] said when it began.
