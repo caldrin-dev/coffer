@@ -227,6 +227,39 @@ async fn a_purchase_entered_by_hand_since_refuses_the_plan() {
     assert!(!asked(&world.one(far).await) && !asked(&world.one(near).await));
 }
 
+/// Two equal purchases. Someone merges the first with its correction between the preview and the
+/// tap. The counts stay as shown, but the file's line is now about the second.
+#[tokio::test]
+async fn a_merge_since_that_moves_a_line_to_an_equal_purchase_refuses_the_plan() {
+    let world = world().await;
+    let card = world.card(&[STORE, STORE]).await;
+    let into = Target::Account(card);
+    let later = STORE.replace("2026-11-30,", "2026-12-01,");
+    let corrected = later.replace("12.00", "15.00");
+    world.import(&file(&[&corrected]), &into).await;
+    let mut twins = world.purchases(card).await;
+    let new = twins.pop().unwrap().id;
+    let first = |one: &coffer_store::TransactionRecord| {
+        let mut records = one.sources.iter();
+        records.any(|record| record.provider_txn_id.as_str().ends_with(":1"))
+    };
+    let first = twins.iter().find(|one| first(one)).unwrap().id;
+
+    let text = file(&[STORE, REFUND]);
+    let shown = world.preview(&text, Some(&into)).await.unwrap();
+    world.merge(first, new).await;
+    let now = world.preview(&text, Some(&into)).await.unwrap();
+    let same = Preview {
+        plan: shown.plan.clone(),
+        ..now.clone()
+    };
+    assert!(same == shown, "the preview shows it");
+    let stale = world.as_shown(&shown, &text, &into).await;
+    assert!(plan_changed(&stale));
+    let done = world.as_shown(&now, &text, &into).await;
+    assert_eq!(counts(&done.unwrap()), [1, 1, 0]);
+}
+
 /// As many lines are to be checked as the preview said, but not with the same purchases.
 #[tokio::test]
 async fn another_purchase_a_line_may_be_refuses_the_plan() {

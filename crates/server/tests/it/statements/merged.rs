@@ -245,12 +245,32 @@ async fn a_purchase_just_outside_the_files_days_is_told_beside_a_new_line() {
 }
 
 /// 45.00 at a café cleared on the last day of a month. The next month's file adds a purchase of
-/// the same day: it may be what the first became only if they share a word of 3 letters.
+/// the same day: it may be what the first became only if they share a word of 3 letters, or if
+/// their descriptions are the same.
 #[tokio::test]
-async fn at_a_months_end_only_a_purchase_that_shares_a_word_is_told() {
+async fn at_a_months_end_only_a_purchase_that_shares_a_name_is_told() {
     let taxi = "2026-11-27,2026-11-28,TAXI,,Bought,8.00,Ada";
     let old = "2026-11-29,2026-11-30,CAFE,,Bought,45.00,Ada";
-    let cases: [Edge<'_>; 6] = [
+    let clothes = "2026-11-29,2026-11-30,H&M,,Bought,12.00,Ada";
+    let cases: [Edge<'_>; 9] = [
+        (
+            "the same description without a word of 3 letters",
+            &[taxi, clothes],
+            &["2026-11-29,2026-12-01,H&M,,Bought,14.00,Ada"],
+            1,
+        ),
+        (
+            "the same but for its spaces",
+            &[taxi, "2026-11-29,2026-11-30,H  M 24,,Bought,12.00,Ada"],
+            &["2026-11-29,2026-12-01,H M 24,,Bought,14.00,Ada"],
+            1,
+        ),
+        (
+            "another description without a word of 3 letters",
+            &[taxi, clothes],
+            &["2026-11-29,2026-12-01,H&M 24,,Bought,14.00,Ada"],
+            0,
+        ),
         (
             "two of one day that cleared in two months",
             &[taxi, old],

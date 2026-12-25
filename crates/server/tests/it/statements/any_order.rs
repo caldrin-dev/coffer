@@ -11,7 +11,7 @@
 //!   import takes no payment off a bill.
 //!
 //! The test keeps its own record of what each file listed and of every question asked, so it knows
-//! when a merge is rightly refused and who ended a question.
+//! when a merge is rightly refused or made, and who ended a question.
 //!
 //! Of several equal purchases, the person may merge a correction with the wrong one, and dismiss
 //! or never see again what is left. Coffer can't know, so a purchase it asked about may count twice.
@@ -50,6 +50,8 @@ const STEPS: usize = 18;
 /// What a merge of two that one file lists is refused with.
 const REPORTED_APART: &str =
     "both transactions hold a posted record of the same connection: they are distinct purchases";
+
+const MERGED_THOUGH_LISTED: &str = "two that one file lists are merged";
 
 /// A purchase but for what the list of possible duplicates says of it.
 fn itself(one: &TransactionRecord) -> TransactionRecord {
@@ -160,6 +162,12 @@ impl Story<'_> {
         parted
     }
 
+    /// Whether, as the test noted it, one file listed the two as two purchases: exactly then
+    /// coffer may not merge them.
+    fn listed_apart(&self, one: &TransactionRecord, other: &TransactionRecord) -> bool {
+        self.noted.lists_both(false, one, other)
+    }
+
     /// Why coffer refused to merge the two. Any other error is a fault, and so is a refusal by a
     /// file that never listed both.
     fn refused(
@@ -170,7 +178,7 @@ impl Story<'_> {
     ) -> Refused {
         match err {
             LedgerError::Invalid(REPORTED_APART) => {
-                let proven = self.noted.lists_both(false, one, other);
+                let proven = self.listed_apart(one, other);
                 assert!(proven, "a merge is refused for a file that isn't there");
                 Refused::Apart
             }
@@ -453,6 +461,7 @@ impl Story<'_> {
         other: &TransactionRecord,
     ) -> Result<(), Refused> {
         let before = self.watch(card).await;
+        let listed = self.listed_apart(&before[&one.id], &before[&other.id]);
         let ledger = &self.world.server.ledger;
         for (kept, gone) in [(one, other), (other, one)] {
             let merged = ledger.merge(&self.world.alice, kept.id, gone.id, false);
@@ -463,6 +472,7 @@ impl Story<'_> {
                     Refused::Worked => continue,
                 },
             };
+            assert!(!listed, "{MERGED_THOUGH_LISTED}");
             let (stays, goes) = if merged.id == kept.id {
                 (kept, gone)
             } else {
@@ -541,11 +551,13 @@ impl Story<'_> {
         if one == other || !single || listed.contains_key(&one) || listed.contains_key(&other) {
             return;
         }
+        let apart = self.listed_apart(&all[&one], &all[&other]);
         let ledger = &self.world.server.ledger;
         let merged = ledger.merge(&self.world.alice, one, other, false).await;
         if let Err(err) = &merged {
             self.refused(err, &all[&one], &all[&other]);
         }
+        assert!(merged.is_err() || !apart, "{MERGED_THOUGH_LISTED}");
         if merged.is_err() || merged.unwrap().id != one {
             return;
         }

@@ -229,14 +229,16 @@ on such a day is new, so it is told. What isn't told: a correction that also mov
 file that a person cut by hand is told like any other.
 
 **Outside the file's days it counts only beside a line that the file adds and that it may have become:** made on the same
-day in the same direction, cleared at most 4 days from it, and **with a word of 3 letters or more in both descriptions.**
+day in the same direction, cleared at most 4 days from it, and **with a word of 3 letters or more in both descriptions, or
+the same description**, as a print takes it (§3): 12.00 and 14.00 at `H&M`, which has no such word.
 Words are read as in the names of bills ([bill matching](2026-12-23-coffer-bill-matching-design.md) §4): whole, whatever
 their case and accents, and never one with a digit in it. 45.00 `CAFE` cleared 30 Nov and became 54.00 `CAFE BAR`, cleared
 29 Nov, the file's last day: it is told. 45.00 `CAFE` cleared 30 Nov and 6.00 `BAKERY`, made the same day, cleared 1 Dec and
 is in December's file: nothing is said, or a person who shares a file every month would be told at each month's end.
 
 - **What this misses:** a correction at a month's edge that changes the amount and every such word of the description. Both
-  count, and nobody is told. The same goes for a name without such a word, `H&M`, and for a correction that moved the day made.
+  count, and nobody is told. The same goes for a name without such a word that changed at all, `H&M` to `H&M 24`, and for a
+  correction that moved the day made.
 - **What it tells for nothing:** two purchases of one day at one shop, or with any word in common, that cleared on both sides
   of a month's end. Coffer can't tell those from a correction.
 
@@ -293,7 +295,8 @@ lock. Then, in one `Store::begin_for(actor)`:
 4. Compare the preview's `plan`, **one digest, made in one place, of the preview itself and what the result depends on**:
    the preview is part of it whole, so nothing it shows can be left out. Beside it go every line of the file by its print, each new
    line with all of it that is stored, merchant included, the record it becomes, the purchases it is listed with, one entered
-   by hand included, and for a new account the
+   by hand included, the record that each line already there stands for with the purchase that holds it now, since a merge
+   may move a line to an equal purchase and leave every count as it was, and for a new account the
    accounts that take statements in the file's currency: two files previewed before there was a card never make two of them.
    The preselected card is part only if the person was shown it and chose none. If the digest differs, 409 `conflict`, and
    the phone shows the new preview.

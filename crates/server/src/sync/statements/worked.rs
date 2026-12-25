@@ -45,8 +45,26 @@ pub(super) struct Covered {
     made: (Date, Date),
     cleared: (Date, Date),
     /// The lines it adds, by the day they were made and whether they are money out: the days that
-    /// those cleared on whose description has a word.
-    added: HashMap<(Date, bool), HashMap<String, BTreeSet<Date>>>,
+    /// those of a name cleared on.
+    added: HashMap<(Date, bool), HashMap<Name, BTreeSet<Date>>>,
+}
+
+/// What two purchases of one shop have in common.
+#[derive(PartialEq, Eq, Hash)]
+enum Name {
+    /// A word of the description that may name who was paid, as the names of bills read it.
+    Word(String),
+    /// The whole description, as a print takes it: `H&M` has no such word.
+    Whole(String),
+}
+
+impl Name {
+    fn all_of(description: &Description) -> Vec<Self> {
+        let words = PaymentWords::new(None, Some(description.as_str()));
+        let words = words.names().map(|word| Self::Word(word.to_owned()));
+        let whole = Self::Whole(Print::normalized(description.as_str()));
+        words.chain([whole]).collect()
+    }
 }
 
 /// A line that a file adds, as it is stored.
@@ -55,11 +73,6 @@ pub(super) struct Added {
     pub(super) cleared_on: Date,
     pub(super) amount_minor: i64,
     pub(super) description: Description,
-}
-
-/// The words of a description that may name who was paid, as the names of bills read them.
-fn words_of(description: &Description) -> PaymentWords {
-    PaymentWords::new(None, Some(description.as_str()))
 }
 
 impl Covered {
@@ -71,13 +84,12 @@ impl Covered {
     ) -> Option<Self> {
         let made = lines.clone().map(|(made, _)| made);
         let cleared = lines.map(|(_, cleared)| cleared);
-        let mut added: HashMap<_, HashMap<String, BTreeSet<Date>>> = HashMap::new();
+        let mut added: HashMap<_, HashMap<Name, BTreeSet<Date>>> = HashMap::new();
         for one in those_added {
-            let by_word = added.entry((one.made_on, one.amount_minor < 0));
-            let by_word = by_word.or_default();
-            for word in words_of(&one.description).names() {
-                let days = by_word.entry(word.to_owned()).or_default();
-                days.insert(one.cleared_on);
+            let by_name = added.entry((one.made_on, one.amount_minor < 0));
+            let by_name = by_name.or_default();
+            for name in Name::all_of(&one.description) {
+                by_name.entry(name).or_default().insert(one.cleared_on);
             }
         }
         Some(Self {
@@ -93,9 +105,9 @@ impl Covered {
     /// made has lines that cleared in the next month, where others do too.
     ///
     /// Outside its days, a line it adds may still be what `purchase` became, if that was made the
-    /// same day, cleared at most [`MOST_DAYS_APART`] days from it and shares a word of its
-    /// description: both count until somebody looks, so it is told too. Without the word, two
-    /// purchases of one day that cleared in two months would be told of at each month's end.
+    /// same day, cleared at most [`MOST_DAYS_APART`] days from it and shares a [`Name`] with it:
+    /// both count until somebody looks, so it is told too. Without the name, two purchases of
+    /// one day that cleared in two months would be told of at each month's end.
     fn has(&self, purchase: &StatementPurchase) -> bool {
         // Every statement record has the day it was made.
         let made_on = purchase.transacted_on.unwrap_or(purchase.posted_on);
@@ -104,7 +116,7 @@ impl Covered {
         if each.all(|(day, (first, last))| first < day && day < last) {
             return true;
         }
-        let Some(by_word) = self.added.get(&(made_on, purchase.amount_minor < 0)) else {
+        let Some(by_name) = self.added.get(&(made_on, purchase.amount_minor < 0)) else {
             return false;
         };
         let within = days
@@ -115,8 +127,8 @@ impl Covered {
         }
         let near = later(purchase.posted_on, -MOST_DAYS_APART)
             ..=later(purchase.posted_on, MOST_DAYS_APART);
-        let words = words_of(&purchase.description);
-        let mut alike = words.names().filter_map(|word| by_word.get(word));
+        let names = Name::all_of(&purchase.description);
+        let mut alike = names.iter().filter_map(|name| by_name.get(name));
         alike.any(|cleared| cleared.range(near.clone()).next().is_some())
     }
 
@@ -219,6 +231,9 @@ pub(super) struct Worked<'a> {
     pub(super) preview: Preview,
     /// In file order.
     to_add: Vec<ToAdd<'a>>,
+    /// The records that the lines already there stand for, each with the purchase that holds it,
+    /// in id order: a merge may move a line to an equal purchase and leave every count as it was.
+    stand_for: BTreeMap<SourceRecordId, TransactionId>,
     /// The card that is proposed when nobody chose one.
     preselected: Option<AccountId>,
     /// For a new card, those that take statements in the file's currency already: if there is
@@ -260,6 +275,7 @@ struct Plan<'a> {
     lines: &'a [u8; 32],
     destination: Destination,
     cards: &'a [AccountId],
+    stand_for: &'a BTreeMap<SourceRecordId, TransactionId>,
     to_add: &'a [ToAdd<'a>],
 }
 
@@ -319,11 +335,14 @@ impl<'a> Worked<'a> {
         let others = others.ok_or(SyncError::Conflict(CROWDED_ELSEWHERE))?;
 
         let held = by_print(&records);
-        let standing = if stood_for.is_empty() {
-            Standing::by(records_for(&lines, &held))
+        let stood_for: Vec<&StatementRecord> = if stood_for.is_empty() {
+            records_for(&lines, &held)
         } else {
-            Standing::by(stood_for.iter().map(|line| &line.record))
+            stood_for.iter().map(|line| &line.record).collect()
         };
+        let stand_for = stood_for.iter().map(|one| (one.id, one.transaction));
+        let stand_for = stand_for.collect();
+        let standing = Standing::by(stood_for);
         let missing = listing.missing(&held)?;
         let new: Vec<&Line> = missing.iter().map(|(line, _)| *line).collect();
         let statement = listing.statement;
@@ -376,6 +395,7 @@ impl<'a> Worked<'a> {
                 elsewhere: elsewhere(others, &lines),
             },
             to_add,
+            stand_for,
             preselected: tx.latest_statement_account(currency).await?,
             cards: match id {
                 Some(_) => Vec::new(),
@@ -396,6 +416,7 @@ impl<'a> Worked<'a> {
                 Destination::Proposed(self.preselected)
             },
             cards: &self.cards,
+            stand_for: &self.stand_for,
             to_add: &self.to_add,
         })?)
     }
