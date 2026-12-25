@@ -546,6 +546,43 @@ impl World {
     }
 }
 
+/// Two entered by hand of which neither holds a bank's record are merged only while coffer asks
+/// about them, and only by a token that says what it discards, having read both.
+#[tokio::test]
+async fn two_entered_by_hand_are_merged_only_while_asked_about() {
+    let Narrow {
+        world, token, seen, ..
+    } = hidden().await;
+    let kept: TransactionId = world.entry(seen, -2_500).await.parse().unwrap();
+    let duplicate: TransactionId = world.entry(seen, -2_500).await.parse().unwrap();
+    let full = world.token_with(TokenAreas::Everything).await;
+    for (whose, token) in [("review", &token), ("everything", &full)] {
+        let (status, _) = world.discard(token, kept, duplicate).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{whose}: unasked");
+    }
+    world.flag_duplicate(duplicate, kept).await;
+
+    let uri = format!("/api/v1/transactions/{kept}/merge");
+    let read = world.discarding(&token, kept, duplicate).await;
+    let mut unread = read.clone();
+    unread.as_object_mut().unwrap().remove("expected_revision");
+    let mut unsaid = read.clone();
+    unsaid["discard_duplicate_state"] = json!(false);
+    for (case, body, refused) in [
+        ("unread", unread, StatusCode::UNPROCESSABLE_ENTITY),
+        ("unsaid", unsaid, StatusCode::CONFLICT),
+    ] {
+        let (status, _) = world.call(Method::POST, &uri, &token, Some(body)).await;
+        assert_eq!(status, refused, "{case}");
+    }
+    let (status, merged) = world.call(Method::POST, &uri, &token, Some(read)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(merged["id"], s(kept));
+    assert_eq!(merged["flags"], json!([]), "still asked");
+    let audited = world.audited("transaction.merged", duplicate).await;
+    assert!(audited.contains("moved"), "the log keeps what was typed");
+}
+
 /// Each part of the one kept holds its own link: a goal on one says nothing of the others, and
 /// a link that is there already takes no second part.
 #[tokio::test]

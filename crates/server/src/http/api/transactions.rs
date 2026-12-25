@@ -563,8 +563,9 @@ pub(super) async fn batch(
                    is kept whichever is named as the target, so read `id` in the answer. It keeps \
                    the member's work and shows what the bank says from then on. If both were, this \
                    transaction is kept, and the duplicate is deleted only with \
-                   `discard_duplicate_state`. Two that hold no \
-                   bank's record can't be merged. `unmergeTransaction` takes a bank's record out \
+                   `discard_duplicate_state`. Two of origin `manual` are merged only while one \
+                   lists the other in `duplicate_candidates`, and are a 422 otherwise: delete one \
+                   instead. `unmergeTransaction` takes a bank's record out \
                    again, into a new transaction. Nothing brings back what was discarded, a \
                    duplicate entered by hand included: it is entered again from the audit log. \
                    This transaction keeps its notes, splits, review, assignee and \

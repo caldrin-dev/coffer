@@ -576,6 +576,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   and both revisions: without them a person, like a token, gets a 422.
   If both were entered by hand, the one you name as the target is kept, and the other is deleted only with
   `discard_duplicate_state`. An un-merge takes out bank records alone, so what was typed can't come back.
+  Two of `origin` `manual` are merged only while one lists the other in `duplicate_candidates` (422 otherwise,
+  with `everything` too): a member deletes one instead.
   Two that each hold a posted record of one connection are two purchases and are refused (422), unless its
   bank never listed the two side by side. A bank can leave out a **posted record and list the purchase under
   a new id**: the new transaction is flagged with the earlier one, and both count until it is answered. Merge
@@ -591,6 +593,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   `id` in the answer. It keeps the
   member's work and follows the bank from then on. If the bank's one holds work too, only a merge into the
   one entered by hand, with `discard_duplicate_state`, can discard it: the other way round is always a 409.
+  If the bank's one was asked about with another purchase entered by hand, that question stays, now about the two
+  that were entered: read `duplicate_candidates` in the answer, and ask the member if they entered one purchase twice.
   Un-merge the bank's record, or unbind the account, and the one kept is as it was entered. The bank's record
   then has a new transaction, without the work the merge discarded. If the bank takes the
   record back instead, it stays as the bank last showed it, flagged `source_removed`, for the next record to
@@ -604,7 +608,7 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   dismissal that went through is a 200 that changes nothing. The answer is remembered: no sync asks about the pair again, unless a
   provider takes back a record of one of the two or gives it a new id, which may ask once more. Another
   transaction can still be flagged with either: if one was entered by hand, each is asked about at once with
-  the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair, with `everything`.
+  the next nearest of the amount, so read `flags` and `duplicate_candidates` in the answer. You can still merge a dismissed pair, with `everything`, unless both are of `origin` `manual`.
   Dismissals from before coffer remembered them may be asked about once more.
 - `POST /api/v1/transactions/{transaction_id}/unmerge` (`write`) moves one
   source record back into a transaction of its own. It restores what the bank reported, never what a person

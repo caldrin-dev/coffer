@@ -1,6 +1,6 @@
 //! Resolving possible duplicates (spec §6.2, §8.4): merging two
-//! transactions of one account, of which one at least holds a provider's
-//! record, un-merging a source record into a transaction of its own, and
+//! transactions of one account, of which one at least was imported or which
+//! coffer asks about, un-merging a source record into a transaction of its own, and
 //! dismissing a `PossibleDuplicate` flag. Each needs `Write` on every
 //! account involved and is audited, attributed to the member and the agent
 //! token they act through.
@@ -32,7 +32,8 @@
 //! possible duplicate now, and discards only at both revisions it read.
 //! - The duplicate's candidacies move to the target: its own candidates
 //!   become the target's, and transactions listing it list the target
-//!   instead, unless someone said that one isn't the target.
+//!   instead, unless someone said that one isn't the target. That both were
+//!   entered by hand is no such answer.
 //!
 //! Stale candidate pairs are forgotten after a merge; see
 //! [`crate::canonical`]. Dismissing a pair and un-merging one are remembered
@@ -76,8 +77,8 @@ use crate::sync::{SyncError, apply};
 
 const MERGE_SELF: &str = "a transaction cannot be merged with itself";
 const MERGE_ACROSS_ACCOUNTS: &str = "only transactions of the same account can be merged";
-const MERGE_NOT_IMPORTED: &str =
-    "neither transaction holds a bank's record: delete the one entered twice by hand";
+const MERGE_NOT_IMPORTED: &str = "neither transaction holds a bank's record, and coffer doesn't ask whether the two are one: \
+     delete the one entered twice by hand";
 /// A merge the wrong way round, where discarding the duplicate's own work would not do.
 pub(crate) const MERGE_INTO_ENTERED: &str = "the transaction entered by hand is the one kept, and the other has work of its own that \
      would be lost: merge into the one entered by hand, with discard_duplicate_state to discard \
@@ -196,6 +197,9 @@ fn merged_away(
     if let Some(notes) = &duplicate.notes {
         changes = changes.unset("notes", notes.as_str());
     }
+    if let Some(memo) = &duplicate.memo {
+        changes = changes.unset("memo", memo.as_str());
+    }
     if duplicate.payee_edited {
         changes = changes.unset("payee", duplicate.payee.as_ref().map(Payee::as_str));
     }
@@ -250,25 +254,21 @@ async fn delete_into(
     let mut answered = tx.told_apart_from(target.id).await?;
     let asking = tx.listed_as_candidate(target.id).await?;
     let listing = tx.listed_as_candidate(duplicate.id).await?;
-    let mut never = answered.clone();
-    if target.entered_by_hand {
-        // It is asked about with what a bank reports, never with another one entered by hand.
-        let others = duplicate.duplicate_candidates.iter().chain(&listing);
-        let others: Vec<TransactionId> = others.copied().collect();
-        let others = tx.shown_now(target.account, &others).await?.into_iter();
-        let entered = others.filter(|(origin, _)| *origin == TransactionOrigin::Manual);
-        never.extend(entered.map(|(_, one)| one.transaction));
-    }
+    // Only what someone answered ends a question here. Two entered by hand are asked about no other
+    // way, but the bank's side of a question about the one may be the other's by now.
     let listers: Vec<(TransactionId, bool)> = listing
         .into_iter()
         .filter(|lister| *lister != target.id)
-        .map(|lister| (lister, asking.contains(&lister) || never.contains(&lister)))
+        .map(|lister| {
+            let only_loses = asking.contains(&lister) || answered.contains(&lister);
+            (lister, only_loses)
+        })
         .collect();
     let inherited: Vec<TransactionId> = duplicate
         .duplicate_candidates
         .iter()
         .copied()
-        .filter(|candidate| *candidate != target.id && !never.contains(candidate))
+        .filter(|candidate| *candidate != target.id && !answered.contains(candidate))
         .collect();
     for source in &duplicate.sources {
         attach_source(tx, now, by, source.id, target.id).await?;
@@ -396,8 +396,8 @@ impl Ledger {
     /// either account; [`LedgerError::BeyondArea`] for a token without `everything` when
     /// neither lists the other as a possible duplicate; [`LedgerError::Invalid`] when such a
     /// token discards without both revisions, for the same transaction
-    /// twice, transactions of different accounts, two manual ones, or two
-    /// that each hold a posted record of the same connection (distinct
+    /// twice, transactions of different accounts, two manual ones of which neither lists the
+    /// other as a possible duplicate, or two that each hold a posted record of the same connection (distinct
     /// purchases), unless its bank never listed the two side by side, or
     /// someone was asked about them and it didn't list both in one answer since;
     /// [`LedgerError::Conflict`] (`merge_conflict`) when the duplicate has
@@ -448,12 +448,14 @@ impl Ledger {
         if target.account != duplicate.account {
             return Err(LedgerError::Invalid(MERGE_ACROSS_ACCOUNTS));
         }
-        let manual = TransactionOrigin::Manual;
-        if target.origin == manual && duplicate.origin == manual {
-            return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
-        }
         let flagged = target.duplicate_candidates.contains(&duplicate.id)
             || duplicate.duplicate_candidates.contains(&target.id);
+        // Of two without a bank's record a merge deletes one, as a person can. Coffer asks about
+        // such a pair only after a merge, and then it has to be answerable.
+        let manual = TransactionOrigin::Manual;
+        if target.origin == manual && duplicate.origin == manual && !flagged {
+            return Err(LedgerError::Invalid(MERGE_NOT_IMPORTED));
+        }
         // The area answers the questions coffer asks, as they stand under this lock. Merging any
         // other pair removes a purchase nobody doubted.
         if authorize_account(actor, &access, target.account, AccountLevel::Write).is_err() {
@@ -533,6 +535,9 @@ impl Ledger {
         let held = duplicate.sources.first().or(target.sources.first());
         if let Some(source) = held {
             look_again(&mut tx, now, source, told, &looked_at).await?;
+        } else {
+            let by = apply::sync_actor();
+            ask_about_entered(&mut tx, now, &by, target.account, &looked_at, &[]).await?;
         }
         let record = tx.get_transaction(target.id).await?;
         let view = view_in_tx(&mut tx, &access, &record).await?;

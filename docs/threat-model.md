@@ -580,14 +580,15 @@
       out carries `noopener noreferrer`. The page names other purchases with the same number, only of accounts the reader
       reads, and no API answer or revision tells of them.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
-      origin, day, amount and description and each of those values, and `transaction.merge`, under
+      origin, day, amount, description and memo and each of those values, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts
       the values back: someone enters them again from the log. No page shows the log: it is read
       through `GET /api/v1/audit`.
     - *How it is undone.* `unmerge_transaction` takes one bank record out into a new transaction,
       with a new id and none of the discarded work. A duplicate that held no bank record, one
       entered by hand or one whose bank took its record back, can't be un-merged: it is entered
-      again by hand from the log.
+      again by hand from the log. Of two entered by hand without a bank record, the area merges one away only
+      while coffer asks about the two, which it does only after a merge left that question.
     - *Un-merge, dismiss and link.* `unmerge_transaction` takes apart any transaction that holds two
       bank records, whoever merged them, a sync included, so one purchase counts twice until a person
       or `everything` merges the two again. `dismiss_duplicate` can leave one counted twice too, with

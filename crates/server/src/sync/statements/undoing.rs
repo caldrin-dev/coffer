@@ -221,8 +221,7 @@ impl Undoing {
         let apart: Vec<(TransactionId, Vec<TransactionId>)> = apart.collect();
         tx.keep_each_apart(import.account, &apart).await?;
         for one in self.those(Outcome::Returned) {
-            let (changes, asked_with) =
-                return_to_person(tx, &actor.into(), one, &[], without(one), &by).await?;
+            let changes = return_to_person(tx, one, &[], without(one), &by).await?;
             let entry = AuditEntry {
                 actor: actor.into(),
                 action: "transaction.returned_to_person".to_owned(),
@@ -232,7 +231,6 @@ impl Undoing {
             };
             tx.append_audit(now, &entry).await?;
             looked_at.push(one.id);
-            looked_at.extend(asked_with);
         }
         looked_at.retain(|one| !deleted.contains(one));
         drop_proven_by_moved(tx, now, &self.moved).await?;

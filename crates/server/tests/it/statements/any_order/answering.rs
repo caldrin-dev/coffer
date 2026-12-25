@@ -8,7 +8,7 @@ use coffer_store::TransactionRecord;
 
 use super::bank::{Chance, Purchases, Says, recorded, says, showing};
 use super::questions::{pair, questions};
-use super::{MERGED_THOUGH_LISTED, Refused, Story, asked_about, done_to, number};
+use super::{MERGED_THOUGH_LISTED, Refused, Story, asked_about, done_to, itself, number};
 
 impl Story<'_> {
     /// Whether two of `all` are one purchase, as far as the person can tell: what the one said
@@ -16,6 +16,9 @@ impl Story<'_> {
     fn is_one(&self, card: usize, all: &Purchases, one: TransactionId, two: TransactionId) -> bool {
         let its = &self.cards[card];
         let (one, two) = (&all[&one], &all[&two]);
+        if one.sources.is_empty() && two.sources.is_empty() {
+            return self.entered[&one.id] == self.entered[&two.id];
+        }
         for (entry, line) in [(one, two), (two, one)] {
             if entry.sources.is_empty() {
                 let meant = &its.bank[self.entered[&entry.id]];
@@ -120,6 +123,9 @@ impl Story<'_> {
             Ok(()) => return true,
             Err(Refused::Worked) => {
                 assert!(both, "two that are one can't be merged");
+                if one.sources.is_empty() && other.sources.is_empty() {
+                    self.give_up(card, one, other).await;
+                }
                 return true;
             }
             Err(Refused::Apart) if both => return true,
@@ -177,6 +183,23 @@ impl Story<'_> {
             );
         }
         true
+    }
+
+    /// Both were entered by hand and hold no line: the person keeps `kept`, and agrees to lose what
+    /// they typed of `gone`.
+    async fn give_up(&mut self, card: usize, kept: &TransactionRecord, gone: &TransactionRecord) {
+        let before = self.watch(card).await;
+        let ledger = &self.world.server.ledger;
+        let merged = ledger.merge(&self.world.alice, kept.id, gone.id, true);
+        assert!(merged.await.unwrap().id == kept.id, "the other is kept");
+        let now = self.world.one(kept.id).await;
+        assert!(itself(&now) == itself(kept), "the one kept changed");
+        self.notes.remove(&gone.id);
+        self.entered.remove(&gone.id);
+        self.typed.remove(&gone.id);
+        self.noted.merged(card, &before, kept.id, gone.id);
+        self.watch(card).await;
+        self.happened.merged += 1;
     }
 
     /// Merges the two, whichever way loses nothing, and checks that it ends no other question:
