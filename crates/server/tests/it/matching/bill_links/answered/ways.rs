@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use coffer_domain::bills::BillSaid;
 use coffer_domain::plan::SettlementKind;
 use coffer_store::SettlementRecord;
 
@@ -574,14 +575,48 @@ impl Household {
                 .iter()
                 .find(|bill| bill["due_on"] == json!(on.to_string()))?;
             let state = bill["state"].as_str().unwrap();
+            let payments = bill["payments"].as_array().unwrap().iter();
             let given = Given {
-                is_owed: one.answer.said == coffer_domain::bills::BillSaid::StillOwed,
+                said: one.answer.said,
                 is_closed: ["paid", "skipped"].contains(&state),
-                has_payments: bill["payments"] != json!([]),
+                payments: payments
+                    .map(|paid| json!([paid["transaction"], paid["minor_units"]]).to_string())
+                    .collect(),
             };
             Some((on.first_of_month(), given))
         });
         answers.collect()
+    }
+
+    /// The same after a turn of the member's own. Of the payments of a bill, those there were as
+    /// she said "that was all of it" are hers, and none that an agent linked since.
+    async fn given_by_her(
+        &self,
+        one: &Move,
+        before: &BTreeMap<Date, Given>,
+    ) -> BTreeMap<Date, Given> {
+        let mut now = self.given().await;
+        let said_now: Date = [NOVEMBER, DECEMBER][one.on].parse().unwrap();
+        for (month, bill) in &mut now {
+            if one.kind == 3 && *month == said_now.first_of_month() {
+                continue;
+            }
+            let had = before.get(month);
+            let had = had.filter(|had| had.said == BillSaid::PaidInFull);
+            let is_hers = |paid: &String| had.is_some_and(|had| had.payments.contains(paid));
+            bill.payments.retain(is_hers);
+        }
+        now
+    }
+
+    /// Whether the settlement of the month and all that is said of its bills are a member's.
+    async fn is_whole_a_members(&self, month: Date) -> bool {
+        let settled = self.rent.settlements().await.into_iter();
+        let mut settled = settled.filter(|one| one.month.first_day() == month);
+        let is_settled = settled.next().is_some_and(|one| one.agent.is_none());
+        let answers = self.rent.stored().await.answers.into_iter();
+        let mut answers = answers.filter(|one| one.answer.bill.on.first_of_month() == month);
+        is_settled && answers.all(|one| one.by.agent.is_none())
     }
 
     async fn is_paused(&self) -> bool {
@@ -591,21 +626,29 @@ impl Household {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Given {
-    is_owed: bool,
+    said: BillSaid,
     is_closed: bool,
-    has_payments: bool,
+    /// Each payment with what it pays of the bill.
+    payments: Vec<String>,
 }
 
 impl Given {
-    /// What a member closed is closed, and what they said is owed is held until payments pay it.
-    /// While the item is paused it has no bills, which frees nothing that was held.
-    fn stands_as(self, now: Option<&Self>, is_paused: bool) -> bool {
+    /// What a member closed is closed, by the same payments if they said that those were all of it,
+    /// and what they said is owed is held until payments pay it. While the item is paused it has no
+    /// bills, which frees nothing that was held.
+    fn stands_as(&self, now: Option<&Self>, is_paused: bool) -> bool {
+        let is_owed = self.said == BillSaid::StillOwed;
         match now {
-            None => is_paused && (self.is_closed || !self.is_owed),
-            Some(now) if self.is_owed => self.is_closed || !now.is_closed || now.has_payments,
-            Some(now) => now.is_closed || !self.is_closed,
+            None => is_paused && (self.is_closed || !is_owed),
+            Some(now) if is_owed => self.is_closed || !now.is_closed || !now.payments.is_empty(),
+            Some(now) => {
+                let mut payments = self.payments.iter();
+                let are_there = payments.all(|paid| now.payments.contains(paid));
+                (now.is_closed || !self.is_closed)
+                    && (are_there || self.said != BillSaid::PaidInFull)
+            }
         }
     }
 }
@@ -630,18 +673,21 @@ async fn members_words_stand(turns: Vec<Move>) {
         if one.kind == 20 && done.is_ok() {
             return;
         }
+        if !one.by_agent {
+            if matches!(one.kind, 8 | 9) && done.is_ok() {
+                let month: Date = [NOVEMBER, DECEMBER][one.on].parse().unwrap();
+                let is_hers = home.is_whole_a_members(month.first_of_month()).await;
+                assert!(is_hers, "a month a member settled isn't whole theirs");
+            }
+            given = home.given_by_her(one, &given).await;
+            continue;
+        }
         let now = home.given().await;
         let is_paused = home.is_paused().await;
-        if one.by_agent {
-            for (month, was) in &given {
-                let is_as_it_was = Given::stands_as(*was, now.get(month), is_paused);
-                assert!(is_as_it_was, "a bill isn't as the member left it");
-            }
+        for (month, was) in &given {
+            let is_as_it_was = was.stands_as(now.get(month), is_paused);
+            assert!(is_as_it_was, "a bill isn't as the member left it");
         }
-        if !is_paused || !one.by_agent {
-            given.clear();
-        }
-        given.extend(now);
     }
 }
 
