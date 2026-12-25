@@ -135,6 +135,7 @@ async fn documented_answers(household: &Household) -> BTreeMap<&'static str, Vec
     let mut cases = cases(household);
     cases.extend(covers::cover_cases(household).await);
     cases.extend(pairs::pair_cases(household).await);
+    cases.extend(super::bills::bill_cases(household).await);
     cases
         .iter()
         .map(|case| {
@@ -289,6 +290,10 @@ async fn a_read_token_is_shown_no_tool_that_writes_and_each_tool_says_which_it_i
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
         .collect();
     let all = [
+        "answer_bills",
+        "undo_bill_answer",
+        "set_buyer",
+        "set_account_holders",
         "create_category",
         "create_category_group",
         "create_cover",

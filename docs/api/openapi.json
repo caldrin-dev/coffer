@@ -2386,6 +2386,20 @@
             }
           },
           {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`full` answers all of each bill, and `compact` what saying what became of it needs, about half as long: `left_out` says what is missing and how to get it.",
+              "default": "full",
+              "enum": [
+                "full",
+                "compact"
+              ]
+            }
+          },
+          {
             "name": "If-None-Match",
             "in": "header",
             "description": "Only for the phone app: the `ETag` of the answer it kept. While it holds, the answer is a `304` without a body. Ignored from an agent token.",
@@ -2409,7 +2423,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillPage"
+                  "$ref": "#/components/schemas/ViewedBillPage"
                 }
               }
             }
@@ -20046,6 +20060,260 @@
           }
         }
       },
+      "CompactBill": {
+        "type": "object",
+        "description": "A bill without what is false, `null`, 0 or empty.",
+        "required": [
+          "item",
+          "due_on",
+          "state",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What the plan says of its month, or what a paid bill was paid at."
+          },
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillAnswerView",
+                "description": "The last word on it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approximate": {
+            "type": "boolean",
+            "description": "Its amount is only about what will be paid, so that one payment pays it whole."
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Money is held for what is left."
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId",
+            "description": "The planned item. `plan_items` has its name and `revision`."
+          },
+          "left": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What is left to pay."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "may_be_paid_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillCandidates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paid": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "What its payments paid. It may be more than `amount`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactBillPaidBy"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/BillStatus"
+          }
+        }
+      },
+      "CompactBillPage": {
+        "type": "object",
+        "description": "A page of bills, each without what is false, `null`, 0 or empty.",
+        "required": [
+          "view",
+          "left_out",
+          "items",
+          "plan_items",
+          "next"
+        ],
+        "properties": {
+          "closed_by_agents": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClosedByAgents",
+                "description": "The bills that an agent's word closed in the last 30 days beyond what was paid. Only on the\nfirst page."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactBill"
+            },
+            "description": "By planned item, and then by date. It can be empty before the last page."
+          },
+          "items_by_agents": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemsByAgents",
+                "description": "The items that an agent said in the last 30 days ended, or are paid where coffer can't see.\nOnly on the first page."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "left_out": {
+            "type": "string",
+            "description": "What isn't here, and how to get it."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page; `null` on the last."
+          },
+          "plan_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactBilledItem"
+            },
+            "description": "The planned items of the page's bills, and in their place those with no bill to list."
+          },
+          "view": {
+            "type": "string",
+            "description": "Always `compact`.",
+            "enum": [
+              "compact"
+            ]
+          }
+        }
+      },
+      "CompactBillPaidBy": {
+        "type": "object",
+        "description": "A payment that counts for a bill.",
+        "required": [
+          "transaction",
+          "posted_on",
+          "minor_units",
+          "basis"
+        ],
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/LinkBasis",
+            "description": "`member` or `agent` when one of them linked it, else why coffer did."
+          },
+          "minor_units": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How much of the bill it paid, in minor units of the bill's currency."
+          },
+          "posted_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionId"
+          }
+        }
+      },
+      "CompactBilledItem": {
+        "type": "object",
+        "description": "A planned item with bills, without what is false, `null` or empty.",
+        "required": [
+          "item",
+          "name",
+          "revision"
+        ],
+        "properties": {
+          "ended": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemEnded",
+                "description": "The day it ended on: it has no bill from that day on."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item": {
+            "$ref": "#/components/schemas/PlannedItemId"
+          },
+          "links_not_counted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IdleLinks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matching_failed": {
+            "type": "boolean",
+            "description": "coffer couldn't match its payments, or hasn't yet. It tries again by itself."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` when something stored of the item can't be read."
+          },
+          "paid_outside": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemPaidOutside",
+                "description": "From when it is paid where coffer can't see."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "A paused item owes nothing, so it has no bills."
+          },
+          "refused_payments": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefusedPayments"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "description": "The same value as in the full view, to send with what is said of its bills."
+          }
+        }
+      },
       "CompactTransaction": {
         "type": "object",
         "description": "A transaction without what filing it doesn't need. A field that is false, `null` or empty\non the transaction isn't there, but for `splits`.",
@@ -29250,6 +29518,17 @@
           }
         ],
         "description": "The transaction an un-merge made for the record."
+      },
+      "ViewedBillPage": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/BillPage"
+          },
+          {
+            "$ref": "#/components/schemas/CompactBillPage"
+          }
+        ],
+        "description": "The answer in the `view` asked for: full, or compact."
       },
       "ViewedTransactionList": {
         "anyOf": [

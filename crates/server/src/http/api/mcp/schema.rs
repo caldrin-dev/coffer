@@ -232,7 +232,8 @@ pub(super) fn shorter(tool: &str, input: JsonObject) -> JsonObject {
 pub(super) fn wrong_words(tools: Vec<(&str, JsonObject)>) -> Vec<String> {
     let written_out = |(tool, input)| (tool, shorter::written_out(input));
     let schemas: Vec<_> = tools.into_iter().map(written_out).collect();
-    worded::wrong_rows(words::WORDS, &schemas)
+    let rows: Vec<_> = words::words().copied().collect();
+    worded::wrong_rows(&rows, &schemas)
 }
 
 /// `schema` as a schema of its own: an object at its root, as MCP asks, with what it

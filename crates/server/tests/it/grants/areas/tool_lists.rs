@@ -83,6 +83,8 @@ async fn household() -> Household {
         "get_buckets",
         "get_needs_a_look",
         "list_covers",
+        "list_bills",
+        "list_buyers",
         "get_cash_projection",
         "get_future",
         "get_net_worth",
@@ -284,6 +286,8 @@ async fn only_an_accounts_own_changes_are_shown_without_an_account_to_change() {
             "remove_account_balance",
             "review_transactions",
             "set_account_balance",
+            "set_account_holders",
+            "set_buyer",
             "unmerge_transaction",
         ];
         assert_eq!(in_vain, of_one_account, "{reach:?} {scope:?}");
