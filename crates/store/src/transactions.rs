@@ -41,7 +41,7 @@ macro_rules! columns {
          EXISTS (SELECT 1 FROM bill_payments l WHERE l.transaction_id = transactions.id \
          AND l.made_by_member IS NOT NULL) OR EXISTS (SELECT 1 FROM bill_refusals r \
          WHERE r.transaction_id = transactions.id) AS said_of_bills, \
-         (SELECT MAX(o.set_by_agent IS NULL) FROM transaction_orders o \
+         (SELECT MAX(o.decided_by_agent IS NULL) FROM transaction_orders o \
          WHERE o.transaction_id = transactions.id) AS orders_by_person"
     };
 }
@@ -90,6 +90,8 @@ pub struct TransactionRecord {
     pub said_of_bills: BillsWord,
     /// Who decided its orders, if it has a list: a person's may be empty.
     pub orders: Option<SetBy>,
+    /// That list, read in the same moment.
+    pub order_list: Option<orders::StoredOrders>,
     pub posted_on: Date,
     pub transacted_on: Option<Date>,
     pub pending: bool,
@@ -370,8 +372,10 @@ fn push_filter(query: &mut QueryBuilder<Sqlite>, filter: &TransactionFilter) {
         query.push(" ESCAPE '\\' OR payee LIKE ");
         query.push_bind(pattern.clone());
         query.push(" ESCAPE '\\' OR notes LIKE ");
-        query.push_bind(pattern);
-        query.push(" ESCAPE '\\')");
+        query.push_bind(pattern.clone());
+        query.push(" ESCAPE '\\'");
+        orders::push_or_order_like(query, pattern);
+        query.push(")");
     }
 }
 
@@ -505,6 +509,7 @@ pub(crate) fn transaction_from_row(row: &SqliteRow) -> Result<TransactionRecord,
             },
         )?,
         flags,
+        order_list: None,
         splits: Vec::new(),
         sources: Vec::new(),
         duplicate_candidates: Vec::new(),
@@ -582,7 +587,16 @@ pub(crate) async fn attach_children(
     let mut sources = sources_by_transaction(conn, &ids).await?;
     let mut candidates = candidates_by_transaction(conn, &ids).await?;
     let mut links = sides_by_transaction(conn, &ids).await?;
+    // Few have a list, so a page without any asks for none.
+    let listed = records.iter().filter(|record| record.orders.is_some());
+    let listed: Vec<TransactionId> = listed.map(|record| record.id).collect();
+    let mut lists = if listed.is_empty() {
+        HashMap::new()
+    } else {
+        orders::lists(conn, &listed).await?
+    };
     for record in records {
+        record.order_list = lists.remove(&record.id);
         record.splits = splits.remove(&record.id).unwrap_or_default();
         record.sources = sources.remove(&record.id).unwrap_or_default();
         record.duplicate_candidates = candidates.remove(&record.id).unwrap_or_default();

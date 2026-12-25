@@ -15,6 +15,8 @@ use coffer_store::{AccountRecord, NewConnection, ProviderAccountRecord, Provider
 use jiff::civil::date;
 use serde_json::json;
 
+use crate::orders::{PATH, X, Y, Z, give, list, of, person};
+
 use super::{
     LIST, World, account, assert_redirect, assert_refused, detail, member, signed_in, world,
 };
@@ -218,6 +220,86 @@ async fn a_possible_duplicate_is_merged_and_its_record_moved_back_out() {
     );
 }
 
+/// The first form of `page`, which keeps the one the page is of and deletes `duplicate`, with its
+/// box ticked.
+fn discarding(page: &str, duplicate: &str) -> [(&'static str, String); 4] {
+    let shown = |name: &'static str| {
+        let field = format!("name=\"{name}\" value=\"");
+        let (_, rest) = page.split_once(&field).unwrap();
+        (name, rest.split_once('"').unwrap().0.to_owned())
+    };
+    [
+        ("duplicate", duplicate.to_owned()),
+        ("discard", "yes".to_owned()),
+        shown("expected_revision"),
+        shown("expected_duplicate_revision"),
+    ]
+}
+
+fn borrowed<'a>(form: &'a [(&'static str, String); 4]) -> [(&'static str, &'a str); 4] {
+    form.each_ref().map(|(name, value)| (*name, value.as_str()))
+}
+
+/// Ticking the box gives up a person's orders, so the page shows both lists beside it, as text
+/// alone: an address coffer didn't check is no link.
+#[tokio::test]
+async fn the_orders_a_merge_may_discard_are_on_the_page() {
+    let mut world = world().await;
+    let (pending, posted) = flagged_pair(&mut world).await;
+    let none = world.page(&detail(posted)).await.body;
+    assert!(!none.contains("Orders of"), "neither has any");
+    let by = person(world.alice.member);
+    give(&world.server, posted, &[], by).await;
+    give(&world.server, pending, &[Y, PATH], by).await;
+    let page = world.page(&detail(posted)).await.body;
+    assert!(page.contains("Orders of this one: a person said it has none"));
+    let theirs = format!("Orders of that one: {Y}, {PATH}, given by a person");
+    assert!(page.contains(&theirs));
+    assert!(!page.contains(&format!("href=\"{PATH}")), "a link");
+}
+
+/// The form sends back the versions the page showed, so ticking the box gives up what the person
+/// saw and nothing said since.
+#[tokio::test]
+async fn a_persons_orders_are_discarded_only_as_the_page_showed_them() {
+    let mut world = world().await;
+    let (pending, posted) = flagged_pair(&mut world).await;
+    let by = person(world.alice.member);
+    give(&world.server, posted, &[X], by).await;
+    give(&world.server, pending, &[Y], by).await;
+    let duplicate = pending.to_string();
+    let path = format!("{}/merge", detail(posted));
+    // A page of before the upgrade sent neither, and one alone says nothing of the other.
+    for unread in [&[][..], &[("expected_revision", "of-before")]] {
+        let mut form = vec![("duplicate", duplicate.as_str()), ("discard", "yes")];
+        form.extend_from_slice(unread);
+        let reply = world.post(&path, &form).await;
+        assert_refused(
+            &reply,
+            StatusCode::CONFLICT,
+            "doesn't say what it showed of the two",
+            "expected_duplicate_revision",
+        );
+        assert_eq!(list(&world.server, pending).await, of("person", &[Y]));
+    }
+    for case in ["changed since", "as shown"] {
+        let page = world.page(&detail(posted)).await.body;
+        let form = discarding(&page, &duplicate);
+        if case == "changed since" {
+            give(&world.server, pending, &[Z], by).await;
+        }
+        let reply = world.post(&path, &borrowed(&form)).await;
+        if case == "changed since" {
+            assert_eq!(reply.status, StatusCode::CONFLICT);
+            assert!(reply.body.contains("changed since this page was opened"));
+            assert_eq!(list(&world.server, pending).await, of("person", &[Z]));
+        } else {
+            assert_redirect(&reply, &detail(posted));
+            assert_eq!(list(&world.server, posted).await, of("person", &[X]));
+        }
+    }
+}
+
 /// One entered by hand is the one kept: deleting it is refused in words that say what works,
 /// box ticked or not, and doing that works.
 #[tokio::test]
@@ -257,11 +339,10 @@ async fn deleting_the_one_entered_by_hand_says_to_keep_it() {
 
     let theirs = entered.to_string();
     let path = format!("{}/merge", detail(imported));
-    for form in [
-        vec![("duplicate", theirs.as_str())],
-        vec![("duplicate", theirs.as_str()), ("discard", "yes")],
-    ] {
-        let reply = world.post(&path, &form).await;
+    let page = world.page(&detail(imported)).await.body;
+    let ticked = discarding(&page, &theirs);
+    for form in [&[("duplicate", theirs.as_str())][..], &borrowed(&ticked)] {
+        let reply = world.post(&path, form).await;
         assert_refused(
             &reply,
             StatusCode::CONFLICT,
@@ -271,9 +352,11 @@ async fn deleting_the_one_entered_by_hand_says_to_keep_it() {
     }
 
     let other = imported.to_string();
-    let form = [("duplicate", other.as_str()), ("discard", "yes")];
+    // The other form of the same page.
+    let (_, page) = page.split_once("Keep this one, delete that one").unwrap();
+    let form = discarding(page, &other);
     let reply = world
-        .post(&format!("{}/merge", detail(entered)), &form)
+        .post(&format!("{}/merge", detail(entered)), &borrowed(&form))
         .await;
     assert_redirect(&reply, &detail(entered));
 }
@@ -427,12 +510,9 @@ async fn merging_one_that_holds_something_needs_the_box_ticked() {
     );
     world.read(pending).await;
 
-    let reply = world
-        .post(
-            &path,
-            &[("duplicate", &pending.to_string()), ("discard", "yes")],
-        )
-        .await;
+    let page = world.page(&detail(posted)).await.body;
+    let form = discarding(&page, &pending.to_string());
+    let reply = world.post(&path, &borrowed(&form)).await;
     assert_redirect(&reply, &detail(posted));
     world
         .api(

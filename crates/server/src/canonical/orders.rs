@@ -1,5 +1,5 @@
 //! What becomes of the orders of purchases when these merge, or when a bank record leaves one for
-//! another (order links design §2). A change here is audited beside what caused it, with an order
+//! another (order links design §2), and how the audit log says a list changed. A change here is audited beside what caused it, with an order
 //! as a token reads it: of an unchecked address, its site alone.
 
 use std::collections::HashSet;
@@ -119,28 +119,51 @@ impl MergedOrders {
         tx: &mut StoreTx,
         (kept, gone): (TransactionId, TransactionId),
         noted: [Option<SourceRecordId>; 2],
-        mut changes: AuditChanges,
+        changes: AuditChanges,
     ) -> Result<AuditChanges, StoreError> {
         let Some(merged) = self.merged else {
             return Ok(changes);
         };
         tx.carry_orders(kept, gone, &merged.went, noted).await?;
-        let said = |list: Option<&StoredOrders>| {
-            (
-                list.and_then(|list| texts(&list.entries)),
-                list.map(decided_by),
-            )
-        };
-        let (before, before_by) = said(self.kept.as_ref());
-        let (after, after_by) = said(merged.list.as_ref());
-        if before != after {
-            changes = changes.change("orders", before, after);
-        }
-        if before_by != after_by {
-            changes = changes.change("orders_by", before_by, after_by);
-        }
-        Ok(changes)
+        Ok(list_changed(
+            self.kept.as_ref(),
+            merged.list.as_ref(),
+            changes,
+        ))
     }
+
+    /// Whether the merge gives up what a person said of the one gone's orders for what a person
+    /// said of the one kept's: only a list a person agreed to discard.
+    pub(crate) fn discards_a_persons(&self) -> bool {
+        let persons = |list: &&StoredOrders| list.set_by == SetBy::Person;
+        let kept = self.kept.as_ref().filter(persons);
+        let gone = self.gone.as_ref().filter(persons);
+        kept.zip(gone)
+            .is_some_and(|(kept, gone)| kept.orders() != gone.orders())
+    }
+}
+
+/// Records in `changes` what a purchase's list was and became, and whose, where they differ.
+pub(crate) fn list_changed(
+    before: Option<&StoredOrders>,
+    after: Option<&StoredOrders>,
+    mut changes: AuditChanges,
+) -> AuditChanges {
+    let said = |list: Option<&StoredOrders>| {
+        (
+            list.and_then(|list| texts(&list.entries)),
+            list.map(decided_by),
+        )
+    };
+    let (before, before_by) = said(before);
+    let (after, after_by) = said(after);
+    if before != after {
+        changes = changes.change("orders", before, after);
+    }
+    if before_by != after_by {
+        changes = changes.change("orders_by", before_by, after_by);
+    }
+    changes
 }
 
 /// Puts `source` in `transaction`, and with it the orders that came with it: the one way a record
@@ -167,8 +190,15 @@ pub(crate) async fn attach_source(
             let stayed = of_source.set("orders", texts(&moved.orders.entries));
             record_audit(tx, now, by, "transaction.orders_stayed", moved.from, stayed).await?;
         }
-        MoveEnd::Followed { came, went } => {
-            let left = unset(&moved.orders, of_source.clone()).set("to", transaction);
+        MoveEnd::Followed {
+            came,
+            went,
+            went_behind,
+        } => {
+            let mut left = unset(&moved.orders, of_source.clone()).set("to", transaction);
+            if let Some(went) = texts(went_behind) {
+                left = left.unset("orders_dropped", went);
+            }
             record_audit(tx, now, by, "transaction.orders_left", moved.from, left).await?;
             let mut there = of_source.set("from", moved.from);
             if let Some(came) = came {

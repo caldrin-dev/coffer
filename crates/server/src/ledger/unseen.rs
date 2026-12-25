@@ -8,22 +8,73 @@
 //! it: see [`keep_unseen_links`], and [`carry_unseen_links`] for a merge.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use coffer_domain::audit::AuditChanges;
+use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, PlannedItemId, TransactionId};
 use coffer_domain::policy::{AccountAccess, AccountLevel, plan_item_visible};
 use coffer_domain::transactions::{CategoryKind, SplitInput};
-use coffer_store::{StoreTx, TransactionRecord};
+use coffer_store::{StoreTx, StoredOrders, TransactionRecord};
 
-use super::transactions::{TransactionView, check_goals, current_splits, splits_value};
+use super::transactions::{
+    AttributionView, OrderView, TransactionView, check_goals, current_splits, orders_as_read,
+    splits_value,
+};
 use super::transfer_links::check_splits_on_leg;
 use super::{Ledger, LedgerError};
+use crate::auth::{AccessResolver, AuthError};
 
-/// What `access` may see of what some transactions name in other accounts.
+/// The ledger's way to an actor's access: [`AccessResolver`]'s, with whether a person reads.
+pub(super) struct Readers(pub(super) Arc<AccessResolver>);
+
+/// An actor's access, and whether they are a person: a token isn't served all that a person is
+/// of what it may read.
+pub(super) struct Reader {
+    access: AccountAccess,
+    is_person: bool,
+}
+
+impl Readers {
+    /// As [`AccessResolver::resolve`].
+    pub(super) fn resolve(
+        &self,
+        actor: &Actor,
+    ) -> impl Future<Output = Result<Reader, AuthError>> + Send + use<> {
+        let is_person = actor.is_person();
+        let access = self.0.resolve(actor);
+        async move {
+            let access = access.await?;
+            Ok(Reader { access, is_person })
+        }
+    }
+
+    /// As [`AccessResolver::current`].
+    pub(super) async fn current(
+        &self,
+        actor: &Actor,
+        now: jiff::Timestamp,
+    ) -> Result<Actor, AuthError> {
+        self.0.current(actor, now).await
+    }
+}
+
+impl std::ops::Deref for Reader {
+    type Target = AccountAccess;
+
+    fn deref(&self) -> &AccountAccess {
+        &self.access
+    }
+}
+
+/// What a reader may see of some transactions: of what they name in other accounts, and of their
+/// orders.
 pub(super) struct Seen<'a> {
-    access: &'a AccountAccess,
+    access: &'a Reader,
     /// `None` when it sees every account, so there is nothing to leave out.
     named: Option<Named>,
+    /// The lists of those that have one, as they were when the transactions were read.
+    orders: HashMap<TransactionId, &'a StoredOrders>,
 }
 
 /// Where the transactions and goals named are. One in neither is hidden, which fails closed.
@@ -32,7 +83,17 @@ struct Named {
     hints: HashMap<PlannedItemId, Option<AccountId>>,
 }
 
-impl Seen<'_> {
+impl<'a> Seen<'a> {
+    fn new(access: &'a Reader, named: Option<Named>, records: &'a [TransactionRecord]) -> Self {
+        let lists = records.iter();
+        let lists = lists.filter_map(|one| Some((one.id, one.order_list.as_ref()?)));
+        Self {
+            access,
+            named,
+            orders: lists.collect(),
+        }
+    }
+
     /// Whether it may see `transaction`, a duplicate candidate or the other leg of a link.
     pub(super) fn transaction(&self, transaction: TransactionId) -> bool {
         self.named.as_ref().is_none_or(|named| {
@@ -49,13 +110,22 @@ impl Seen<'_> {
             .as_ref()
             .is_none_or(|named| goal_visible(self.access, &named.hints, goal))
     }
+
+    /// The orders of `transaction` as it reads them, and who decided them last.
+    pub(super) fn orders(
+        &self,
+        transaction: TransactionId,
+    ) -> (Vec<OrderView>, Option<AttributionView>) {
+        let list = self.orders.get(&transaction).copied();
+        orders_as_read(list, self.access.is_person)
+    }
 }
 
 impl Ledger {
     /// `records` as `access` reads them, in their order.
     pub(super) async fn views(
         &self,
-        access: &AccountAccess,
+        access: &Reader,
         records: &[TransactionRecord],
     ) -> Result<Vec<TransactionView>, LedgerError> {
         let seen = self.seen(access, records).await?;
@@ -66,7 +136,7 @@ impl Ledger {
     /// `record` as `access` reads it.
     pub(super) async fn view(
         &self,
-        access: &AccountAccess,
+        access: &Reader,
         record: &TransactionRecord,
     ) -> Result<TransactionView, LedgerError> {
         let seen = self.seen(access, std::slice::from_ref(record)).await?;
@@ -75,8 +145,8 @@ impl Ledger {
 
     async fn seen<'a>(
         &self,
-        access: &'a AccountAccess,
-        records: &[TransactionRecord],
+        access: &'a Reader,
+        records: &'a [TransactionRecord],
     ) -> Result<Seen<'a>, LedgerError> {
         let named = if access.sees_every_account(AccountLevel::Transactions) {
             None
@@ -90,14 +160,14 @@ impl Ledger {
                     .await?,
             })
         };
-        Ok(Seen { access, named })
+        Ok(Seen::new(access, named, records))
     }
 }
 
 async fn seen_in_tx<'a>(
     tx: &mut StoreTx,
-    access: &'a AccountAccess,
-    records: &[TransactionRecord],
+    access: &'a Reader,
+    records: &'a [TransactionRecord],
 ) -> Result<Seen<'a>, LedgerError> {
     let named = if access.sees_every_account(AccountLevel::Transactions) {
         None
@@ -107,14 +177,14 @@ async fn seen_in_tx<'a>(
             hints: tx.hints_of_planned_items(&goals_of(records)).await?,
         })
     };
-    Ok(Seen { access, named })
+    Ok(Seen::new(access, named, records))
 }
 
 /// `records` as `access` reads them, in their order, inside `tx`, so a write fails before its
 /// commit if they cannot be read.
 pub(super) async fn views_in_tx(
     tx: &mut StoreTx,
-    access: &AccountAccess,
+    access: &Reader,
     records: &[TransactionRecord],
 ) -> Result<Vec<TransactionView>, LedgerError> {
     let seen = seen_in_tx(tx, access, records).await?;
@@ -125,7 +195,7 @@ pub(super) async fn views_in_tx(
 /// `record` as `access` reads it, inside `tx`: see [`views_in_tx`].
 pub(super) async fn view_in_tx(
     tx: &mut StoreTx,
-    access: &AccountAccess,
+    access: &Reader,
     record: &TransactionRecord,
 ) -> Result<TransactionView, LedgerError> {
     let seen = seen_in_tx(tx, access, std::slice::from_ref(record)).await?;

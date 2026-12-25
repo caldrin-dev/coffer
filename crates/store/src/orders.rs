@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use coffer_domain::ids::{SourceRecordId, TransactionId};
 use coffer_domain::orders::{Entry, EntryMark, MAX_ORDERS, Merged, Order, OrderList, SetBy, merge};
 use jiff::Timestamp;
-use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::convert::{corrupt, int, parsed, parsed_opt, text_opt, time};
 use crate::{SaidBy, StoreError, StoreTx};
@@ -18,7 +18,7 @@ use crate::{SaidBy, StoreError, StoreTx};
 macro_rules! columns {
     () => {
         "o.id, o.transaction_id, o.order_text, o.set_by_member, o.set_by_agent, o.set_at, \
-         o.source_id, o.mark"
+         o.decided_by_member, o.decided_by_agent, o.decided_at, o.source_id, o.mark"
     };
 }
 
@@ -26,16 +26,21 @@ macro_rules! columns {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRow {
     id: i64,
+    /// Who gave this order, and when.
     pub by: SaidBy,
     pub at: Timestamp,
+    /// Who last decided the list it is in, taking another order out of it included, and when. It
+    /// stays with the order, so that one that follows its record takes that decision along.
+    pub decided_by: SaidBy,
+    pub decided_at: Timestamp,
     /// The bank record it came with.
     pub source: Option<SourceRecordId>,
     /// `Some` exactly for an unchecked address.
     pub mark: Option<EntryMark>,
 }
 
-/// One purchase's list. It is a person's if any row is, as a row of a token's beside them only
-/// repeats what the person said.
+/// One purchase's list. It is a person's if one decided on any row, as a row of a token's beside
+/// them only repeats what the person said.
 pub type StoredOrders = OrderList<OrderRow>;
 
 /// The orders that came with a record, which just left a purchase for another.
@@ -52,9 +57,11 @@ pub struct OrdersMoved {
 pub enum MoveEnd {
     /// They are the record's new purchase's, but for those a person's list there refused. `came`
     /// are the rows that purchase got, if any, and `went` those that lost, of either.
+    /// `went_behind` are those that lost in the purchase it left, to a person's list there.
     Followed {
         came: Option<StoredOrders>,
         went: Vec<Entry<OrderRow>>,
+        went_behind: Vec<Entry<OrderRow>>,
     },
     /// They can't stand beside those of the record's new purchase, so they stay where they were,
     /// for good.
@@ -101,6 +108,11 @@ fn from_row(row: &SqliteRow) -> Result<Entry<OrderRow>, StoreError> {
                 agent: parsed_opt(row, "set_by_agent")?,
             },
             at: time(row, "set_at")?,
+            decided_by: SaidBy {
+                member: parsed(row, "decided_by_member")?,
+                agent: parsed_opt(row, "decided_by_agent")?,
+            },
+            decided_at: time(row, "decided_at")?,
             source: parsed_opt(row, "source_id")?,
             mark,
         },
@@ -108,14 +120,42 @@ fn from_row(row: &SqliteRow) -> Result<Entry<OrderRow>, StoreError> {
 }
 
 fn list_of(entries: Vec<Entry<OrderRow>>) -> StoredOrders {
-    let person = entries.iter().any(|entry| entry.row.by.agent.is_none());
+    let mut rows = entries.iter().map(|entry| &entry.row);
+    let person = rows.any(|row| row.decided_by.agent.is_none());
     OrderList {
         set_by: if person { SetBy::Person } else { SetBy::Token },
         entries,
     }
 }
 
-async fn lists(
+/// The rows that lose in `part`, some of the rows of a list. An agent's row stands beside a
+/// person's only while one of a person's holds the same order, which may be in the other part. So
+/// what people decided here and what agents did are merged again, which refuses neither.
+fn outranked(part: &[Entry<OrderRow>]) -> Vec<Entry<OrderRow>> {
+    let (persons, agents) = part
+        .iter()
+        .cloned()
+        .partition(|entry| entry.row.decided_by.agent.is_none());
+    let persons = OrderList {
+        set_by: SetBy::Person,
+        entries: persons,
+    };
+    let agents = OrderList {
+        set_by: SetBy::Token,
+        entries: agents,
+    };
+    let merged = merge(Some(persons), Some(agents), SetBy::Token, false);
+    merged.map_or_else(|_| Vec::new(), |merged| merged.went)
+}
+
+/// `entries` without the rows that `went`.
+fn without(mut entries: Vec<Entry<OrderRow>>, went: &[Entry<OrderRow>]) -> Vec<Entry<OrderRow>> {
+    entries.retain(|entry| went.iter().all(|lost| lost.row.id != entry.row.id));
+    entries
+}
+
+/// The lists of those of `ids` that have one, as [`StoreTx::orders_of`].
+pub(crate) async fn lists(
     conn: &mut SqliteConnection,
     ids: &[TransactionId],
 ) -> Result<HashMap<TransactionId, StoredOrders>, StoreError> {
@@ -137,6 +177,22 @@ async fn lists(
     }
     let lists = entries.into_iter();
     Ok(lists.map(|(id, entries)| (id, list_of(entries))).collect())
+}
+
+/// Appends ` OR <the transaction has an order whose site or number holds `pattern`>` to `query`.
+/// Of an unchecked address it looks at the site alone: a search that found its path would let a
+/// token read it piece by piece.
+pub(crate) fn push_or_order_like(query: &mut QueryBuilder<Sqlite>, pattern: String) {
+    query
+        .push(
+            " OR EXISTS (SELECT 1 FROM transaction_orders o \
+             WHERE o.transaction_id = transactions.id \
+             AND CASE WHEN o.order_text LIKE 'https://%' \
+             THEN substr(o.order_text, 9, instr(substr(o.order_text, 9), '/') - 1) \
+             ELSE o.order_text END LIKE ",
+        )
+        .push_bind(pattern)
+        .push(" ESCAPE '\\')");
 }
 
 impl StoreTx {
@@ -187,6 +243,18 @@ impl StoreTx {
         };
         let (kept, gone): (Vec<_>, Vec<_>) = had.iter().partition(|entry| stays(entry));
         self.forget_orders(&gone).await?;
+        // Who leaves an order decides on it as well.
+        sqlx::query(
+            "UPDATE transaction_orders SET decided_by_member = ?, decided_by_agent = ?, \
+             decided_at = ? WHERE transaction_id = ?",
+        )
+        .bind(by.member.to_string())
+        .bind(by.agent.map(|agent| agent.to_string()))
+        .bind(at.as_millisecond())
+        .bind(transaction.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         let kept: HashSet<Option<&Order>> = kept.iter().map(|entry| entry.order.as_ref()).collect();
         let mut new: Vec<Option<&Order>> = orders.into_iter().map(Some).collect();
         if new.is_empty() && is_person {
@@ -197,8 +265,9 @@ impl StoreTx {
             let mark = was.and_then(|entry| entry.row.mark);
             sqlx::query(
                 "INSERT INTO transaction_orders (transaction_id, order_text, set_by_member, \
-                 set_by_agent, set_at, mark) \
-                 VALUES (?, ?, ?, ?, ?, CASE WHEN ? THEN coalesce(?, randomblob(6)) END)",
+                 set_by_agent, set_at, decided_by_member, decided_by_agent, decided_at, mark) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?3, ?4, ?5, \
+                 CASE WHEN ?6 THEN coalesce(?7, randomblob(6)) END)",
             )
             .bind(transaction.to_string())
             .bind(order.map(Order::stored_text))
@@ -290,6 +359,9 @@ impl StoreTx {
     /// Takes the orders that came with `source`, now in `to`, from the purchase it left to that
     /// one. There they stand beside its own as a merge has it, which never discards what a person
     /// said. What a merge would refuse stays where it is and forgets the record.
+    ///
+    /// Parting a list can leave an agent's order beside a person's who never decided it. Such an
+    /// order goes, from the rows that move and from those left behind.
     pub(crate) async fn take_orders_along(
         &mut self,
         source: SourceRecordId,
@@ -312,15 +384,25 @@ impl StoreTx {
         // A record is in one purchase at a time, or left one, and its orders are in that one.
         let from = parsed(first, "transaction_id")?;
         let orders = list_of(rows.iter().map(from_row).collect::<Result<_, _>>()?);
-        let own = self.orders_of(&[to]).await?.remove(&to);
-        let (end, place) = match merge(own, Some(orders.clone()), SetBy::Token, false) {
-            Ok(Merged { went, .. }) => {
-                self.forget_orders(&went.iter().collect::<Vec<_>>()).await?;
-                let mut came = orders.entries.clone();
-                came.retain(|entry| went.iter().all(|lost| lost.row.id != entry.row.id));
+        let mut lists = self.orders_of(&[from, to]).await?;
+        let behind = lists.remove(&from).map_or_else(Vec::new, |had| had.entries);
+        let behind = without(behind, &orders.entries);
+        let outranked_here = outranked(&orders.entries);
+        let moving = list_of(without(orders.entries.clone(), &outranked_here));
+        let (end, place) = match merge(lists.remove(&to), Some(moving), SetBy::Token, false) {
+            Ok(Merged { mut went, .. }) => {
+                went.extend(outranked_here);
+                let went_behind = outranked(&behind);
+                let gone: Vec<_> = went.iter().chain(&went_behind).collect();
+                self.forget_orders(&gone).await?;
+                let came = without(orders.entries.clone(), &went);
                 let came = (!came.is_empty()).then(|| list_of(came));
                 (
-                    MoveEnd::Followed { came, went },
+                    MoveEnd::Followed {
+                        came,
+                        went,
+                        went_behind,
+                    },
                     "UPDATE transaction_orders SET transaction_id = ?2 WHERE source_id = ?1",
                 )
             }
