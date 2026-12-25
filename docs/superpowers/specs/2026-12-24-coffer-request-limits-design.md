@@ -239,8 +239,8 @@ waits, and strangers can't create one. Durations use `tokio`'s clock, not the ho
 5. **Classes.** The argument, the lint and the census test, with no change in behaviour. *Accepted when* a route without
    a class doesn't compile, and one missing from the table fails the test.
 6. **Places.** §3 and §6, with their refusals. The layer that takes the entry checks the credential once and hands the
-   actor on, as `/mcp` does today. Security review. *Accepted when* 64 reports from one token leave another's `getMe`
-   under a limit set from step 3's numbers; a second write waits behind one that waits 14 s for the lock, and both are
+   actor on, as `/mcp` does today. Security review. *Accepted when*, while 64 reports from one token are held, another's
+   `getMe` and a report of its own are answered (what is held says it, not a clock); a second write waits behind one that waits 14 s for the lock, and both are
    done; every permit comes back after the client leaves, an abort, a panic and a time limit, but **not before** provider
    work or a rule run has ended; the baseline of step 3 still passes with nothing refused.
 7. **CofferKit,** the Swift library, follows §5. *Accepted when* it sends a `not_started` write again, and never one

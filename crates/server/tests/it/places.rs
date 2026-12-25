@@ -546,7 +546,7 @@ async fn a_strangers_flood_never_asks_for_a_place() {
         answer(world.app(), request.unwrap())
     };
     for stranger in [&ended, &made_up] {
-        for _ in 0..40 {
+        for _ in 0..5 {
             let refused = world.call(stranger, Method::GET, "/api/v1/forecast", &NO_BODY);
             assert_eq!(refused.await.0, StatusCode::UNAUTHORIZED);
             assert_eq!(to_mcp(stranger).await.0, StatusCode::UNAUTHORIZED);

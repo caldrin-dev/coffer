@@ -1551,9 +1551,9 @@ When a change fails, `outcome` says what became of it:
 No answer at all counts as `unknown`. `not_started` comes with `rate_limited`
 (429: this token already has 32 requests in progress, of which 8 run and the others wait),
 `request_timeout` (408: the
-request's body took too long to arrive), `sync_rate_limited` (429), the `busy` (503) of a change to
-a connection, or of a rule's run or its undoing, that got no place in time, and a tool refused because too many are running. Every other 5xx of
-a change is `unknown`, and so is any tool that ran out of time, one that only reads included: send
+request's body took too long to arrive), `sync_rate_limited` (429), and the `busy` (503) of a request
+or a tool that found no place to run in within 25 seconds, or none for the change of a connection or
+a rule's run or its undoing. Every other 5xx of a change is `unknown`, and so is any tool that ran out of time, one that only reads included: send
 that one again. A rule's run or its undoing that is refused or failed after it had changed something
 says `unknown` whatever its status, a 401, 403 or 404 included. `not_started` is about the change you
 asked for: coffer may still have recorded that your token was used.
