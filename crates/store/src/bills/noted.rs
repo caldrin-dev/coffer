@@ -161,7 +161,8 @@ impl StoreTx {
 
     /// Takes off the note everything the matching looked at, but for the payments dated after
     /// `day` and what it fails for: `failing` holds the ids of those items and payments, as they
-    /// are stored. All of that waits.
+    /// are stored. All of that waits, and so does the payment of a link that is left out because it
+    /// is dated after `day`, whether or not anything noted it.
     ///
     /// # Errors
     ///
@@ -189,6 +190,18 @@ impl StoreTx {
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
+        // The day comes with no write that would note them. It may be to come again, by another zone.
+        sqlx::query(
+            "INSERT INTO bills_to_match (transaction_id, waits) \
+             SELECT DISTINCT t.id, 1 FROM bill_payments AS link \
+             JOIN transactions AS t ON t.id = link.transaction_id \
+             WHERE link.left_out = 1 AND t.posted_on > ? \
+             ON CONFLICT (transaction_id) DO NOTHING",
+        )
+        .bind(day.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         Ok(())
     }
 

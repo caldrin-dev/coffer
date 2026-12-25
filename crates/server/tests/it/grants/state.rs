@@ -4,6 +4,7 @@
 
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::household_state::HouseholdState;
+use coffer_server::http::router;
 use coffer_server::places::{Limits, Needs};
 use coffer_server::testkit::SoftAuthenticator;
 use coffer_server::testkit::phone::{APP_VERIFIER, app_code};
@@ -49,11 +50,11 @@ pub(super) async fn ask(
     headers: &[(&str, &str)],
     body: Option<&Value>,
 ) -> Asked {
-    ask_of(world.server.app_state(), method, uri, by, headers, body).await
+    ask_of(world.server.app(), method, uri, by, headers, body).await
 }
 
 async fn ask_of(
-    state: coffer_server::http::AppState,
+    app: axum::Router,
     method: Method,
     uri: &str,
     by: &str,
@@ -72,7 +73,7 @@ async fn ask_of(
     }
     let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
     let request = request.body(body).unwrap();
-    let answer = router(state).oneshot(request).await.unwrap();
+    let answer = app.oneshot(request).await.unwrap();
     let (status, headers) = (answer.status(), answer.headers().clone());
     let bytes = answer.into_body().collect().await.unwrap().to_bytes();
     Asked {
@@ -427,7 +428,7 @@ async fn a_restart_moves_the_state() {
         world.server.config.default_timezone.clone(),
     ));
     let sent = [("if-none-match", before.as_str())];
-    let answer = ask_of(restarted, Method::GET, CHANGES, &phone, &sent, None).await;
+    let answer = ask_of(router(restarted), Method::GET, CHANGES, &phone, &sent, None).await;
     assert_eq!(answer.status, StatusCode::OK);
     let state = answer.json()["state"].as_str().unwrap().to_owned();
     assert_eq!(answer.tag(), Some(format!("W/\"{state}\"").as_str()));
