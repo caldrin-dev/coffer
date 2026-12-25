@@ -2,7 +2,7 @@
 //! can't see, and that it costs now what a payment paid. The end and the amount go through the one
 //! way a plan changes, [`change_in`], and nothing here ever changes what was paid or settled.
 
-use coffer_domain::bills::{Bill, BillId};
+use coffer_domain::bills::{Bill, BillId, BillSaid};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::money::Money;
@@ -14,7 +14,8 @@ use coffer_store::{BillItemAnswer, BillItemSaid, PlannedItemRecord, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use super::refused::a_few;
+use super::outcome::is_closed_by_payments;
+use super::refused::{a_few, paid_for_less};
 use super::written::Written;
 use super::{BillAnswersInput, BillPaidByInput, NO_BILL, conflict};
 use crate::bills::PlanBefore;
@@ -31,8 +32,21 @@ const ONE_DATE: &str = "a one-off has one bill, so it doesn't end: say `skipped`
 const CHANGED_SINCE: &str = "somebody changed the item's schedule since it was said to have ended, \
      so its end isn't put back over that: change its `schedule` with `updatePlannedItem`";
 
+const TOO_FAR: &str = "`becomes_planned` can't be said of a bill after next month: a new amount \
+     counts from this month or the next, and would change the bills in between, of which nothing \
+     was said. Send the payment without it, and change the item's `amount` with \
+     `updatePlannedItem` if those bills cost that too, or else once the bill's month is the next";
+
 fn told(why: String) -> LedgerError {
     LedgerError::BillConflict(ProblemCode::Conflict, why)
+}
+
+fn is_settled(months: &[CalendarMonth]) -> LedgerError {
+    let months = a_few(months.iter());
+    told(format!(
+        "the item is settled for {months}, and this would change that: take the settlement back \
+         first, or say it of a later day"
+    ))
 }
 
 /// Writes what is said of one item, after what the same request says of its payments and bills.
@@ -102,14 +116,14 @@ impl OfItem<'_> {
             at: self.now,
         };
         self.tx.put_bill_item_answer(&one).await?;
-        self.written.answers_before.extend(had.map(text));
+        self.written.answers_before.extend(had.map(text_before));
         self.written.answers_after.push(text(&one));
         Ok(())
     }
 
     async fn delete(&mut self, had: &BillItemAnswer) -> Result<(), LedgerError> {
         self.tx.delete_bill_item_answer(self.item, had.said).await?;
-        self.written.answers_before.push(text(had));
+        self.written.answers_before.push(text_before(had));
         Ok(())
     }
 
@@ -122,12 +136,7 @@ impl OfItem<'_> {
             return Ok(changed);
         }
         let months = changed.ended.iter().map(|one| one.month);
-        let months: Vec<CalendarMonth> = months.collect();
-        let months = a_few(months.iter());
-        Err(told(format!(
-            "the item is settled for {months}, and this would end that: take the settlement back \
-             first, or say it of a later day"
-        )))
+        Err(is_settled(&months.collect::<Vec<_>>()))
     }
 
     /// Makes what a payment paid of a bill the planned amount, from the bill's month on, and from
@@ -142,10 +151,19 @@ impl OfItem<'_> {
         };
         let of_bill = CalendarMonth::of(one.due_on).map_err(|_| LedgerError::Invalid(NO_BILL))?;
         let mut month = of_bill.max(self.month);
+        let is_paid = is_closed_by_payments(bill, self.said(one.due_on));
         let item = self.billed(month).await?;
+        if !is_paid && !self.speaker().is_member() {
+            return Err(paid_for_less(one.due_on));
+        }
         // A one-off has one amount for every month.
         if item.schedule.item_type() == PlanItemType::OneOff {
             month = self.month;
+        } else if month > self.month.next() {
+            if item.values_in(month).amount == amount {
+                return Ok(false);
+            }
+            return Err(LedgerError::Invalid(TOO_FAR));
         }
         let changed = self.change(PlannedItemPatch {
             amount: Some(amount),
@@ -179,7 +197,15 @@ impl OfItem<'_> {
         validate_as_of(from).map_err(invalid)?;
         self.billed(self.month).await?;
         let records = self.tx.bill_records_of_item(self.item).await?;
-        let is_closed = |on| self.bill(on).is_some_and(|bill| !is_open(bill));
+        // An agent can take its own word back, so only payments and a member's close a bill here.
+        let is_closed = |on| {
+            let mut answers = records.answers.iter();
+            let is_a_members =
+                answers.any(|one| one.answer.bill.on == on && one.by.agent.is_none());
+            self.bill(on).is_some_and(|bill| {
+                is_closed_by_payments(bill, None) || is_a_members && !is_open(bill)
+            })
+        };
         speaker.take_away(members_open_bill(&records, from, is_closed))?;
         self.put(BillItemSaid::PaidOutside, from, had.as_ref())
             .await?;
@@ -233,10 +259,9 @@ impl OfItem<'_> {
         let had_end_on = stands.as_ref().map_or(end_on, |one| one.had_end_on);
         // It says when the item ended, and never that it went on for longer than was planned.
         let end = had_end_on.map_or(day_before, |had| had.min(day_before));
-        if stands.is_none() && end_on == Some(end) {
-            return Ok(false);
-        }
-        let before = PlanBefore::read(self.tx, self.item, self.today, self.month).await?;
+        // Its bills from here on are gone, or come back where an earlier end was said before.
+        let first = stands.as_ref().map_or(on, |one| on.min(one.said.from));
+        let before = self.keep_settled_months(first).await?;
         let paid = before.paid_since(on);
         let changed = self.change(ending(last, Some(end), from)).await;
         match changed {
@@ -254,6 +279,7 @@ impl OfItem<'_> {
                  `not_paid_by` the payments that aren't this item's"
             )));
         }
+        self.keep_settled_months(first).await?;
         let said = BillItemSaid::Ended {
             had_end_on,
             schedule_changed: false,
@@ -271,8 +297,35 @@ impl OfItem<'_> {
         let item = self.tx.get_planned_item(self.item, self.month).await?;
         let (last, from) = self.last_schedule(&item);
         self.change(ending(last, had_end_on, from)).await?;
+        self.keep_settled_months(had.from).await?;
         self.delete(had).await?;
         Ok(true)
+    }
+
+    /// Refuses an end that takes away or gives back bills of a month that was settled: those from
+    /// `day` on, as the plan is now. A change of plan only looks at the months from this one on, and
+    /// this one can be about a day long past.
+    async fn keep_settled_months(&mut self, day: Date) -> Result<PlanBefore, LedgerError> {
+        let bills = PlanBefore::read(self.tx, self.item, self.today, self.month).await?;
+        let settled = self.tx.settlements_of_item(self.item).await?;
+        let months = bills.with_bills_since(day, settled.iter().map(|one| one.month));
+        for one in settled.iter().filter(|one| months.contains(&one.month)) {
+            self.speaker()
+                .stand_above(one.by(), About::Month(one.month))?;
+        }
+        if months.is_empty() {
+            Ok(bills)
+        } else {
+            Err(is_settled(&months))
+        }
+    }
+
+    /// What was said of the bill of `on`, by whomever.
+    fn said(&self, on: Date) -> Option<BillSaid> {
+        let item = self.item;
+        let mut answers = self.stored.answers().map(|one| one.answer);
+        let said = answers.find(|one| one.bill == BillId { item, on });
+        said.map(|one| one.said)
     }
 
     /// The schedule that says when the item ends, and the month to change it from: the one that
@@ -319,4 +372,9 @@ fn ending(mut schedule: PlanSchedule, end: Option<Date>, month: CalendarMonth) -
 
 fn text(one: &BillItemAnswer) -> String {
     format!("{} {}", one.said.as_str(), one.from)
+}
+
+/// Of what is replaced or taken back, whose it was: the entry itself only says who does that.
+fn text_before(one: &BillItemAnswer) -> String {
+    super::written::by_whom(text(one), one.by)
 }

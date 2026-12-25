@@ -2,9 +2,13 @@
 //! it is paid where coffer can't see (bill matching design §6).
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
+use std::iter;
 
-use coffer_domain::ids::PlannedItemId;
-use coffer_store::{BillItemAnswer, BillItemSaid};
+use coffer_domain::ids::{CategoryId, PlannedItemId};
+use coffer_domain::money::Money;
+use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending};
+use coffer_store::{BillItemAnswer, BillItemSaid, PlannedItemRecord};
 use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -59,7 +63,7 @@ pub struct ItemByAgent {
 pub struct ItemsByAgents {
     /// As many as a page may have bills, the latest said first.
     pub shown: Vec<ItemByAgent>,
-    /// How many others there are.
+    /// How many others there are. Ask for one `item`, or with a higher `limit`, to see more.
     pub others: usize,
 }
 
@@ -77,6 +81,55 @@ impl ItemsByAgents {
         Self {
             others: cut(&mut shown, filter.limit()),
             shown,
+        }
+    }
+}
+
+/// What a month asks of an item: its amount, what kind of item it is, and its category.
+type Terms = (Money, PlanDirection, Option<PlanSpending>, CategoryId);
+
+/// The plan of an item as its revision covers it, as somebody who says something of its bills goes
+/// by it: what it asks from this month on, each change that waits included, the schedule there is,
+/// the one that waits, and the end that taking back "it ended" would give it. A new name, note or
+/// tier changes none of it.
+#[derive(Serialize)]
+pub(super) struct PlanAsRead {
+    terms: Vec<(Option<CalendarMonth>, Terms)>,
+    schedule: PlanSchedule,
+    waiting: Option<PlanSchedule>,
+    had_end_on: Option<Option<Date>>,
+}
+
+impl PlanAsRead {
+    /// As `item` is in `month`, this one.
+    pub(super) fn of(
+        item: &PlannedItemRecord,
+        said: &[BillItemAnswer],
+        month: CalendarMonth,
+    ) -> Self {
+        let terms = |month| {
+            let values = item.values_in(month);
+            (
+                values.amount,
+                values.direction,
+                values.spending,
+                values.category,
+            )
+        };
+        let rows = item.versions.rows().iter();
+        let later = rows
+            .map(|row| row.effective_from)
+            .filter(|from| *from > month);
+        let later: BTreeSet<CalendarMonth> = later.collect();
+        let later = later.into_iter().map(|from| (Some(from), terms(from)));
+        Self {
+            terms: iter::once((None, terms(month))).chain(later).collect(),
+            schedule: item.schedule,
+            waiting: item.schedules.pending_after(month),
+            had_end_on: said.iter().find_map(|one| match one.said {
+                BillItemSaid::Ended { had_end_on, .. } => Some(had_end_on),
+                BillItemSaid::PaidOutside => None,
+            }),
         }
     }
 }

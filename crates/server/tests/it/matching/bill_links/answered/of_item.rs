@@ -2,6 +2,9 @@
 //! where coffer can't see, and what a payment paid is what it costs now (bill matching design §6).
 //! The rent is due every week from 5 November here, and today is 15 November.
 
+mod amounts;
+mod ends;
+
 use super::*;
 use coffer_domain::plan::SettlementKind;
 
@@ -77,6 +80,18 @@ impl Rent {
         read(self, "/api/v1/bills").await["items_by_agents"].clone()
     }
 
+    /// What the forecast holds for the rent in each month it reaches: three months from today.
+    async fn held_by_month(&self) -> Value {
+        let forecast = read(self, "/api/v1/forecast").await;
+        let months = forecast["months"].as_array().unwrap().iter();
+        let held = months.map(|one| {
+            let outflows = &one["lines"][0]["outflows"]["minor_units"];
+            assert!(outflows.is_i64(), "the forecast has no number");
+            json!([one["month"], outflows])
+        });
+        held.collect()
+    }
+
     fn days_go_by(&self, days: i64) {
         let passed = jiff::SignedDuration::from_hours(24 * days);
         self.world.server.clock.advance(passed);
@@ -87,9 +102,19 @@ impl Rent {
 /// days, with who said it.
 #[tokio::test]
 async fn an_agent_says_once_that_an_item_ended_and_can_take_it_back() {
-    let rent = Rent::weekly().await;
-    let before = rent.shown().await["bills"].clone();
-    let forecast = rent.forecast().await;
+    // The other is never said to have ended.
+    let (rent, other) = (Rent::weekly().await, Rent::weekly().await);
+    let mut until_june = weekly();
+    until_june["end_on"] = json!("2027-06-30");
+    for one in [&rent, &other] {
+        one.change(&json!({"schedule": until_june})).await;
+    }
+    let by_month = |held: [i64; 4]| {
+        let months = ["2026-11", "2026-12", "2027-01", "2027-02"];
+        json!(months.iter().zip(held).collect::<Vec<_>>())
+    };
+    let held = rent.held_by_month().await;
+    assert_eq!(held, by_month([4_000, 5_000, 4_000, 2_000]));
 
     let (status, said) = rent.agent_tells(ended(SECOND)).await;
 
@@ -101,7 +126,8 @@ async fn an_agent_says_once_that_an_item_ended_and_can_take_it_back() {
     assert!(item["ended"]["said_by"]["agent"].is_string());
     let plan = rent.plan().await;
     assert_eq!(plan["schedule"]["end_on"], "2026-11-11", "as the plan says");
-    assert_ne!(rent.forecast().await, forecast, "the forecast reads it");
+    let held = rent.held_by_month().await;
+    assert_eq!(held, by_month([1_000, 0, 0, 0]), "the first is still owed");
     let listed = rent.items_by_agents().await;
     assert_eq!(listed["shown"][0]["said"], "ended");
     assert_eq!(listed["shown"][0]["from"], SECOND);
@@ -115,16 +141,24 @@ async fn an_agent_says_once_that_an_item_ended_and_can_take_it_back() {
     rent.days_go_by(2);
     let none = json!({"shown": [], "others": 0});
     assert_eq!(rent.items_by_agents().await, none);
-    rent.days_go_by(-31);
+    // It is 16 December, and November's bills come back too.
+    other.days_go_by(31);
     let (status, back) = rent.agent_tells(ended(Value::Null)).await;
     assert_eq!(status, 200);
-    assert_eq!(rent.shown().await["bills"], before);
+    assert_eq!(rent.plan().await["schedule"], until_june);
+    let days = rent.due_days().await;
+    assert_eq!(days, other.due_days().await);
+    assert_eq!(
+        days[..5],
+        [FIRST, SECOND, THIRD, "2026-11-26", "2026-12-03"]
+    );
     assert_eq!(back["plan_item"]["ended"], Value::Null);
     assert_eq!(
         back["bills"][0]["due_on"], SECOND,
         "it says which came back"
     );
-    assert_eq!(rent.forecast().await, forecast);
+    assert_eq!(rent.held_by_month().await, other.held_by_month().await);
+    assert_eq!(rent.forecast().await, other.forecast().await);
 
     let taken_back = rent.everything().await;
     for nothing in [ended(Value::Null), outside(Value::Null)] {
@@ -367,7 +401,16 @@ async fn what_a_payment_paid_becomes_the_planned_amount() {
         let last = versions.as_array().unwrap().last().unwrap().clone();
         assert_eq!(last["amount"]["minor_units"], 1_120, "{from}");
         assert_eq!(last["from"], from);
-        assert_ne!(rent.forecast().await, forecast, "{from}: it reads it");
+        let surplus = |of: &Value| of[1]["minor_units"].as_i64().unwrap();
+        let less = surplus(&forecast) - surplus(&rent.forecast().await);
+        // The forecast finds a payment by its amount: planned at 1,120, November's bill is paid.
+        let found = if from == "2026-11" { 1_000 } else { 0 };
+        assert_eq!(less, 3 * 120 - found, "{from}: three bills cost 120 more");
+        let months = rent.held_by_month().await;
+        let months = months.as_array().unwrap().iter();
+        let at_new = months.filter(|one| one[1] == 1_120).map(|one| &one[0]);
+        let at_new: Vec<&Value> = at_new.collect();
+        assert_eq!(at_new, ["2026-12", "2027-01", "2027-02"], "{from}");
 
         let page = read(&rent, "/api/v1/bills").await;
         for list in ["items_by_agents", "closed_by_agents"] {

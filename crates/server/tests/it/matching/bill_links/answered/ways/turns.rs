@@ -240,10 +240,27 @@ impl Household {
         }
     }
 
+    /// Whatever happened to a bill before, an open one costs what is planned for its month.
+    async fn open_bills_cost_what_is_planned(&self, bills: &[Value]) {
+        let month = NOVEMBER_MONTH.parse().unwrap();
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        let item = tx.get_planned_item(id(&self.rent.item), month).await;
+        let item = item.unwrap();
+        let open = |bill: &&Value| ["open", "to_come"].contains(&bill["state"].as_str().unwrap());
+        for bill in bills.iter().filter(open) {
+            let on: Date = bill["due_on"].as_str().unwrap().parse().unwrap();
+            let month = coffer_domain::plan::CalendarMonth::of(on).unwrap();
+            let planned = item.values_in(month).amount.minor_units;
+            let is_as_planned = bill["amount"]["minor_units"] == planned;
+            assert!(is_as_planned, "an open bill isn't at the planned amount");
+        }
+    }
+
     /// How each bill stands that a member answered for, by its day.
     async fn given(&self) -> BTreeMap<Date, Given> {
         let bills = self.rent.shown().await["bills"].clone();
         let bills = bills.as_array().unwrap();
+        self.open_bills_cost_what_is_planned(bills).await;
         let answers = members_words(self.rent.stored().await).answers;
         let answers = answers.iter().filter_map(|one| {
             let on = one.answer.bill.on;

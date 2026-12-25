@@ -229,6 +229,19 @@ impl PlanBefore {
         paid.into_iter().collect()
     }
 
+    /// Those of `months` that have a bill from `day` on, paused or not.
+    pub(crate) fn with_bills_since(
+        &self,
+        day: Date,
+        months: impl Iterator<Item = CalendarMonth>,
+    ) -> Vec<CalendarMonth> {
+        let since = self.dates.iter().map(DueDate::on).filter(|on| *on >= day);
+        let since: BTreeSet<Date> = since.map(Date::first_of_month).collect();
+        months
+            .filter(|month| since.contains(&month.first_day()))
+            .collect()
+    }
+
     /// Once the plan has changed: moves the links, the answers and the amounts paid of the bills
     /// whose dates moved, by their order in the month, and has coffer's links to those still open
     /// judged again. Records in `changes` the links and answers that moved.
@@ -414,6 +427,43 @@ impl PlanBefore {
         }
         Ok(())
     }
+}
+
+/// Takes off the amount kept of each of `item`'s bills that neither payments nor somebody's word
+/// closes any more, so that it costs what is planned for its month, and says whether there were any.
+/// A payment that doesn't count for now closes its bill all the same, and a bill that has no date
+/// any more keeps its amount, as both may come back. coffer's links to such a bill are judged again,
+/// as when the plan changes.
+///
+/// An item one of whose payments can't be read is left as it is: nobody knows what is open.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn reprice_open_bills(
+    tx: &mut StoreTx,
+    item: PlannedItemId,
+    day: Date,
+    month: CalendarMonth,
+) -> Result<bool, StoreError> {
+    let bills = tx.item_bills(item, month).await?;
+    let standing = match Standing::read(tx, &bills, &every_date(&bills, day), day).await {
+        Ok(standing) => standing,
+        Err(error) if error.is_database_fault() => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    let kept = bills.records.amounts.iter().map(|one| one.bill);
+    let open: Vec<BillId> = kept
+        .filter(|bill| standing.open.contains(&bill.on))
+        .collect();
+    for bill in &open {
+        tx.delete_bill_amount(*bill).await?;
+        let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+        for link in links.filter(|link| link.bill == *bill && is_coffers(link)) {
+            tx.judge_link_again(&link, Some(WhyJudged::Plan)).await?;
+        }
+    }
+    Ok(!open.is_empty())
 }
 
 /// What a change of plan does to the answers of an item.

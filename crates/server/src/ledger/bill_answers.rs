@@ -37,7 +37,7 @@ use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
 use of_item::OfItem;
-use outcome::ClosedByMembers;
+use outcome::{ClosedByMembers, closes_none_for_less};
 use writer::Writer;
 
 /// The most that one request says.
@@ -296,6 +296,7 @@ impl Ledger {
         let Some(before) = before else {
             return Ok(shown);
         };
+        closes_none_for_less(speaker, item, &before, &stored.bills)?;
         // An amount alone is in the entry of the item's own change.
         if !written.is_empty() {
             let (action, changes) = ("bills.answer", written.changes());
@@ -344,6 +345,7 @@ impl Ledger {
         tx.match_bills().await?;
         let (before, stored) = stored.again(&mut tx, month).await?;
         closed.check(&stored.bills)?;
+        closes_none_for_less(speaker, item, &before, &stored.bills)?;
         let shown = item_as_shown(&stored, item, &named, Some(&before))?;
         tx.commit().await?;
         Ok(shown)

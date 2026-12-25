@@ -21,7 +21,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use self::of_item::said_of_item;
+use self::of_item::{PlanAsRead, said_of_item};
 use super::bill_names::{BillSaidBy, is_listed_since, month_of};
 use super::{Ledger, LedgerError, digest_of};
 use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
@@ -288,7 +288,8 @@ pub struct BilledItemView {
     /// `null` when something stored of the item can't be read.
     #[schema(required)]
     pub name: Option<String>,
-    /// A digest of the item's state, of all its links that count for nothing, of all its refused
+    /// A digest of the item's state, of its planned amounts, categories and schedules, those that
+    /// wait for a later month included, of all its links that count for nothing, of all its refused
     /// payments, of every bill of it, on this page or not, and of what was said of dates that have
     /// no bill now. It moves when any of that does, so it says whether what you decided on still
     /// stands. Opaque.
@@ -598,7 +599,9 @@ impl<'a> Shown<'a> {
             .collect();
         // Of all there is, before anything is cut.
         let (ended, paid_outside) = said_of_item(of.map_or(&[], |bills| &bills.of_item));
-        let state = (item, paused, matching_failed, &ended, &paid_outside);
+        let month = month_of(self.stored.day())?;
+        let plan = of.map(|bills| PlanAsRead::of(&bills.item, &bills.of_item, month));
+        let state = (item, paused, matching_failed, &ended, &paid_outside, plan);
         let revision = digest_of(&(state, &bills, &idle, &refused, &answers))?;
         Ok(BilledItemView {
             ended,

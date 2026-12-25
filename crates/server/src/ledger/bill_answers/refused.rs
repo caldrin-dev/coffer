@@ -36,6 +36,15 @@ pub(super) fn paid_already(on: Date) -> LedgerError {
     ))
 }
 
+/// Only a part of the bill of `on` is paid, and the amount planned now would make it all.
+pub(super) fn paid_for_less(on: Date) -> LedgerError {
+    conflict(format!(
+        "payments paid only a part of the bill of {on}, and a lower amount alone doesn't make that \
+         all of it: if it was, say `paid_in_full` of {on} too, which is then listed with what \
+         nobody paid; if you were taking that back, leave it and tell the member"
+    ))
+}
+
 pub(super) fn nothing_paid(on: Date) -> LedgerError {
     conflict(format!(
         "no payment counts for the bill of {on}, so nothing can have been all of it: name the \

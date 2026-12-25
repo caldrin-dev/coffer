@@ -149,14 +149,21 @@ impl Matcher {
         touched: &BillsTouched,
     ) -> Result<(), StoreError> {
         let (day, month) = self.today(tx, now).await?;
-        let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
-        // Those of before are read by themselves, as nothing below may reach them.
-        let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
-        unreadable.extend(before.unreadable);
-        let household = Household::new(read, day);
-        household
-            .match_touched(tx, now, touched, &mut unreadable)
-            .await?;
+        // A bill that is open again costs what is planned, which other payments may be the amount
+        // of. Each round takes off an amount that was kept, so there is a last one.
+        let (household, mut unreadable) = loop {
+            let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
+            // Those of before are read by themselves, as nothing below may reach them.
+            let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
+            unreadable.extend(before.unreadable);
+            let household = Household::new(read, day);
+            household
+                .match_touched(tx, now, touched, &mut unreadable)
+                .await?;
+            if !household.reprice_open_bills(tx, month, touched).await? {
+                break (household, unreadable);
+            }
+        };
         // Said once: it is tried again every few minutes.
         for id in unreadable.difference(&touched.unreadable) {
             tracing::error!(?id, "a payment or an item can't be read, and is left out");
@@ -386,6 +393,27 @@ impl Household {
         gone.retain(|link| paying.contains(&link.transaction));
         judged.extend(gone);
         Self::write(tx, now, judged, made).await
+    }
+
+    /// Takes off the amounts kept of bills that nothing closes any more, once the payments are
+    /// matched, and says whether there were any. Only the bills of what a write touched can have
+    /// opened.
+    async fn reprice_open_bills(
+        &self,
+        tx: &mut StoreTx,
+        month: CalendarMonth,
+        touched: &BillsTouched,
+    ) -> Result<bool, StoreError> {
+        let mut are_any = false;
+        let all = tx.is_linked_one_touched(self.day).await?;
+        let of = whole(&self.read).filter(|bills| {
+            let is_touched = all || touched.awake.contains(&bills.item.id);
+            is_touched && !bills.awaits_first_matching && !bills.records.amounts.is_empty()
+        });
+        for bills in of {
+            are_any |= kept::reprice_open_bills(tx, bills.item.id, self.day, month).await?;
+        }
+        Ok(are_any)
     }
 
     /// Writes the links `made`, and takes back those `judged` again that aren't among them.
