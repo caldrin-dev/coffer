@@ -39,6 +39,9 @@ fn went(on: Date, before: &[Date], after: &[Date]) -> Date {
 
 /// The kind of turn that says what paid a bill was all of it.
 const ALL_OF_IT: usize = 3;
+/// The kinds that pause the item and take it up again.
+const PAUSES: usize = 18;
+const RESUMES: usize = 19;
 /// The kind of turn that deletes the item.
 const DELETES: usize = 24;
 /// The kind that says at once that a payment may pay again and that it was all of the bill.
@@ -336,19 +339,25 @@ impl Household {
         let item = item.unwrap();
         let open = |bill: &&Value| ["open", "to_come"].contains(&bill["state"].as_str().unwrap());
         // A payment that doesn't count for now, as its account is left out or its day hasn't come,
-        // shows on no bill, and its bill keeps the amount it was paid at until it counts again.
-        let links = self.rent.stored().await.payments;
-        let is_waited_for = |bill: &&Value| {
-            let shown = bill["payments"].as_array().unwrap();
-            let mut links = links.iter().filter(|one| {
-                one.bill.item == id(&self.rent.item) && bill["due_on"] == json!(one.bill.on)
+        // ends nothing: the bill that it closed keeps the amount it was paid at (§7).
+        let idle = self.rent.shown().await["plan_item"]["links_not_counted"]["shown"].clone();
+        let idle = idle.as_array().unwrap();
+        let is_closed_but_for_now = |bill: &&Value| {
+            let idle = idle.iter().filter(|link| {
+                link["due_on"] == bill["due_on"] && link["why"] == "payment_not_counted"
             });
-            links.any(|one| {
-                let mut shown = shown.iter();
-                !shown.any(|paid| paid["transaction"] == json!(one.transaction))
-            })
+            let idle: Vec<i64> = idle
+                .map(|one| one["minor_units"].as_i64().unwrap())
+                .collect();
+            let paid = bill["payments"].as_array().unwrap().iter();
+            let paid = paid.map(|one| one["minor_units"].as_i64().unwrap());
+            let is_all_of_it = bill["answer"]["said"] == "paid_in_full";
+            let would_pay = paid.sum::<i64>() + idle.iter().sum::<i64>();
+            let is_paid = bill["amount"]["minor_units"].as_i64().unwrap() <= would_pay;
+            !idle.is_empty() && (is_all_of_it || is_paid)
         };
-        for bill in bills.iter().filter(open).filter(|one| !is_waited_for(one)) {
+        let open = bills.iter().filter(open);
+        for bill in open.filter(|one| !is_closed_but_for_now(one)) {
             let on: Date = bill["due_on"].as_str().unwrap().parse().unwrap();
             let month = coffer_domain::plan::CalendarMonth::of(on).unwrap();
             let planned = item.values_in(month).amount.minor_units;
@@ -525,7 +534,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         home = home.settled_november().await;
     }
     let (alice, agent) = (home.rent.world.alice, home.rent.agent().await);
-    let mut given = BTreeMap::new();
+    let mut given: BTreeMap<Date, Given> = BTreeMap::new();
     for one in &turns {
         let second = jiff::SignedDuration::from_secs(1);
         home.rent.world.server.clock.advance(second);
@@ -572,7 +581,13 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let went = |on| went(on, &had, &home.days);
         let moved = given.into_iter().map(|(on, bill)| (went(on), bill));
         given = moved.collect();
-        if !one.by_agent {
+        // Her pause and its end say nothing of any bill either, so what agents did meanwhile opens
+        // none as she takes the item up. Her pause does free what she said is owed.
+        let is_her_pause = !one.by_agent && [PAUSES, RESUMES].contains(&one.kind);
+        if is_her_pause && home.is_paused().await {
+            given.retain(|_, was| was.is_closed || was.said != BillSaid::StillOwed);
+        }
+        if !one.by_agent && !is_her_pause {
             if matches!(one.kind, 8 | 9) && done.is_ok() {
                 let is_hers = home.is_whole_a_members(on.first_of_month()).await;
                 assert!(is_hers, "a month a member settled isn't whole theirs");
@@ -595,7 +610,8 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let is_paused = home.is_paused().await;
         for (on, was) in &mut given {
             let now = now.get(on);
-            if (FILES_BACK..=LAST).contains(&one.kind) {
+            // Taken up again, it shows what the turns meanwhile left to pay it.
+            if (FILES_BACK..=LAST).contains(&one.kind) || one.kind == RESUMES {
                 was.may_be_paid_by_others(now);
             }
             let is_as_it_was = was.stands_as(now, is_paused);

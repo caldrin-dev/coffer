@@ -101,21 +101,25 @@ impl Unmoved {
 
 impl Store {
     /// Those of `payments` that are linked to a bill of which a member said themselves that what
-    /// was paid was all of it, whether or not they pay it now.
+    /// was paid was all of it, whether or not they pay it now. All of them while the item of such a
+    /// bill is paused, as nothing links a payment to it that came since.
     ///
     /// # Errors
     ///
     /// Backend failures, or an id that no longer parses.
-    pub async fn linked_to_whole_bills(
+    pub async fn may_pay_whole_bills(
         &self,
         payments: &BTreeSet<TransactionId>,
     ) -> Result<BTreeSet<TransactionId>, StoreError> {
         let rows = sqlx::query(
-            "SELECT DISTINCT link.transaction_id AS id FROM json_each(?) AS one \
+            "SELECT link.transaction_id AS id FROM json_each(?1) AS one \
              CROSS JOIN bill_payments AS link ON link.transaction_id = one.value \
              JOIN bill_answers AS answer ON answer.item_id = link.item_id \
              AND answer.due_on = link.due_on \
-             WHERE answer.said = ? AND answer.said_by_agent IS NULL",
+             WHERE answer.said = ?2 AND answer.said_by_agent IS NULL \
+             UNION SELECT value FROM json_each(?1) WHERE EXISTS (SELECT 1 FROM bill_answers AS answer \
+             JOIN planned_items AS item ON item.id = answer.item_id AND item.active = 0 \
+             WHERE answer.said = ?2 AND answer.said_by_agent IS NULL)",
         )
         .bind(list(payments))
         .bind(BillSaid::PaidInFull.as_str())
@@ -281,6 +285,13 @@ impl StoreTx {
         }
         let gone = self.items_gone(&before.known).await?;
         before.items.extend(gone);
+        // One that would pay the bill of a paused item has no link to it that is stored.
+        let known = before.known.bills.iter();
+        let would_pay = known.filter(|one| {
+            let mut paid_by = one.paid_by.iter();
+            paid_by.any(|payment| before.payments.contains(payment))
+        });
+        before.items.extend(would_pay.map(|one| one.bill.item));
         let items = self.items_beside(&before.items, &before.payments).await?;
         if !items.is_empty() {
             let bills = before.known.bills.iter();
@@ -317,7 +328,7 @@ impl StoreTx {
 }
 
 /// `ids` as the JSON that `json_each` reads. An id is a UUID, which needs no escaping.
-fn list<T: std::fmt::Display>(ids: &BTreeSet<T>) -> String {
+pub(super) fn list<T: std::fmt::Display>(ids: &BTreeSet<T>) -> String {
     let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
     format!("[{}]", ids.join(","))
 }

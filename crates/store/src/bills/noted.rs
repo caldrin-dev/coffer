@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 
 use crate::convert::{int, text, text_opt, time_opt};
-use crate::{Store, StoreError, StoreTx};
+use crate::{BillItemSaid, Store, StoreError, StoreTx};
 
 /// What is noted of the items, and of what couldn't be read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,6 +104,27 @@ impl StoreTx {
             self.note_reached().await?;
             matcher.match_touched(self).await?;
         }
+        Ok(())
+    }
+
+    /// Notes the items paid where coffer can't see that have a bill whose amount was kept. Only the
+    /// end of its day closes such a bill, and by another zone that day may be to come again: then it
+    /// costs what is planned. No trigger notes it, since the zone is written in one place.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub(crate) async fn note_bills_closed_by_their_day(&mut self) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO bills_to_match (item_id) \
+             SELECT DISTINCT kept.item_id FROM bill_amounts AS kept \
+             JOIN bill_item_answers AS said ON said.item_id = kept.item_id AND said.said = ? \
+             WHERE true ON CONFLICT (item_id) DO UPDATE SET waits = 0",
+        )
+        .bind(BillItemSaid::PaidOutside.as_str())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
         Ok(())
     }
 

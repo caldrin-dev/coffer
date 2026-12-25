@@ -214,7 +214,8 @@ plan, and 100 paid of 112 looks the same whether the plan was raised before the 
 kept only while something closes the bill. If the payment goes later, or the word that closed it is taken back or replaced, its row in
 `bill_amounts` goes too: the bill is open again at what the plan says now, and coffer's links to it are judged again. That comes before any payment is offered to it:
 1,000 were planned and the bill was "paid another way", 1,200 is planned since, and a payment of 1,000 came. Once the answer is taken back, 1,200 is owed and that payment
-pays none of it by itself. The same holds when the matching itself takes off the link that closed the bill, as when its payment is filed elsewhere. A payment that only
+pays none of it by itself. The same holds when the matching itself takes off the link that closed the bill, as when its payment is filed elsewhere, and of a bill
+paid where coffer can't see whose day is to come again, as the household chose a zone where it isn't over: it costs what is planned, and is paid at that once its day is over. A payment that only
 doesn't count for now still closes it (§7), and a bill whose date is gone keeps its amount for when the date comes back.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
@@ -289,7 +290,7 @@ listed with a way to undo it, and a member's word stands above theirs:
   agent's: no agent refuses one, moves it or makes it less, for whichever item, and nothing has coffer judge it again. So is a
   payment that coffer links as the same request is matched. One that coffer links to the bill later, once hers count no more, stays coffer's, and goes if hers count again. Whoever made
   it, no write of an agent's opens a bill that a member closed so and that was paid until then: a 409 `answered_by_member`, with nothing written. That holds for whatever the write is of: a
-  category, a merge, a deletion, a transfer, an account, a name, the plan. `StoreTx::commit` compares those bills before the agent wrote anything and once its payments are matched, reading a paused item as if it weren't.
+  category, a merge, a deletion, a transfer, an account, a name, the plan. `StoreTx::commit` compares those bills before the agent wrote anything and once its payments are matched. A paused item's are compared as if it weren't paused: what the matching would then make of its links, and of the payments that came since, is tried out and taken back. So an agent may pause the item and take it up again, and is refused to file the payment of its bill elsewhere meanwhile, as the bill would be open once somebody takes the item up.
   Example: Alice said that 920 were all of November's rent, that payment turned out to be a transfer, and coffer linked the 1,000 of the 8th. An agent that calls those 1,000 a transfer too would leave the rent unpaid, and
   only she knows whether it is. So a statement of fact is refused as well: closing the bill with nothing paid would hide a rent that is owed. A batch names the operation. A rule that an agent runs leaves such a payment
   alone, counts it in `kept_for_bills` and files the others; the dry run says how many it would leave, and taking a rule back does the same.

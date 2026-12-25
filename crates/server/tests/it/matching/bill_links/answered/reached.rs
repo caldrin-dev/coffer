@@ -263,6 +263,18 @@ async fn set_up(rent: &Rent, way: Way) -> (Method, String, Value) {
             let body = json!({"schedule": monthly("2026-11-07")});
             (Method::PATCH, item, body)
         }
+        Way::SaysItEnded
+        | Way::TakesTheEndBack
+        | Way::SaysItIsPaidElsewhere
+        | Way::TakesPaidElsewhereBack
+        | Way::SaysWhatItCostsNow
+        | Way::TakesThatCostBack => set_up_what_is_said_once(rent, way, item).await,
+    }
+}
+
+/// The same for what is said once of the item at `item`, and for taking that back.
+async fn set_up_what_is_said_once(rent: &Rent, way: Way, item: String) -> (Method, String, Value) {
+    match way {
         Way::SaysItEnded => {
             rent.pay("2026-11-08", 1_000).await;
             says_next(rent, json!({"ended_on": "2026-11-06"})).await
@@ -286,7 +298,7 @@ async fn set_up(rent: &Rent, way: Way) -> (Method, String, Value) {
             let costs = costs_now(rent).await;
             says_next(rent, costs).await
         }
-        Way::TakesThatCostBack => {
+        _ => {
             rent.pay("2026-11-08", 1_000).await;
             let costs = costs_now(rent).await;
             agent_said(rent, costs).await;
@@ -315,6 +327,7 @@ async fn costs_now(rent: &Rent) -> Value {
     body["paid_by"][0]["becomes_planned"] = json!(true);
     body
 }
+
 /// The revision of the rent's names.
 async fn revision(rent: &Rent) -> Value {
     let listed = read(rent, "/api/v1/bill-names").await;

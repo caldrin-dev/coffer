@@ -250,28 +250,79 @@ async fn no_agent_makes_the_payment_a_member_linked_a_transfer() {
     assert_eq!(rent.status(NOVEMBER).await, "open");
 }
 
-/// While the item is paused it has no bills, and coffer judges no link of it. An agent that files the
-/// payment meanwhile would open the bill once the item is taken up again.
+impl Closed {
+    /// Pauses the rent or takes it up again, by an agent.
+    async fn agent_sets_active(&self, is_active: bool) {
+        let item = format!("/api/v1/plan-items/{}", self.rent.item.as_str().unwrap());
+        let body = json!({"active": is_active});
+        let done = self.agent_sends(Method::PATCH, &item, &body).await;
+        assert_eq!(done.0, 200, "it may, active: {is_active}");
+    }
+
+    /// Alice says that the later payment was for clothes.
+    async fn alice_files(&self) {
+        let ledger = self.rent.world.server.app_state().ledger;
+        let filed = json!({"splits": [{"category": self.clothes, "minor_units": -1_000}]});
+        let patch = serde_json::from_value(filed).unwrap();
+        let filed = ledger.update_transaction(&self.rent.world.alice, self.later, patch);
+        filed.await.unwrap();
+    }
+}
+
+/// While the item is paused it has no bills, and coffer judges no link of it. An agent that reached the
+/// payment meanwhile would open the bill once anybody takes the item up again, so it is refused as if
+/// the item weren't paused. The pause by itself opens nothing, and neither does its end.
 #[tokio::test]
 async fn a_pause_is_no_way_around() {
-    for way in [Way::Files, Way::LinksATransfer] {
-        let hers = Closed::new(Rests::Amount, true).await;
-        let rent = &hers.rent;
-        let item = format!("/api/v1/plan-items/{}", rent.item.as_str().unwrap());
-        let active = |is: bool| json!({"active": is});
-        let paused = hers.agent_sends(Method::PATCH, &item, &active(false)).await;
-        assert_eq!(paused.0, 200, "{way:?}");
+    for (way, rests) in EVERY_WAY {
+        let case = format!("{way:?} {rests:?}");
+        let hers = Closed::new(rests, true).await;
+        hers.agent_sets_active(false).await;
 
-        let gone = hers.go(way).await;
-        let resumed = hers.agent_sends(Method::PATCH, &item, &active(true)).await;
+        let refused = hers.go(way).await;
 
-        let refused = if gone.0 == 409 { &gone } else { &resumed };
-        detail_of(refused, &format!("{way:?}"));
-        rent.change(&active(true)).await;
-        let is_whole = gone.0 == 409;
-        let state = if is_whole { "paid" } else { "open" };
-        assert_eq!(rent.status(NOVEMBER).await, state, "{way:?}");
+        detail_of(&refused, &case);
+        hers.agent_sets_active(true).await;
+        assert_eq!(hers.rent.status(NOVEMBER).await, "paid", "{case}");
     }
+}
+
+/// The payment came while the item was paused, so nothing links it yet. It would pay the bill once
+/// the item is taken up, and no agent keeps it from that.
+#[tokio::test]
+async fn a_payment_that_comes_during_a_pause_is_kept_for_a_members_bill() {
+    let mut hers = Closed::new(Rests::Amount, true).await;
+    hers.alice_files().await;
+    assert_eq!(hers.rent.status(NOVEMBER).await, "open");
+    hers.agent_sets_active(false).await;
+    hers.later = hers.rent.pay("2026-11-09", 1_000).await;
+
+    let refused = hers.go(Way::Files).await;
+
+    detail_of(&refused, "came during the pause");
+    hers.agent_sets_active(true).await;
+    assert_eq!(hers.rent.status(NOVEMBER).await, "paid");
+}
+
+/// Alice files the payment herself while the item is paused. Her bill opens as the item is taken up,
+/// and an agent that does that, or writes to the payment before, isn't in the way of anything.
+#[tokio::test]
+async fn what_a_member_did_during_a_pause_is_not_held_against_an_agent() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let rent = &hers.rent;
+    hers.agent_sets_active(false).await;
+    hers.alice_files().await;
+
+    let uri = format!("/api/v1/transactions/{}", hers.later);
+    let noted = json!({"notes": "A coat", "splits": [
+        {"category": hers.clothes, "minor_units": -900},
+        {"category": rent.category, "minor_units": -100},
+    ]});
+    let noted = hers.agent_sends(Method::PATCH, &uri, &noted).await;
+
+    assert_eq!(noted.0, 200);
+    hers.agent_sets_active(true).await;
+    assert_eq!(rent.status(NOVEMBER).await, "open");
 }
 
 /// A rule run by an agent leaves the payment as it is and says so, and files all the others. Alice's
@@ -302,6 +353,32 @@ async fn a_rule_run_by_an_agent_leaves_the_payment_of_a_members_bill() {
     assert_eq!(run.await.unwrap().kept_for_bills, 0);
     assert!(filed(hers.later).await, "she may");
     assert_eq!(rent.status(NOVEMBER).await, "open");
+}
+
+/// The payment came while the item was paused, and nothing links it. A dry run leaves it as the run
+/// does.
+#[tokio::test]
+async fn a_rule_leaves_the_payment_that_came_during_a_pause() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let rent = &hers.rent;
+    hers.alice_files().await;
+    hers.agent_sets_active(false).await;
+    let day = date(2026, 11, 9);
+    rent.insert(rent.checking, day, -1_000, "Purchase").await;
+    rent.insert(rent.checking, day, -300, "Purchase").await;
+    let rule = json!({"match_kind": "contains", "pattern": "purchase", "category": hers.clothes});
+    let made = hers.agent_sends(Method::POST, "/api/v1/rules", &rule).await;
+    let uri = format!("/api/v1/rules/{}", made.1["id"].as_str().unwrap());
+
+    let dry = read(rent, &format!("{uri}/dry-run")).await;
+    let uri = format!("{uri}/apply");
+    let (_, run) = hers.agent_sends(Method::POST, &uri, &Value::Null).await;
+
+    let of_both = [&dry["kept_for_bills"], &dry["would_change"]];
+    assert_eq!(of_both, [&run["kept_for_bills"], &run["changed"]]);
+    assert_eq!(run["kept_for_bills"], 1);
+    hers.agent_sets_active(true).await;
+    assert_eq!(rent.status(NOVEMBER).await, "paid");
 }
 
 /// What a write says of the bill's own state isn't the only thing that changes: her payment counts

@@ -92,7 +92,7 @@ impl BillMatcher for Matcher {
         tx: &'t mut StoreTx,
         day: Date,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<WholeBill>, StoreError>> + Send + 't>> {
-        Box::pin(Self::read_whole(tx, day, None))
+        Box::pin(self.read_whole(tx, day, None))
     }
 
     fn keep_whole<'t>(
@@ -102,7 +102,7 @@ impl BillMatcher for Matcher {
         day: Date,
         before: &'t [WholeBill],
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(Self::still_whole(tx, agent, day, before))
+        Box::pin(self.still_whole(tx, agent, day, before))
     }
 }
 

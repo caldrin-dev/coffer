@@ -773,7 +773,7 @@ impl StoreTx {
         self.savepoint("RELEASE bill_matching").await
     }
 
-    async fn savepoint(&mut self, sql: &'static str) -> Result<(), StoreError> {
+    pub(super) async fn savepoint(&mut self, sql: &'static str) -> Result<(), StoreError> {
         open_tx::run(&mut self.tx, sql)
             .await
             .map_err(StoreError::from_sqlx)

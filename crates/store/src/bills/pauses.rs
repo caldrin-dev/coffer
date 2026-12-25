@@ -2,11 +2,15 @@
 //! bill of the month the pause began in or before, and one of the month it ended in or after, is
 //! owed as if there had been none.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::CalendarMonth;
 use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
+use super::whole::list;
+use crate::changes::rows_changed;
 use crate::convert::{parsed, parsed_opt};
 use crate::{StoreError, StoreTx};
 
@@ -33,6 +37,70 @@ impl BillPauseRecord {
             last = last.next();
         }
         (first < resumed_in).then_some((first, last))
+    }
+}
+
+/// That pauses are taken away for the time being, until [`StoreTx::put_pauses_back`].
+#[must_use]
+#[derive(Debug)]
+pub struct WithoutPauses {
+    /// What [`rows_changed`] said before.
+    changed: i64,
+}
+
+impl StoreTx {
+    /// Takes away the pauses of those of `items` that are paused now, as if they never had been,
+    /// to see what a matching then makes of them. `None`, with nothing written, when none is.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn without_pauses(
+        &mut self,
+        items: &BTreeSet<PlannedItemId>,
+    ) -> Result<Option<WithoutPauses>, StoreError> {
+        let items = list(items);
+        let is_any_paused: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM json_each(?) AS one \
+             JOIN planned_items AS item ON item.id = one.value WHERE item.active = 0)",
+        )
+        .bind(&items)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        if !is_any_paused {
+            return Ok(None);
+        }
+        let changed = rows_changed(&mut self.tx).await?;
+        self.savepoint("SAVEPOINT without_pauses").await?;
+        for sql in [
+            "DELETE FROM planned_item_pauses WHERE item_id IN (SELECT item.id \
+             FROM json_each(?) AS one JOIN planned_items AS item ON item.id = one.value \
+             WHERE item.active = 0)",
+            "UPDATE planned_items SET active = 1 \
+             WHERE active = 0 AND id IN (SELECT value FROM json_each(?))",
+        ] {
+            sqlx::query(sql)
+                .bind(&items)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        Ok(Some(WithoutPauses { changed }))
+    }
+
+    /// Takes back all that was written since the pauses were taken away, with that itself. None of
+    /// it counts as a change of this transaction's.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures. Nothing may then be committed.
+    pub async fn put_pauses_back(&mut self, without: WithoutPauses) -> Result<(), StoreError> {
+        self.savepoint("ROLLBACK TO without_pauses").await?;
+        self.savepoint("RELEASE without_pauses").await?;
+        // SQLite goes on counting the rows of what is rolled back.
+        self.changed_before += rows_changed(&mut self.tx).await? - without.changed;
+        Ok(())
     }
 }
 

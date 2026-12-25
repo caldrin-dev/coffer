@@ -384,7 +384,7 @@ impl Ledger {
         if actor.agent().is_none() || !may_run || filling.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let mut batch = Batch::of(self.store.linked_to_whole_bills(filling).await?);
+        let mut batch = Batch::of(self.store.may_pay_whole_bills(filling).await?);
         while !batch.ids.is_empty() {
             let tried = self.fill_rule_once(actor, rule.id, &batch.ids, Ends::TakenBack);
             match tried.await {
