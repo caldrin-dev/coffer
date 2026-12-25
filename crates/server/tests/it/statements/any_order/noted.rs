@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use coffer_domain::ids::{SourceRecordId, StatementImportId, TransactionId};
 use coffer_store::TransactionRecord;
 
-use super::bank::{Listed, Purchases, Says, recorded};
+use super::bank::{Card, Listed, Purchases, Says, recorded};
 use super::questions::{Pair, pair, questions};
 
 /// The number that a record's id ends with.
@@ -209,14 +209,22 @@ impl Noted {
 
     /// How many of `all` are kept for the person at what no file says any more, and showed `look`
     /// before a merge: the files say it, but the person was told that the purchase stays whole.
-    pub(super) fn hidden(&self, card: usize, all: &Purchases, look: &Says) -> usize {
+    /// No more than there are purchases that the bank corrected so since those files: any other
+    /// such line is another purchase's, and the person takes it out (§5.2).
+    pub(super) fn hidden(&self, card: usize, its: &Card, all: &Purchases, look: &Says) -> usize {
         let hides = |one: &&TransactionRecord| {
             let mut records = one.sources.iter();
             super::bank::says(one) != *look
                 && self.shows_kept(card, one)
                 && records.any(|record| self.prints[&record.id].0 == *look)
         };
-        all.values().filter(hides).count()
+        let mut hiding: BTreeMap<Says, usize> = BTreeMap::new();
+        for one in all.values().filter(hides) {
+            *hiding.entry(super::bank::says(one)).or_default() += 1;
+        }
+        let hiding = hiding.into_iter();
+        let hidden = hiding.map(|(now, many)| many.min(its.corrected_since(look, &now)));
+        hidden.sum()
     }
 
     /// `import` was undone, which left the records `kept` for the person and took `gone`: `all`

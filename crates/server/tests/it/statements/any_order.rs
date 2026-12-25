@@ -298,8 +298,9 @@ impl Story<'_> {
             for record in &one.sources {
                 let look = recorded(&record.fields);
                 let all = self.all(card).await;
-                let there = showing(&all, &look) + self.noted.hidden(card, &all, &look);
-                if there >= self.cards[card].told_of(&look) {
+                let its = &self.cards[card];
+                let there = showing(&all, &look) + self.noted.hidden(card, its, &all, &look);
+                if there >= its.told_of(&look) {
                     continue;
                 }
                 let parted = self.take_out(card, *id, record.id).await;
@@ -442,11 +443,24 @@ impl Story<'_> {
             if showing(&all, &says(&line)) <= its.told_of(&says(&line)) {
                 continue;
             }
+            // Not one that took in an equal line already, nor one that a file lists beside it.
             let now = all.values().find(|now| {
                 let others = [one.id, other.id, line.id];
-                !others.contains(&now.id) && its.corrected(&says(&line), &says(now))
+                let mut lines = now.sources.iter().map(|record| recorded(&record.fields));
+                !others.contains(&now.id)
+                    && its.corrected(&says(&line), &says(now))
+                    && !lines.any(|look| look == says(&line))
+                    && !self.listed_apart(now, &line)
             });
-            let merged = self.try_merge(card, now.unwrap(), &line).await;
+            let Some(now) = now else {
+                // Then an equal one is that purchase, and coffer still asks about it.
+                let asked = asked_about(&all);
+                let mut equal = all.values().filter(|one| says(one) == says(&line));
+                let told = equal.any(|one| asked.contains_key(&one.id));
+                assert!(told, "nothing asks about a line of before");
+                continue;
+            };
+            let merged = self.try_merge(card, now, &line).await;
             assert_eq!(
                 merged,
                 Ok(()),
@@ -621,7 +635,7 @@ impl Story<'_> {
             let owed = its.most(look) + self.noted.kept_saying(card, look);
             assert_eq!(records.get(look), Some(&owed), "a line's records");
             let (shown, told) = (showing(&all, look), its.told_of(look));
-            let hidden = self.noted.hidden(card, &all, look);
+            let hidden = self.noted.hidden(card, its, &all, look);
             assert!(shown + hidden >= told, "a purchase is lost");
             let alike = all.values().filter(|one| says(one) == *look);
             let known = |one: &&TransactionRecord| {

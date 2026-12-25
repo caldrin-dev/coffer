@@ -275,6 +275,16 @@ impl Card {
         told.max().unwrap_or_default()
     }
 
+    /// How many purchases the files so far say `look` of, which the bank corrected to `now` since.
+    pub(super) fn corrected_since(&self, look: &Says, now: &Says) -> usize {
+        let bank = self.bank.iter();
+        let its = bank.filter(|meant| {
+            let mut later = meant.versions.iter().skip_while(|one| *one != look);
+            meant.brought() == Some(look) && later.any(|one| one == now)
+        });
+        its.count()
+    }
+
     /// The most lines that say `look` in one file.
     pub(super) fn most(&self, look: &Says) -> usize {
         let files = self.files.iter();
