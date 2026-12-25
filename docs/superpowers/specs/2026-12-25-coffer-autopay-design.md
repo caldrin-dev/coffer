@@ -112,7 +112,7 @@ A bill paid from there never shows a payment. The existing `paid_outside_from` s
   A budget or income is a 422, as for `paid_outside_from` today, and a goal a 404, as on every bills endpoint. A one-off is judged by what it is now.
 - **A bill made a budget** keeps its words. Its past bills still show theirs, and they hold again if it becomes a bill again.
 - **A paused or ended item** may be told, and keeps its words.
-- **A deleted item** takes them with it, and the audit entry has them. An agent can't delete an item of which a member said either (`ItemSaid::a_members`, `bills/said.rs`).
+- **A deleted item** takes them with it, and the audit entry has them. If a row of the item can't be read, the entry has all that can, and says that there was more. An agent can't delete an item of which a member said either (`ItemSaid::a_members`, `bills/said.rs`).
 - **Paying the card itself** is a transfer between two accounts, not a bill. The phone bill of 30 was paid once, by the card. The 800
   that later pay the card pay no bill: transfers between counted accounts are left out before matching.
 
@@ -218,6 +218,9 @@ every account at `write`. So nobody who reads either fact has an account hidden 
 The item's `revision` covers all of its words, with days, values, account ids and who said each. It covers neither an account's name nor whether it is closed, so they are put into the answer after the digest is made.
 
 **A word that can't be read** is left out of the list and logged, so it reads as not said. Saying anything of how that item is paid is then a 409 `conflict`, and an agent can't delete the item, as nobody can tell whose word it was.
+
+**An item with another row that can't be read** keeps its words: `how_paid` has them, the filter finds the item, and `items_by_agents` lists what an agent said. Only a one-off whose plan can't be read is
+missing from that last list, as nobody knows its bill's date.
 
 `view=compact` leaves out what is `null` or was never said, and keeps `autopay: false`. Its `left_out` says that a bill without `autopay` or `paid_from` is one of which nobody knows.
 
@@ -334,7 +337,15 @@ For 60 bills, 5 years and 20,000 purchases:
 - **`answerBills`** reads the item's rows and writes at most two, and takes away agents' later ones. It adds no matching.
 - **`needs_a_look`** gains the query of `bill_ways`. The bills are in its input from step 9 of the matching design on, and `heard_to` is in the provider accounts the forecast already reads (`feeds`, `crates/store/src/forecast.rs`).
 
-Measured by `the_bills_after_five_years` (`tests/it/matching/bill_speed.rs`), before and after step 1, optimised, in ms: 60 bills all paid 27.0 and 26.0, a tenth never paid 98.9 and 98.9, none paid 79.2 and 79.2; 100 bills 42.1 and 43.5, 117.8 and 121.6, 84.9 and 86.5. The limit was 5 % more.
+Measured by `the_bills_after_five_years` (`tests/it/matching/bill_speed.rs`), optimised, with 100 bills. Before is `main` without facts. After is step 1 with six words on each bill, two of which wait. Each ran three times, by turns, on a busy machine:
+
+| 100 bills | Before, median (three runs), ms | After, median (three runs), ms | More |
+|---|---|---|---|
+| All paid | 41.1 (40.0, 41.1, 44.7) | 43.6 (41.4, 43.6, 50.0) | 6 % |
+| A tenth never paid | 114.8 (111.2, 114.8, 116.7) | 123.4 (115.7, 123.4, 133.2) | 7 % |
+| None paid | 81.3 (79.0, 81.3, 83.1) | 87.1 (83.9, 87.1, 93.0) | 7 % |
+
+The limit was 5 % more, and the medians are over it. The runs of one version differ by up to 21 %, so this doesn't settle how much of it is the facts, and the cause wasn't looked for. With 60 bills it is 26.3, 99.9 and 80.7 after; `main` measures no such household.
 
 ## 10. Steps
 
@@ -354,15 +365,15 @@ Steps 1 to 3 are useful alone: each bill says how it is paid, and a card says wh
 ## 11. Tests that decide it
 
 1. Each row of the table in §3.1, for both facts, and the property test against a day-by-day reading. A weekly bill with the new card on 15 March. A bill before the first word reads `null`.
-2. `from`: the first and last day allowed and the days beside them. Sent on 31 March and written on 1 April, given and left out, and the same when an admin changes the time zone. The answer shows the day.
+2. `from`: the first and last day allowed and the days beside them. Sent on 31 March and written on 1 April, given and left out, and the same when an admin changes the time zone, both also while the request waits for another write. The answer shows the day.
 3. A one-off due in February told in March, told again, and moved to another date. `from` for it is refused.
 4. A bill that is a budget from next month, and a budget that is a bill from next month, told for each month. A paused item. Income and a goal.
-5. With facts alone: a new `GET` shows them, the revision is the one the `PUT` answered, there is one audit entry, and no item is matched. Repeated, it writes no entry. With a link that is refused, neither is written. `null` alone counts as one thing.
+5. With facts alone: a new `GET` shows them, the revision moves and is the one the `PUT` answered, an agent that sends the one before is refused, there is one audit entry, and no item is matched. Repeated, it writes no entry. With a link that is refused, neither is written. `null` alone counts as one thing.
 6. With both facts set, changed and taken back, for an open, a paid and an approximate bill: the forecast, free money, the buckets, the projection and `bill_payments` are the same to the byte. A payment from another card is linked.
 7. The label: 40 and 41 characters, five digits, in Arabic-Indic numerals too, blank, a hidden character, spaces around it. No refusal repeats it. A closed and an unknown account get the same words.
 8. `last_paid_from`: two and three bills; one alone; the third from another account; the latest closed by a word, skipped, paid outside, partly paid with "that was all", or open; one payment for two bills; an account closed since; a link that counts for nothing; the phone paid by Blue card, and Blue card by transfer.
 9. The filter: a card moving from Blue to Green is found by both; with `item`, `state` and dates; an item with no bill to list; pages of one; an unknown and a closed account; a household where nothing was said.
-10. `items_by_agents`: autopay turned on, turned off and taken back; a waiting word; one replaced, one followed by a later word, and one a member took over are gone. A one-off's day.
+10. `items_by_agents`: autopay turned on, turned off and taken back; a waiting word; one replaced, one followed by a later word, and one a member took over are gone. A one-off's day. An item with a row that can't be read.
 11. Access: a token with some accounts, one that reads all, and one that writes the plan. Refusals, `listPlanItems`, `getPlanItem`, counts and `listAudit` are the same whether or not a word names a hidden account. An agent can't delete an item with a member's word.
 12. At 199 and 200 rows: an agent with one fact, with both, replacing a row and repeating a word; a member goes on. Renaming or closing an account doesn't move a revision.
 13. Over MCP, in the compact view and in parity with the API: never said, `null`, `false`, a waiting word, a stale revision, `answered_by_member`, the filter. The schema of `answer_bills` stays under 5,000 bytes.
