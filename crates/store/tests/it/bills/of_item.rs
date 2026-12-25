@@ -46,7 +46,10 @@ async fn what_is_said_of_an_item_is_one_of_each_kind_until_it_goes() {
     tx.put_bill_item_answer(&outside).await.unwrap();
     tx.put_bill_item_answer(&ended).await.unwrap();
     assert_eq!(tx.bill_item_answers(item).await.unwrap(), [ended, outside]);
-    change_schedule(&mut tx, other).await;
+    // More often than the item's own was.
+    for _ in 0..2 {
+        change_schedule(&mut tx, other).await;
+    }
     assert_eq!(tx.bill_item_answers(other).await.unwrap(), []);
     let kept = tx.bill_item_answers(item).await.unwrap();
     assert_eq!(kept, [ended, outside], "another item's schedule is its own");
