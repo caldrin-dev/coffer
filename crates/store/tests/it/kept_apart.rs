@@ -98,6 +98,7 @@ async fn a_hold_is_remembered_once_it_posted() {
         description: Description::parse("CORNER SHOP").unwrap(),
         payee: None,
         memo: None,
+        buyer: None,
     };
     let now = Timestamp::from_second(1_800_000_000).unwrap();
     for (pending, began, case) in [

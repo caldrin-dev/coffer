@@ -51,6 +51,7 @@ async fn enter_all(fed: &Fed, account: &AccountRecord, purchases: Vec<Normalized
             raw_description: Description::parse(&one.description).unwrap(),
             imported_payee: None,
             memo: None,
+            buyer: None,
             notes: None,
             created_at: fed.world.server.clock.now(),
         };

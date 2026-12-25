@@ -182,6 +182,7 @@ async fn store_with_transactions(
                 raw_description: Description::parse("SHOP").unwrap(),
                 imported_payee: None,
                 memo: None,
+                buyer: None,
                 notes: None,
                 created_at: at(1),
             })

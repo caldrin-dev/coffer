@@ -281,7 +281,13 @@ impl Household {
         }
         may.extend(kept.iter().map(|link| link.transaction));
 
-        let payments = read_payments(tx, &may, &taken, unreadable).await?;
+        let mut payments = read_payments(tx, &may, &taken, unreadable).await?;
+        // One that may be a duplicate goes on paying its bill here: that is said for a time, and a
+        // second payment linked meanwhile would pay the bill twice once it is said no more.
+        let paying: BTreeSet<_> = kept.iter().map(|link| link.transaction).collect();
+        for payment in &mut payments {
+            payment.may_be_duplicate &= !paying.contains(&payment.transaction);
+        }
         let is_unread = |link: &BillLink| {
             !unreadable.is_empty() && unreadable.contains(&link.transaction.to_string())
         };

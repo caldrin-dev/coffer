@@ -445,6 +445,7 @@ fn record(id: &str, amount_minor: i64, description: &str) -> NormalizedTransacti
         description: description.into(),
         payee: None,
         memo: None,
+        buyer: None,
         pending: false,
         replaces_provider_id: None,
         dating: None,

@@ -11,6 +11,7 @@ pub mod plaid;
 pub mod provider;
 pub mod scheduler;
 pub mod simplefin;
+pub mod statements;
 
 use axum::http::StatusCode;
 use coffer_domain::policy::Denied;

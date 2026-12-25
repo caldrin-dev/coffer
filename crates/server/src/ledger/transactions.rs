@@ -512,6 +512,7 @@ impl Ledger {
                 raw_description: description,
                 imported_payee: None,
                 memo,
+                buyer: None,
                 notes,
                 created_at: now,
             })

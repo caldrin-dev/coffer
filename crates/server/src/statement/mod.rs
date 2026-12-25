@@ -31,10 +31,12 @@ pub struct Statement {
     pub not_final: u32,
 }
 
-/// One final line.
-#[derive(Clone, PartialEq, Eq)]
+/// One final line. It is serialized only for the digest of an import's plan, which has to change
+/// with anything of it that is stored.
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Line {
-    /// The line of the file it starts on; the header is usually 1.
+    /// The line of the file it starts on; the header is usually 1. It isn't stored.
+    #[serde(skip)]
     pub number: u32,
     /// The day it was made.
     pub made_on: Date,

@@ -59,7 +59,7 @@ const NOTED_TOO: [(&str, &str); 9] = [
 ];
 
 /// The columns of a transaction that the matching doesn't read: a change of one notes nothing.
-const NOT_READ: [&str; 25] = [
+const NOT_READ: [&str; 27] = [
     "assigned_at",
     "assigned_by_agent",
     "assigned_by_member",
@@ -67,6 +67,9 @@ const NOT_READ: [&str; 25] = [
     "assigned_by_system",
     "assignee_id",
     "began_as_hold",
+    // Who bought never matters to a bill.
+    "buyer",
+    "buyer_key",
     "categorized_at",
     "categorized_by_agent",
     "categorized_by_member",
