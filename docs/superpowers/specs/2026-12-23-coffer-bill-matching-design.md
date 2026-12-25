@@ -293,6 +293,8 @@ listed with a way to undo it, and a member's word stands above theirs:
 - An agent's change of the plan that would end a month a member settled, or leave a bill a member answered for without a day or standing
   otherwise, is a 409 `answered_by_member`, and so is a pause while a member says a bill is still owed and it is open by the payments that count then, as it would free what is held. So is an
   agent's mark "approximate" that would close such a bill. A member can do each. One that keeps the member's word is made, and the word goes with its bill.
+  Two answers of members stay two, even when they say the same: an agent's change that would bring one to the day of the other, whose own bill has none any more, is that 409 too.
+  Example: Alice said of all four weekly bills of November, from the 5th, that they are paid. An agent that has the weeks begin on the 12th would leave three days for four answers.
 - Bank text that coffer reads by itself pays at most one bill with each payment, closes it only once its full amount
   is paid, and by a name only under one that was confirmed.
 
