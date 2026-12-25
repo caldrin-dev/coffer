@@ -242,8 +242,8 @@ async fn a_payment_matched_as_a_member_says_all_of_it_is_the_members() {
     rent.confirm_name().await;
     let paid = rent.pay("2026-11-06", 800).await;
     let refuses = json!({"not_paid_by": [paid]});
-    let refused = rent.sends(&rent.world.admin, refuses.clone()).await;
-    assert_eq!(refused.0, 200);
+    let sent = rent.sends(&rent.world.admin, refuses.clone()).await;
+    assert_eq!(sent.0, 200);
     let phone = rent.phone().await;
 
     let body = with(
