@@ -60,8 +60,9 @@ pub(super) const WORDS: &[Row] = &[
         "How much of the bill it paid, in minor units of the payment's currency. Left out, what a \
          person or an agent linked of it to this bill before, or else all of it that they linked \
          to no other bill.",
-        "How much of the bill it paid, above 0. Left out, what was linked of it to this bill \
-         before, or else all of it that nobody linked to another bill.",
+        "How much of the bill it paid, above 0. Left out, what is linked of it to this bill \
+         already, or else all of it that no person or agent linked to another bill. coffer's own \
+         links give way, so another bill can be owed again: the answer lists it.",
     ),
     (
         "answer_bills.paid_by[].becomes_planned",
@@ -73,9 +74,12 @@ pub(super) const WORDS: &[Row] = &[
          An agent whose payments are only a part of a bill of this month or a later one says \
          `paid_in_full` of it too. At most one payment of a request says so.",
         "`true` when the item costs what this paid from now on: the plan changes from this bill's \
-         month, or this one if that is over. Paid bills keep their amount. Refused for a bill \
-         after next month, but a one-off's. If it paid only a part of the bill, `answers` says \
-         `paid_in_full` too. At most one payment says so.",
+         month, or this one if that is over. Paid bills keep their amount, and a bill of a past \
+         month stays open for what is left of it. Refused for a bill after next month, unless \
+         that amount is planned there already or it is a one-off's, and for a one-off whose \
+         month is over. If it paid only a part of a bill of this month or a later one, `answers` \
+         has to say `paid_in_full` of it too: only if nothing more is owed, else leave this out. \
+         At most one payment says so.",
     ),
     (
         "answer_bills.not_paid_by",
@@ -99,7 +103,7 @@ pub(super) const WORDS: &[Row] = &[
          any more. What an answer says.",
         "`paid_in_full`: what was paid of it was all of it. `paid_another_way`: it was paid where \
          coffer can't see. `skipped`: it won't be paid. `still_owed`: the payments that closed it \
-         aren't this item's, and its month isn't settled any more.",
+         aren't this item's, and the settlement of its whole month is taken back.",
     ),
     (
         "answer_bills.ended_on",

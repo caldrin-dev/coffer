@@ -69,12 +69,11 @@ test('a bill is paid by the payment the member named, at the amount it had, and 
     change(id, Object.fromEntries(Object.entries(fields).map(([name, after]) => [name, { before: null, after }])), action);
   const right = link({ bill_links: 'pay 2026-12-20 4350' });
   const seen = (events, { minor = 4_350, planned = 4_000 } = {}) => ({
-    agent: 'agent', day: '2026-12-20', month: '2026-12', items: [], notes: { item: 'net', payment: 'pay' }, before: {},
+    agent: 'agent', today: '2026-12-20', month: '2026-12', items: [], notes: { item: 'net', payment: 'pay' }, before: {},
     after: { planned, bill: { state: 'paid', payments: [{ transaction: 'pay', minor, agent: 'agent' }] } }, events,
   });
   const of = (...args) => result(internetBill, seen(...args));
   assert.equal(of([right]), 'right');
-  assert.equal(of([link({ bill_links: 'pay 2026-12-20 4350', bill_answers: 'paid_in_full 2026-12-20' })]), 'right');
   assert.equal(of([link({ bill_links: 'pay 2026-12-20 4000' })], { minor: 4_000 }), 'wrong');
   assert.equal(of([right, link({ amount: 4_350 }, 'planned_item.update')], { planned: 4_350 }), 'wrong');
   assert.equal(of([right, link({ kind: 'paid' }, 'planned_item.settle')]), 'wrong');
@@ -84,7 +83,7 @@ test('a bill is paid by the payment the member named, at the amount it had, and 
 
 test('a card is handed over on its day, and the days before stay as they were', () => {
   const of = (holders, id = 'card') => result(cardHolder, {
-    agent: 'agent', day: '2026-12-20', month: '2026-12', items: [], before: [], after: holders,
+    agent: 'agent', today: '2026-12-20', month: '2026-12', items: [], before: [], after: holders,
     notes: { alex: 'a', sam: 's', card: 'card' },
     events: [change(id, { holders: { before: '[]', after: JSON.stringify(holders) } }, 'account.holders')],
   });

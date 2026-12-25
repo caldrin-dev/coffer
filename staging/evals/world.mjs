@@ -21,7 +21,8 @@ export function ensureTemplates(days) {
 
 export class World {
   // A new server on a copy of the day's template, with the task's own setup and the agent's
-  // token. Only `--check` names a day before today, and coffer's own clock still says today.
+  // token. Only `--check` names a day before today, and coffer's own clock still says today: `day`
+  // is when the seed was made, and `today` and `month` are the household's as the server has them.
   static async open(task, day = today()) {
     ensureTemplates([day]);
     const world = new World();
@@ -38,13 +39,14 @@ export class World {
   async #prepare(task, day) {
     const { seeded, base } = this.server;
     this.day = day;
-    this.month = today().slice(0, 7);
     this.seeded = seeded;
     const admin = new Api(base, seeded.adminToken);
     const pages = await this.server.signIn('alex');
     this.agentToken = await pages.createToken('Assistant', task.token.scope, {}, task.token.areas);
     this.checkerToken = await pages.createToken('Checker', 'read');
     this.checker = new Api(base, this.checkerToken);
+    this.today = (await this.checker.get('/forecast')).as_of;
+    this.month = this.today.slice(0, 7);
     this.agent = (await new Api(base, this.agentToken).get('/me')).agent.id;
     this.notes = (await task.setup?.(admin, this)) ?? {};
     const { items } = await this.checker.get('/plan-items');
@@ -79,6 +81,7 @@ export class World {
     return {
       agent: this.agent,
       day: this.day,
+      today: this.today,
       month: this.month,
       notes: this.notes,
       items: this.items,

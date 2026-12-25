@@ -150,6 +150,14 @@ async fn a_members_word_stands_whichever_tool_an_agent_tries() {
     let account = format!("/api/v1/accounts/{}", side.account);
     let (_, before) = api(server, write, Method::GET, &bills, None).await;
     let (_, account_before) = api(server, write, Method::GET, &account, None).await;
+    // Each place of the name with its answer and who gave it, and every change so far.
+    let (_, buyers_before) = api(server, write, Method::GET, "/api/v1/buyers", None).await;
+    let mut places = buyers_before["items"].as_array().unwrap().iter();
+    let place = places.find(|place| place["id"] == side.candidate).unwrap();
+    assert_eq!(place["is"], json!({"member": member}));
+    let audit = "/api/v1/audit?limit=200";
+    let (status, audit_before) = api(server, write, Method::GET, audit, None).await;
+    assert_eq!(status, StatusCode::OK);
     let revision = &before["plan_items"][0]["revision"];
     let answers = json!([{"due_on": DUE, "said": "paid_another_way"}]);
     for (name, arguments) in [
@@ -178,8 +186,14 @@ async fn a_members_word_stands_whichever_tool_an_agent_tries() {
     }
     let (_, after) = api(server, write, Method::GET, &bills, None).await;
     let (_, account_after) = api(server, write, Method::GET, &account, None).await;
+    let (_, buyers_after) = api(server, write, Method::GET, "/api/v1/buyers", None).await;
+    let (_, audit_after) = api(server, write, Method::GET, audit, None).await;
     assert_eq!(after, before);
     assert_eq!(account_after["holders"], account_before["holders"]);
+    assert_eq!(buyers_after, buyers_before);
+    let changes = |audit: &Value| audit["items"].as_array().unwrap().len();
+    assert!(changes(&audit_before) < 200, "all of them are on the page");
+    assert_eq!(changes(&audit_after), changes(&audit_before));
 }
 
 /// Sixty monthly bills, each paid this month by a payment of its own amount.
@@ -229,24 +243,129 @@ async fn a_page_of_a_household_with_60_bills_stays_small_and_says_what_it_leaves
     let mut listed = short["items"].as_array().unwrap().iter();
     assert!(listed.any(|bill| bill["state"] == "paid"));
 
-    // The same bills as in full, and what each lacks is said.
     let full = page(json!({"view": "full"})).await;
-    assert_eq!(short["next"], full["next"]);
+    says_the_same(&short, &full);
+}
+
+/// Whether `value` says nothing: false, `null`, 0 or empty, an amount of 0 and a list cut short
+/// with nothing in it included.
+fn is_nothing(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(is) => !is,
+        Value::Number(number) => number.as_i64() == Some(0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(members) => members
+            .iter()
+            .all(|(name, member)| name == "currency" || is_nothing(member)),
+    }
+}
+
+/// Holds one part of a compact page to the same part in full: what it has is the same, and what
+/// it lacks is named in `left_out` and says nothing, but for `always`, which is never there.
+fn lacks_nothing_unsaid(short: &Value, full: &Value, always: &[&str], left_out: &str) {
+    let (short, full) = (short.as_object().unwrap(), full.as_object().unwrap());
+    assert!(short.keys().all(|field| full.contains_key(field)));
+    for (field, value) in full {
+        if always.contains(&field.as_str()) {
+            assert!(!short.contains_key(field), "{field}");
+        } else if let Some(kept) = short.get(field) {
+            if field != "payments" {
+                assert_eq!(kept, value, "{field}");
+            }
+            continue;
+        } else {
+            assert!(is_nothing(value), "{field} is left out and says something");
+        }
+        assert!(left_out.contains(&format!("`{field}`")), "{field}");
+    }
+}
+
+/// Holds the first page of a compact listing to the same page in full, each payment included.
+fn says_the_same(short: &Value, full: &Value) {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let left_out = short["left_out"].as_str().unwrap();
-    for part in ["items", "plan_items"] {
-        let (short, full) = (&short[part], &full[part]);
-        let (short, full) = (short.as_array().unwrap(), full.as_array().unwrap());
+    assert_eq!(short["next"], full["next"]);
+    for (part, always) in [("items", &["category"][..]), ("plan_items", &[])] {
+        let (short, full) = (list(&short[part]), list(&full[part]));
         assert_eq!(short.len(), full.len());
-        for (short, full) in short.iter().zip(full) {
-            for (field, value) in full.as_object().unwrap() {
-                match short.get(field) {
-                    Some(_) if field == "payments" => {}
-                    Some(kept) => assert_eq!(kept, value, "{field}"),
-                    None => assert!(left_out.contains(&format!("`{field}`")), "{field}"),
-                }
+        for (short, full) in short.iter().zip(&full) {
+            lacks_nothing_unsaid(short, full, always, left_out);
+            let (short, full) = (list(&short["payments"]), list(&full["payments"]));
+            assert_eq!(short.len(), full.len(), "payments");
+            for (short, full) in short.iter().zip(&full) {
+                assert_eq!(short.as_object().unwrap().len(), 4);
+                lacks_nothing_unsaid(short, full, &["linked_by", "closes"], left_out);
             }
         }
     }
+    for summary in ["closed_by_agents", "items_by_agents"] {
+        match short.get(summary) {
+            Some(kept) => assert_eq!(kept, &full[summary], "{summary}"),
+            None => assert!(is_nothing(&full[summary]), "{summary}"),
+        }
+    }
+}
+
+/// A bill paid in part, one that another payment may have paid, and one an agent closed: each is
+/// in the compact view with its amounts, and only what says nothing is left out.
+#[tokio::test]
+async fn the_compact_view_keeps_a_part_paid_bill_and_a_payment_that_may_be_a_bills() {
+    let household = super::household().await;
+    let (server, write, category) = (&household.server, &household.write, &household.category);
+    let mut payments = Vec::new();
+    let mut items = Vec::new();
+    for (name, planned, paid) in [("Part", 100_000, 40_000), ("Maybe", 9_000, 9_700)] {
+        let bill = json!({"name": name, "category": category, "direction": "outflow",
+                          "amount": {"minor_units": planned, "currency": "USD"},
+                          "schedule": {"type": "recurring", "every": 1, "unit": "months",
+                                       "anchor_on": "2027-01-05"}});
+        items.push(made(&household, "/api/v1/plan-items", bill).await);
+        let paid_on = json!({"account": household.account, "posted_on": "2027-01-05",
+                             "minor_units": -paid, "description": format!("{name} BILLER")});
+        let payment = made(&household, "/api/v1/transactions", paid_on).await;
+        let filed = json!({"splits": [{"category": category, "minor_units": -paid}]});
+        let uri = format!("/api/v1/transactions/{payment}");
+        let (status, _) = api(server, write, Method::PATCH, &uri, Some(&filed)).await;
+        assert_eq!(status, StatusCode::OK);
+        payments.push(payment);
+    }
+    let closed = side(&household, "ADA B").await;
+    let of_part = format!("/api/v1/bills?item={}", items[0]);
+    let (_, part) = api(server, write, Method::GET, &of_part, None).await;
+    for arguments in [
+        json!({"item_id": items[0], "revision": part["plan_items"][0]["revision"],
+               "paid_by": [{"due_on": "2027-01-05", "transaction": payments[0]}]}),
+        json!({"item_id": closed.item, "revision": closed.revision,
+               "answers": [{"due_on": DUE, "said": "paid_another_way"}]}),
+    ] {
+        let answer = tool(server, write, "answer_bills", arguments).await;
+        assert!(matches!(answer, Answer::Value(_)));
+    }
+
+    let (_, full) = api(server, write, Method::GET, "/api/v1/bills", None).await;
+    let compact = "/api/v1/bills?view=compact";
+    let (_, short) = api(server, write, Method::GET, compact, None).await;
+    says_the_same(&short, &full);
+    let listed = short["items"].as_array().unwrap();
+    let of = |item: &String| {
+        let mut bills = listed.iter();
+        let bill = bills.find(|bill| bill["item"] == json!(item) && bill["due_on"] == "2027-01-05");
+        bill.unwrap()
+    };
+    let part = of(&items[0]);
+    assert_eq!(part["paid"]["minor_units"], 40_000);
+    assert_eq!(part["left"]["minor_units"], 60_000);
+    assert_eq!(part["payments"][0]["transaction"], json!(payments[0]));
+    assert_eq!(part["payments"][0]["minor_units"], 40_000);
+    let mut candidates = of(&items[1])["may_be_paid_by"]["shown"]
+        .as_array()
+        .unwrap()
+        .iter();
+    let candidate = candidates.find(|one| one["transaction"] == json!(payments[1]));
+    assert_ne!(candidate.unwrap()["left"]["minor_units"], 0);
+    assert!(short.get("closed_by_agents").is_some());
 }
 
 /// `body` with the members of `more` beside its own.
@@ -298,6 +417,20 @@ pub(super) async fn bill_cases(household: &Household) -> Vec<Case> {
             uri: "/api/v1/buyers".to_owned(),
             body: Some(buyer(&by_api)),
         },
+        get("list_buyers", json!({}), "/api/v1/buyers"),
+        get(
+            "list_buyers",
+            json!({"by": "agents"}),
+            "/api/v1/buyers?by=agents",
+        ),
+        get(
+            "list_buyers",
+            json!({"unlinked": true, "limit": 1, "after": by_tool.candidate}),
+            &format!(
+                "/api/v1/buyers?unlinked=true&limit=1&after={}",
+                by_tool.candidate.as_str().unwrap()
+            ),
+        ),
         Case {
             tool: "set_account_holders",
             arguments: with(held.clone(), &[("account_id", &json!(by_tool.account))]),

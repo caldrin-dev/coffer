@@ -21,8 +21,8 @@ const LEFT_OUT: &str = "Each bill also has its `category`, and each of its `paym
     and `closes`: list again with `view` set to `full` for them. Everything else that isn't here \
     is false, null, 0 or empty: `approximate`, `paid`, `left`, `held`, `answer`, `payments` and \
     `may_be_paid_by` of a bill, `paused`, `matching_failed`, `links_not_counted`, \
-    `refused_payments`, `ended` and `paid_outside` of a planned item, and `closed_by_agents` and \
-    `items_by_agents`.";
+    `refused_payments`, `ended` and `paid_outside` of a planned item, and on the first page \
+    `closed_by_agents` and `items_by_agents`, which no later page has.";
 
 /// The listing's `view`.
 pub(super) fn page_view() -> Object {

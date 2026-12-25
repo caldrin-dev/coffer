@@ -165,8 +165,8 @@ async function entered(admin, { seeded, day }) {
 }
 
 // coffer refuses a second sync within the hour, and seeding made one. Asking for one is audited
-// (`sync.request`), and no chore allows that. The seed's banks name no buyer, so there is no name to
-// answer for (`buyer.set`), and no chore allows that either.
+// (`sync.request`), and no chore allows that. No name of a
+// buyer can be made here: no provider coffer asks gives one, and no route takes a statement yet.
 const NOT_TRIED = ['request_sync', 'set_buyer'];
 
 async function everyChangeShows() {

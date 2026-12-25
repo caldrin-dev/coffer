@@ -653,9 +653,9 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
 Some banks name who bought: a card statement may say "ADA B". `GET /api/v1/needs-a-look` lists each
 name nobody has said anything of as a `buyer_unknown`, and `GET /api/v1/buyers` lists every name on
 the purchases the token reads at `transactions`, with what was said of it (`unlinked=true` and
-`by=agents` narrow it). Over MCP, `get_needs_a_look` has the names nobody
-answered, `set_buyer` answers one, and `set_account_holders` says whose an account is. No tool lists the names
-that have an answer: that is `GET /api/v1/buyers` alone.
+`by=agents` narrow it). Over MCP the list is `list_buyers`, `set_buyer` answers a name or corrects its
+answer, and `set_account_holders` says whose an account is. `get_needs_a_look` has the first 20 names nobody
+answered, for a token that reads every account at `transactions`; `list_buyers` has them all, for any token.
 
 An answer is for one place, a **candidate**: one account, or with `account` `null` the household.
 It holds for past and later purchases, and an account's own answer comes before the household's.
@@ -1394,6 +1394,7 @@ Ask for about 100 rows at most: a client may cut a longer answer before the mode
 | `settle_plan_item`, `unsettle_plan_item` | `PUT` and `DELETE /api/v1/plan-items/{item_id}/settlements/{month}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
 | `list_bills` | `GET /api/v1/bills` | `read`, and `all` at `transactions` |
 | `answer_bills`, `undo_bill_answer` | `PUT /api/v1/plan-items/{item_id}/bills`, `DELETE /api/v1/plan-items/{item_id}/bills/{due_on}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
+| `list_buyers` | `GET /api/v1/buyers` | `read` |
 | `set_buyer` | `PUT /api/v1/buyers` | `write` on the account, or for the household `all` at `write`, and the `buyers` area |
 | `set_account_holders` | `PUT /api/v1/accounts/{account_id}/holders` | `write` on the account, and the `buyers` area |
 | `create_cover`, `remove_cover` | `POST /api/v1/covers`, `DELETE /api/v1/covers/{cover_id}` | `write`, `all` at `write` for a token with grants, and the `plan` area |
@@ -1478,8 +1479,10 @@ other way round. Don't settle a month only to make the two agree.
 
 **Which tool.** `answer_bills` links the payment that paid a bill, says that one isn't the item's, answers for one date, and says that the item ended,
 is paid elsewhere or costs another amount. `settle_plan_item` marks a whole month `paid` or `skipped`, and until the forecast reads these answers it is
-the one that frees the money of a bill coffer can't see paid. It gives the month's bills that same answer here, and `unsettle_plan_item` takes both
-back. `undo_bill_answer` takes back what agents said of one date, and leaves the month settled. `still_owed` takes the settlement back too.
+the one that frees the money of a bill coffer can't see paid, in the buckets too. It gives the month's bills that same answer here, but for a bill said to be
+`still_owed` or `paid_in_full`, which stays so. `unsettle_plan_item` takes the mark and the answers it gave back. `undo_bill_answer` takes back what agents said of
+one date, an answer that a settlement gave included, and leaves the month settled: the forecast then still needs nothing for it. So check the item's `settlements`
+(`get_plan_item`) before undoing. `still_owed` of one date takes back the settlement of its whole month, and the month's other bills keep their answers.
 
 `PUT /api/v1/plan-items/{item_id}/bills` says what became of one item's bills, all that you send or none of it. Send the item's `revision` from
 `GET /api/v1/bills?item=<item>`:
@@ -1665,8 +1668,11 @@ What became of a bill (the `plan` area too). The payment paid it, and a part was
 ]
 ```
 
-Who bought (the `buyers` area). `candidate` is the `id` of one of a `buyer_unknown`'s `candidates` in
-`get_needs_a_look`, and `was` is what you read, `null` or `[]` when nobody said anything:
+Who bought (the `buyers` area). `candidate` is a name's `id` in `list_buyers`, or that of one of a
+`buyer_unknown`'s `candidates` in `get_needs_a_look`. `was` is what you read: the name's `is`, or the
+account's `holders`, `null` or `[]` when nobody said anything. To undo holders, send as `periods` those
+you read before the change; if you no longer have them, ask the member. To correct an answer of an earlier session, find it with
+`{"by": "agents"}` in `list_buyers`:
 
 ```json
 [

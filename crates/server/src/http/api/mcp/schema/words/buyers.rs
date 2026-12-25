@@ -8,7 +8,8 @@ pub(super) const WORDS: &[Row] = &[
         "set_buyer.candidate",
         "The `id` of a name, as `listBuyers` or `getNeedsALook` gave it. It says which name, and \
          whether the answer is for one account or for the household.",
-        "The `id` of one of the name's `candidates`.",
+        "The name's `id` in `list_buyers`, or that of one of its `candidates` in \
+         `get_needs_a_look`.",
     ),
     (
         "set_account_holders",
@@ -24,8 +25,9 @@ pub(super) const WORDS: &[Row] = &[
         "set_account_holders.from",
         "The first day it is theirs (ISO 8601), which leaves every earlier day as it was. Left \
          out, it always was theirs, whatever was said before.",
-        "The first day it is theirs, which leaves every earlier day as it was. Left out, it \
-         always was theirs, whatever was said before.",
+        "The first day it is theirs. Every earlier day stays as it was, and every later period \
+         goes: to keep one, send `periods`. Left out, it always was theirs, whatever was said \
+         before.",
     ),
     (
         "set_account_holders.was",
