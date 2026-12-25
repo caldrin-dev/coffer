@@ -240,7 +240,7 @@ impl PlanBefore {
             let after = tx.item_bills(self.bills.item.id, self.month).await?;
             let standing = Standing::read(tx, &after, &dates, self.day).await?;
             let counted = BillsStanding::read(tx, &after, self.day).await?;
-            let went = |on| places.of(on).unwrap_or(on);
+            let went = |on| (!places.is_parted(on)).then(|| places.of(on).unwrap_or(on));
             words.still_stand(&after, (&standing, &counted), went)?;
         }
         Ok(changes)
@@ -257,10 +257,7 @@ impl PlanBefore {
         let item = after.item.id;
         let links = self.bills.records.payments.iter();
         let links: Vec<BillLink> = links.map(BillPaymentRecord::link).collect();
-        let is_parted = |link: &&BillLink| {
-            let on = link.bill.on;
-            !is_coffers(link) && (places.is_gone(on) || places.day_is_anothers(on))
-        };
+        let is_parted = |link: &&BillLink| !is_coffers(link) && places.is_parted(link.bill.on);
         if let Some(link) = links.iter().find(is_parted) {
             return Err(LedgerError::PartsBill(PartedBill::Payment {
                 transaction: link.transaction,
@@ -539,6 +536,12 @@ impl Places {
     /// Whether another bill has that day now, and the one that had it, if any, no other.
     fn day_is_anothers(&self, on: Date) -> bool {
         self.taken.contains_key(&on) && self.of(on).is_none()
+    }
+
+    /// Whether the change leaves what was said of that day's bill without a bill of its own. What
+    /// already waited for its day to come back only is once another bill has that day.
+    fn is_parted(&self, on: Date) -> bool {
+        self.is_gone(on) || self.day_is_anothers(on)
     }
 }
 
