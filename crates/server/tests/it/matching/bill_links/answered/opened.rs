@@ -280,6 +280,39 @@ impl Closed {
     }
 }
 
+/// Whoever waits for a change isn't told of a write that is refused, nor of what was tried and taken
+/// back for it.
+#[tokio::test]
+async fn a_refused_write_tells_nobody_that_waits() {
+    let hers = Closed::new(Rests::Amount, true).await;
+    let mut bell = hers.rent.world.server.store.bell();
+    for is_paused in [false, true] {
+        if is_paused {
+            hers.agent_sets_active(false).await;
+            assert!(rings(&mut bell).await, "a write that is made is told");
+        }
+        for way in [Way::Files, Way::FilesInABatch, Way::Deletes] {
+            let case = format!("{way:?}, paused: {is_paused}");
+            // A batch comes with a purchase of its own, which is told.
+            let uri = "/api/v1/transactions/batch";
+            let filed = json!([{"category": hers.clothes, "minor_units": -1_000}]);
+            let batch = json!({"operations": [{"id": hers.later, "patch": {"splits": filed}}]});
+            let refused = match way {
+                Way::FilesInABatch => hers.agent_sends(Method::POST, uri, &batch).await,
+                _ => hers.go(way).await,
+            };
+            detail_of(&refused, &case);
+            assert!(!rings(&mut bell).await, "{case}");
+        }
+    }
+}
+
+/// Whether the bell rang since it was last asked.
+async fn rings(bell: &mut coffer_store::Bell) -> bool {
+    let rung = tokio::time::timeout(std::time::Duration::ZERO, bell.rung());
+    rung.await.is_ok()
+}
+
 /// While the item is paused it has no bills, and coffer judges no link of it. An agent that reached the
 /// payment meanwhile would open the bill once anybody takes the item up again, so it is refused as if
 /// the item weren't paused. The pause by itself opens nothing, and neither does its end.
