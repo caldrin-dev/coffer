@@ -172,7 +172,7 @@ places 25, the tool 30 from its start as today, and 5 to answer.
 ## 7. Every route in a class
 The class is an argument of the function that adds a route, one for each method, and axum's own function is refused by a
 lint elsewhere in the server's library. A test names every route under its class and compares that with the server, the
-OpenAPI document (91 operations) and the tools. The size of a body is a separate setting, since a tool that only reads
+OpenAPI document (97 operations) and the tools. The size of a body is a separate setting, since a tool that only reads
 still arrives in a POST.
 
 | Class | Takes, after the entry |
@@ -190,7 +190,7 @@ A **GET is Read and anything else Write**, but for these:
 
 | Class | API operations | Pages |
 |---|---|---|
-| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `listBillNames` (it counts the words of a year's payments), `listBills` (it compares the open bills with the payments since), `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
+| Report | `getBuckets`, `getCashProjection`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `listBillNames` (it counts the words of a year's payments), `listBills` (it compares the open bills with the payments since), `listBuyers` (it groups every purchase that names a buyer), `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
 | Write with a report | `createCover`: it works out the month's buckets under the write lock. `answerBills` and `undoBillAnswer`: they work out the bills under it | none |
 | Long | `applyRule`, `undoRule` | POST `/rules/{id}/apply`, `/rules/{id}/undo` |
 | Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |

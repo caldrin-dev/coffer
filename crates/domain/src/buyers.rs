@@ -4,12 +4,17 @@
 //! expression for every reader, and its tests compare the two.
 
 mod holders;
+mod unknown;
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 pub use holders::{HolderError, HolderHistory, HolderPeriod, MAX_HOLDER_PERIODS};
+pub use unknown::{
+    BuyerCandidate, Likeness, MOST_UNKNOWN_LISTED, MemberNamed, ShownBuyer, UnknownBuyer,
+    UnknownBuyers, likeness,
+};
 
 use crate::ids::{AccountId, MemberId};
 use crate::transactions::Buyer;
@@ -55,13 +60,6 @@ pub struct Person {
     #[cfg_attr(feature = "openapi", schema(required))]
     pub from: Option<PersonFrom>,
 }
-
-mod unknown;
-
-pub use unknown::{
-    BuyerCandidate, Likeness, MOST_UNKNOWN_LISTED, MemberNamed, ShownBuyer, UnknownBuyer,
-    UnknownBuyers, likeness,
-};
 
 /// What somebody said a bank's name for a buyer is: `{"member": "<id>"}`, or `"not_a_member"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

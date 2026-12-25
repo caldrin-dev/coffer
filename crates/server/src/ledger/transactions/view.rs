@@ -10,8 +10,7 @@ use coffer_domain::ids::{
 };
 use coffer_domain::money::Money;
 use coffer_domain::policy::AccountAccess;
-use coffer_domain::transactions::{
-    Buyer,ReviewStatus, TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, ReviewStatus, TransactionFlag, TransactionOrigin};
 use coffer_store::{Attribution, SourceRecord, StoreTx, TransactionRecord};
 use jiff::Timestamp;
 use jiff::civil::Date;

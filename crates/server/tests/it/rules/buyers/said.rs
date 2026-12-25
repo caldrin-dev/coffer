@@ -70,8 +70,8 @@ async fn what_a_link_says_and_who_may_say_it() {
 }
 
 fn conflict<T>(answer: Result<T, LedgerError>) -> Option<ProblemCode> {
-    match answer {
-        Err(LedgerError::Conflict(code, _)) => Some(code),
+    match answer.err()? {
+        LedgerError::Conflict(code, _) => Some(code),
         _ => None,
     }
 }
@@ -98,7 +98,7 @@ async fn an_agent_needs_the_area_and_never_overrules_a_member() {
             scope: Scope::Write,
             areas: TokenAreas::only([WriteArea::Review]),
         },
-        ..agent.clone()
+        ..agent
     };
     let linked = set(&review_only, "DAN", is_ada, None).await;
     let start = HeldFrom::TheStart;

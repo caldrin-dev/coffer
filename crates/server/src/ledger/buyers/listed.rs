@@ -80,7 +80,9 @@ pub(super) fn places(names: &BuyerNames) -> Vec<Place> {
         found.entry(place.clone()).or_insert_with(gone);
     }
     let taken_back = names.taken_back.iter();
-    let taken_back: BTreeSet<_> = taken_back.map(|one| (one.key.as_str(), one.scope)).collect();
+    let taken_back: BTreeSet<_> = taken_back
+        .map(|one| (one.key.as_str(), one.scope))
+        .collect();
     let places = found.into_iter().map(|((key, scope), (buyer, purchases))| {
         let household = (key.clone(), BuyerScope::Household);
         let link = links.get(&(key.clone(), scope)).copied();

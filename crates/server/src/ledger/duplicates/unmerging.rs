@@ -49,7 +49,7 @@ fn made(created: &TransactionRecord, from: TransactionId, moving: &SourceRecord)
         .set("description", created.raw_description.as_str())
         .set("payee", created.payee.as_ref().map(Payee::as_str))
         .set("memo", created.memo.as_ref().map(Memo::as_str))
-        .set("buyer", moving.fields.buyer.as_ref().map(Buyer::as_str))
+        .set("buyer", moving.fields.buyer.as_ref().map(Buyer::shown))
         .set("source", moving.id)
 }
 

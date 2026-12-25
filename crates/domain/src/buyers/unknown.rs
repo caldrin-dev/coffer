@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::Serialize;
 
+use crate::audit::AuditValue;
 use crate::ids::{AccountId, MemberId};
 use crate::text::{is_blank_looking, is_format_char};
 use crate::transactions::{Buyer, name_key};
@@ -33,6 +34,13 @@ impl fmt::Debug for ShownBuyer {
     }
 }
 
+/// The audit log is served too, so it holds a name only like this.
+impl From<ShownBuyer> for AuditValue {
+    fn from(name: ShownBuyer) -> Self {
+        Self::Text(name.0)
+    }
+}
+
 impl Buyer {
     /// The name as answers have it. The only way there is to serve one.
     #[must_use]
@@ -42,7 +50,11 @@ impl Buyer {
                 || is_format_char(c)
                 || is_blank_looking(c)
                 || matches!(c, '\u{2028}' | '\u{2029}');
-            if harms { char::REPLACEMENT_CHARACTER } else { c }
+            if harms {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                c
+            }
         };
         ShownBuyer(self.as_str().chars().map(harmless).collect())
     }

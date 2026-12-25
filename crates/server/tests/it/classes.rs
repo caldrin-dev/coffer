@@ -27,11 +27,11 @@ const OPERATIONS: &[(&str, &str)] = &[
         "report",
         "dryRunRule getBuckets getCashProjection getForecast whatIfForecast getFreeMoney
          getFuture getNeedsALook getNetWorth getPlanVsActual getSpending getSpendingComparison
-         listBillNames listBills",
+         listBillNames listBills listBuyers",
     ),
     (
         "write",
-        "updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
+        "setBuyer setAccountHolders updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
          createAccount updateAccount setBalance removeBalance createCategory updateCategory
          createCategoryGroup updateCategoryGroup createRule updateRule deleteRule
          createTransaction batchUpdateTransactions mergeTransactions unmergeTransaction

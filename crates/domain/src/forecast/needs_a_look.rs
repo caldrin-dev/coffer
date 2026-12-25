@@ -167,11 +167,14 @@ impl NeedsALook {
         let is_after = |entry: &LookEntry| matches!(entry, LookEntry::AutoCovered { .. });
         let at = self.entries.iter().position(is_after);
         let at = at.unwrap_or(self.entries.len());
-        let named = unknown.first.into_iter().map(|one| LookEntry::BuyerUnknown {
-            name: one.name,
-            purchases: one.purchases,
-            candidates: one.candidates,
-        });
+        let named = unknown
+            .first
+            .into_iter()
+            .map(|one| LookEntry::BuyerUnknown {
+                name: one.name,
+                purchases: one.purchases,
+                candidates: one.candidates,
+            });
         let count = unknown.more;
         let more = (count > 0).then_some(LookEntry::MoreBuyersUnknown { count });
         let entries: Vec<LookEntry> = named.chain(more).collect();

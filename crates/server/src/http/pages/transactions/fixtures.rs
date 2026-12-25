@@ -30,6 +30,7 @@ pub(super) fn transaction(account: AccountId, minor_units: i64) -> TransactionVi
         description: "Corner shop purchase".to_owned(),
         payee: Some("Corner shop".to_owned()),
         memo: None,
+        buyer: None,
         notes: None,
         review: ReviewStatus::Reviewed,
         assignee: None,

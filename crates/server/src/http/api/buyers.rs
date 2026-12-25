@@ -222,6 +222,8 @@ pub(super) async fn set_holders(
     TypedJson(body): TypedJson<SetHolders>,
 ) -> Result<Json<AccountHolders>, Problem> {
     let (change, was) = body.into_change()?;
-    let held = state.ledger.set_holders(&actor, path.account_id, change, &was);
+    let held = state
+        .ledger
+        .set_holders(&actor, path.account_id, change, &was);
     Ok(Json(held.await?))
 }

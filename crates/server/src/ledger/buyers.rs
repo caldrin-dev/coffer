@@ -259,9 +259,7 @@ impl Ledger {
             None => tx.delete_buyer_link(id).await?,
         }
         // The name and the account on both sides, or an entry wouldn't say what it is about.
-        let name = |link: &Option<BuyerLinkRecord>| {
-            link.as_ref().map(|link| link.buyer.as_str().to_owned())
-        };
+        let name = |link: &Option<BuyerLinkRecord>| link.as_ref().map(|link| link.buyer.shown());
         let account =
             |link: &Option<BuyerLinkRecord>| link.as_ref().and_then(|link| link.scope.account());
         let is = |link: &Option<BuyerLinkRecord>| link.as_ref().map(|link| said(link.is));
@@ -361,10 +359,11 @@ impl Ledger {
 
 impl AccountHolders {
     pub(super) fn of(account: AccountId, holding: AccountHolding) -> Self {
+        let AccountHolding { history, said } = holding;
         Self {
             account,
-            holders: holding.history.periods().to_vec(),
-            holders_said_by: holding.said.map(|(by, at)| BuyerSaidBy::new(by, at)),
+            holders: history.periods().to_vec(),
+            holders_said_by: said.map(|(by, at)| BuyerSaidBy::new(by, at)),
         }
     }
 }

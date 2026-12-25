@@ -4,10 +4,10 @@
 
 mod said;
 
-pub use said::{AccountHolding, BuyerNames, SeenBuyer, TakenBack};
-pub(crate) use said::read_names;
-
 use std::collections::{BTreeSet, HashMap};
+
+pub(crate) use said::read_names;
+pub use said::{AccountHolding, BuyerNames, SeenBuyer, TakenBack};
 
 use coffer_domain::buyers::{BuyerIs, BuyerScope, HolderHistory, HolderPeriod, Person, PersonFrom};
 use coffer_domain::ids::{AccountId, AgentTokenId, BuyerLinkId, MemberId};
@@ -173,7 +173,7 @@ impl Names {
             }
             (_, Some(link)) => {
                 let name = self.others.get(&link).ok_or_else(unnamed)?;
-                Ok(SpendingPerson::NotAMember(link, name.clone()))
+                Ok(SpendingPerson::NotAMember(link, name.shown()))
             }
             (_, None) => Ok(SpendingPerson::Nobody),
         }
