@@ -133,8 +133,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -272,8 +312,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -397,8 +477,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -523,8 +643,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -688,8 +848,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -826,8 +1026,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -945,8 +1185,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1154,8 +1434,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1434,8 +1754,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1559,8 +1919,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1685,8 +2085,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1801,8 +2241,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1940,8 +2420,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2068,8 +2588,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2209,8 +2769,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2337,8 +2937,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2453,8 +3093,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2550,8 +3230,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2691,6 +3411,26 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
             "content": {
@@ -2712,7 +3452,7 @@
             }
           },
           "503": {
-            "description": "`busy`: too many setup tokens are being claimed, or the server is stopping. This one was not claimed: send it again after `Retry-After`.",
+            "description": "`busy`: too many setup tokens are being claimed, or the server is stopping. This one was not claimed: send it again after `Retry-After`. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2822,6 +3562,26 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
             "content": {
@@ -2843,7 +3603,7 @@
             }
           },
           "503": {
-            "description": "`busy`: too many connections are being changed, or the server is stopping. Nothing changed: send it again after `Retry-After`.",
+            "description": "`busy`: too many connections are being changed, or the server is stopping. Nothing changed: send it again after `Retry-After`. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2980,6 +3740,26 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
             "content": {
@@ -3001,7 +3781,7 @@
             }
           },
           "503": {
-            "description": "`busy`: too many setup tokens are being claimed, or the server is stopping. This one was not claimed: send it again after `Retry-After`.",
+            "description": "`busy`: too many setup tokens are being claimed, or the server is stopping. This one was not claimed: send it again after `Retry-After`. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3119,7 +3899,7 @@
             }
           },
           "429": {
-            "description": "`sync_rate_limited`: the connection's limits allow no sync yet.",
+            "description": "`sync_rate_limited`: the connection's limits allow no sync yet. Or `rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -3140,6 +3920,26 @@
           },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3283,8 +4083,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3408,8 +4248,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3547,8 +4427,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3658,8 +4578,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3805,8 +4765,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3922,8 +4922,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4038,8 +5078,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4154,8 +5234,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4271,8 +5391,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4387,8 +5547,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4514,8 +5714,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4653,8 +5893,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4763,8 +6043,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4909,8 +6229,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5038,8 +6398,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5145,8 +6545,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5261,8 +6701,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5376,8 +6856,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5492,8 +7012,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5621,8 +7181,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5718,8 +7318,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5834,8 +7474,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5950,8 +7630,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6097,8 +7817,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6236,8 +7996,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6361,8 +8161,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6470,8 +8310,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6606,8 +8486,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6753,8 +8673,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6871,8 +8831,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6996,8 +8996,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7134,8 +9174,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7272,8 +9352,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7390,8 +9510,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7508,8 +9668,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7646,8 +9846,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7790,8 +10030,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7944,8 +10224,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8093,8 +10413,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8302,8 +10662,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8443,8 +10843,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8559,8 +10999,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8698,8 +11178,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8823,8 +11343,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8922,8 +11482,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9048,8 +11648,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9156,6 +11796,26 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
             "content": {
@@ -9167,7 +11827,7 @@
             }
           },
           "503": {
-            "description": "`busy`: with `outcome` `not_started`, other rules ran for the 25 seconds it waits for its turn, or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
+            "description": "`busy`: with `outcome` `not_started`, other rules ran for the 25 seconds it waits for its turn, or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9302,8 +11962,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9410,6 +12110,26 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
             "content": {
@@ -9421,7 +12141,7 @@
             }
           },
           "503": {
-            "description": "`busy`: with `outcome` `not_started`, other rules ran for the 25 seconds it waits for its turn, or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on.",
+            "description": "`busy`: with `outcome` `not_started`, other rules ran for the 25 seconds it waits for its turn, or the server is stopping, and nothing was done: send it again after `Retry-After`. With `unknown`, the server stopped it partway: send it again to carry on. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9794,8 +12514,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9933,8 +12693,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10076,8 +12876,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10192,8 +13032,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10317,8 +13197,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10435,8 +13355,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10571,8 +13531,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10709,8 +13709,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10847,8 +13887,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10972,8 +14052,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11122,8 +14242,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11263,8 +14423,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11388,8 +14588,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11487,8 +14727,48 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19491,6 +22771,7 @@
           "currency_mismatch",
           "unusual_rate",
           "request_timeout",
+          "rate_limited",
           "internal"
         ]
       },

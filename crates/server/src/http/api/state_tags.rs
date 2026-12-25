@@ -2,8 +2,8 @@
 //! already holds.
 //!
 //! - **Taken before the answer is read.** [`ApiActor`](crate::http::extract::ApiActor) fills
-//!   the request's [`TagSlot`] before the handler runs, from what it read before it even
-//!   looked the credential up.
+//!   the request's [`TagSlot`] before the handler runs, from what was read before the
+//!   credential was even looked up, and before the request waited for its places.
 //! - **Only for the phone app.** The state moves with every write, so it would tell an agent
 //!   whose token misses an account that something changed there. No token's answer is tagged,
 //!   limited or not, so that they look alike whatever it may see: one that sees every account

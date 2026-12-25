@@ -4,8 +4,10 @@
 
 use coffer_domain::policy::{AccountLevel, GrantTarget};
 use coffer_server::household_state::HouseholdState;
+use coffer_server::places::{Limits, Needs};
 use coffer_server::testkit::SoftAuthenticator;
 use coffer_server::testkit::phone::{APP_VERIFIER, app_code};
+use coffer_store::Credential;
 use jiff::SignedDuration;
 
 use super::*;
@@ -368,6 +370,41 @@ async fn a_refusal_stays_one_with_the_right_tag() {
     ask(&world, Method::DELETE, ended, &phone, &[], None).await;
     let answer = read(&world, ACCOUNTS, &phone, &sent).await;
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+/// Its token was looked up before the change, so its answer may be of before it: told the state
+/// of after it, the app would keep that answer for good.
+#[tokio::test]
+async fn an_answer_that_waited_for_its_places_has_the_state_from_before() {
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = world.phone(&mut auth).await;
+    let current = read(&world, "/api/v1/app-sessions/current", &phone, &[]).await;
+    let app = Credential::App(current.json()["id"].as_str().unwrap().parse().unwrap());
+    let before = state_of(&world, &phone).await;
+
+    let places = &world.server.places;
+    let running = Needs {
+        running: true,
+        ..Needs::NOTHING
+    };
+    let mut held = Vec::new();
+    for _ in 0..Limits::default().running {
+        held.push(places.enter(app).unwrap().hold(running).await.unwrap());
+    }
+    let change = async {
+        while places.entered(app) == held.len() {
+            tokio::task::yield_now().await;
+        }
+        let good = json!({"name": "New", "kind": "savings", "currency": "EUR"});
+        let agent = world.agent(Scope::Write, Vec::new()).await;
+        let made = ask(&world, Method::POST, ACCOUNTS, &agent, &[], Some(&good)).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        held.clear();
+    };
+    let (answer, ()) = tokio::join!(read(&world, ACCOUNTS, &phone, &[]), change);
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.tag(), Some(format!("W/\"{before}\"").as_str()));
+    assert_ne!(state_of(&world, &phone).await, before);
 }
 
 #[tokio::test]

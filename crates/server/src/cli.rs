@@ -486,6 +486,7 @@ pub async fn open_state(config: Config) -> Result<AppState, CliError> {
         sync,
         fx,
         idempotency,
+        places: Arc::default(),
         store,
         config,
         clock,
@@ -657,7 +658,7 @@ pub async fn serve_within(
     let stopping = stop_with_the_server(stopped.clone());
     let bills = crate::bills::spawn(state.store.clone(), matcher, stopping);
     let (sync, ledger) = (Arc::clone(&state.sync), Arc::clone(&state.ledger));
-    let store = state.store.clone();
+    let (store, places) = (state.store.clone(), Arc::clone(&state.places));
     let connections_stop = stopped.clone();
     let serving = async {
         let (stopping, rules) = (Arc::clone(&sync), Arc::clone(&ledger));
@@ -700,10 +701,10 @@ pub async fn serve_within(
         served
     };
     let ended = tokio::select! {
-        never = http::busy::log_now_and_then(&store) => match never {},
+        never = http::busy::log_now_and_then(&store, &places) => match never {},
         ended = within_limit_of_stop(stopped, STOP_WITHIN, serving) => ended,
     };
-    http::busy::log(&store);
+    http::busy::log(&store, &places);
     if let Some(served) = ended {
         served?;
     } else {

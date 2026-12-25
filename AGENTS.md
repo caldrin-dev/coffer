@@ -103,7 +103,9 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   the one read transaction for what needs a look (buckets, thresholds and the review count), and with
   `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines, and `statements/records.rs`, which purchase shows each record, which record each line of an import stood for, and what that proves of two purchases): the connection an account takes them through (provider `statement`, which
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
-- `coffer-server` (`crates/server`): `config` and `secrets`; `listener` (how many connections are
+- `coffer-server` (`crates/server`): `config` and `secrets`; `places` (the places requests run in, so many for each
+  credential and so many reports for all; `http/places.rs` takes them by the route's class, before the handler, and work
+  that starts a task takes them along); `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the phone app's answers are
   tagged with: the number of changes, the household's day, who asks and a key made at each start); `auth` (passkey

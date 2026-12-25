@@ -19,6 +19,7 @@ mod late_body;
 mod outcome;
 mod pages;
 mod panic_answer;
+mod places;
 pub mod problem;
 pub(crate) mod routes;
 mod static_files;
@@ -33,12 +34,14 @@ use coffer_store::Store;
 
 use self::idempotency::RequestHasher;
 pub(crate) use self::late_body::BODY_TIME;
+use self::places::Taking;
 use self::routes::{Classes, Routes};
 use crate::appearance::Appearance;
 use crate::auth::{AccessResolver, AgentTokens, Identity, Sessions};
 use crate::config::Config;
 use crate::fx::FxService;
 use crate::ledger::Ledger;
+use crate::places::Places;
 use crate::sync::engine::SyncService;
 
 /// Shared state of every handler.
@@ -59,6 +62,8 @@ pub struct AppState {
     pub fx: Arc<FxService>,
     /// Hashes requests made with an `Idempotency-Key`.
     pub idempotency: Arc<RequestHasher>,
+    /// The places requests run in.
+    pub places: Arc<Places>,
     pub store: Store,
     pub config: Config,
     pub clock: Arc<dyn Clock>,
@@ -87,6 +92,30 @@ pub(crate) fn router_within(state: AppState, body_time: Duration) -> Router {
 pub fn router_with_test_routes(state: AppState, extra: Router<AppState>) -> Router {
     let (router, classes) = routes(&state).into_parts();
     layered(router.merge(extra), classes, state, BODY_TIME)
+}
+
+/// What a token asks of [`router_with_test_work`] for work with the places of a plain read.
+#[cfg(feature = "testkit")]
+pub const TEST_READ: &str = "/api/test-read";
+/// The same with the places of a report.
+#[cfg(feature = "testkit")]
+pub const TEST_REPORT: &str = "/api/test-report";
+
+/// The application router, where `handler` answers `GET` [`TEST_READ`] and [`TEST_REPORT`]: how
+/// a test sees who runs at once, and when their places come back.
+#[cfg(feature = "testkit")]
+pub fn router_with_test_work<H, T>(state: AppState, handler: H) -> Router
+where
+    H: axum::handler::Handler<T, AppState>,
+    T: 'static,
+{
+    let read = routes::get(routes::Class::Read, handler.clone());
+    let report = routes::get(routes::Class::Report, handler);
+    let (router, classes) = routes(&state)
+        .route(TEST_READ, read)
+        .route(TEST_REPORT, report)
+        .into_parts();
+    layered(router, classes, state, BODY_TIME)
 }
 
 /// Each MCP tool's name with the `operationId` of the operation it calls, read from the
@@ -132,9 +161,15 @@ fn layered(
     state: AppState,
     body_time: Duration,
 ) -> Router {
+    let taking = Taking {
+        state: state.clone(),
+        classes: Arc::new(classes),
+    };
     router
-        // Innermost, so a request refused by its origin isn't waited for, and a late body gets
-        // the error page or problem of its path.
+        // Innermost, so a request refused by its origin takes no place, and a refusal gets the
+        // error page or problem of its path. Within the body's deadline, since it reads it.
+        .layer(axum::middleware::from_fn_with_state(taking, places::take))
+        // Within the origin's check, so a request it refuses isn't waited for.
         .layer(axum::middleware::from_fn_with_state(
             body_time,
             late_body::limit,
@@ -150,10 +185,6 @@ fn layered(
             pages::render_error_pages,
         ))
         .layer(axum::middleware::from_fn(api::problem_bodies))
-        .layer(axum::middleware::from_fn_with_state(
-            Arc::new(classes),
-            busy::count,
-        ))
         // Around every other layer, so a panic in one of them is caught too.
         .layer(panic_answer::catch_panics())
         .layer(axum::middleware::from_fn(panic_answer::answer))
