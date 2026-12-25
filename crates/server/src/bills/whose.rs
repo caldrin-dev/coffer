@@ -219,8 +219,9 @@ impl MembersWords {
 
     /// Whether each still stands, now that the item is as in `after` and its bills as in `standing`.
     /// A bill's day may have changed, to the one that `went` says, and all that is said of it goes
-    /// along. What a member's answer closed is closed still, and what they said is owed and is held
-    /// `now` is held: a pause would free it.
+    /// along. It says `None` for a bill that has no day of its own any more: what is on its old day
+    /// is about another bill then, even if it reads the same. What a member's answer closed is closed
+    /// still, and what they said is owed and is held `now` is held: a pause would free it.
     ///
     /// # Errors
     ///
@@ -229,24 +230,29 @@ impl MembersWords {
         &self,
         after: &ItemBills,
         (standing, now): (&Standing, &BillsStanding),
-        went: impl Fn(Date) -> Date,
+        went: impl Fn(Date) -> Option<Date>,
     ) -> Result<(), LedgerError> {
         for one in &self.links {
-            let mut moved = *one;
-            moved.bill.on = went(one.bill.on);
-            if !after.records.payments.contains(&moved) {
+            let stands = went(one.bill.on).is_some_and(|to| {
+                let mut moved = *one;
+                moved.bill.on = to;
+                after.records.payments.contains(&moved)
+            });
+            if !stands {
                 return Err(in_the_way(About::Payment(one.transaction)));
             }
         }
         for (one, state) in &self.answers {
-            let mut moved = *one;
-            moved.answer.bill.on = went(one.answer.bill.on);
-            let stands = after.records.answers.contains(&moved);
-            let is_same = state.is_none() || standing.state(moved.answer.bill.on) == *state;
-            let was_held = self.held.contains(&one.answer.bill.on);
-            let is_freed = was_held && !now.is_open(moved.answer.bill.on);
-            if !stands || !is_same || is_freed {
-                return Err(in_the_way(About::Bill(one.answer.bill.on)));
+            let on = one.answer.bill.on;
+            let stands = went(on).is_some_and(|to| {
+                let mut moved = *one;
+                moved.answer.bill.on = to;
+                let is_same = state.is_none() || standing.state(to) == *state;
+                let is_freed = self.held.contains(&on) && !now.is_open(to);
+                after.records.answers.contains(&moved) && is_same && !is_freed
+            });
+            if !stands {
+                return Err(in_the_way(About::Bill(on)));
             }
         }
         Ok(())
