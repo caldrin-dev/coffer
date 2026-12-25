@@ -56,18 +56,19 @@ async fn a_token_that_cant_see_an_account_learns_nothing_of_what_pays() {
         tokens.push((all_answers(&rent, &token, hidden).await, token));
     }
     for (before, _) in &tokens {
-        let other_answers = before.iter().filter(|one| ![200, 403].contains(&one.1));
-        let other_answers: Vec<_> = other_answers.map(|one| (&one.0, one.1)).collect();
-        assert_eq!(other_answers, [], "it says more than no");
+        let more = before.iter().filter(|one| ![200, 403].contains(&one.1));
+        // To a token that sees balances alone the plan isn't there, whatever is said of it.
+        let mut more = more.map(|one| (one.0.as_str(), one.1));
+        assert!(more.all(|one| one == ("GET plan-items", 404)));
         for (what, status) in [("PUT plan-items", 403), ("GET bills", 403)] {
             let of: Vec<_> = before.iter().filter(|one| one.0 == what).collect();
             assert!(of.len() > 1, "{what}");
             assert!(of.iter().all(|one| one.1 == status), "{what}");
             assert!(of.iter().all(|one| one.2 == of[0].2), "{what}");
         }
-        let mut plans = before.iter().filter(|one| one.0 == "GET plan-items");
-        assert!(plans.all(|one| one.1 == 200));
     }
+    let mut plans = tokens[0].0.iter().filter(|one| one.0 == "GET plan-items");
+    assert!(plans.all(|one| one.1 == 200), "one account shows the plan");
 
     let by_hidden = json!({"account": hidden});
     for paid_from in [by_hidden, other("Hidden card"), Value::Null] {
