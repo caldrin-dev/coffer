@@ -429,9 +429,13 @@ fn moves() -> impl Strategy<Value = Vec<Move>> {
 }
 
 impl Move {
-    async fn carried_out(&self, rent: &Rent, by: &Actor, payments: &[TransactionId]) -> Said {
-        let on = [NOVEMBER, DECEMBER][self.on];
-        let payment = payments[self.payment];
+    /// Says so of the bill of `on` or of `payment`.
+    async fn carried_out(
+        &self,
+        rent: &Rent,
+        by: &Actor,
+        (on, payment): (&str, TransactionId),
+    ) -> Said {
         let body = match self.kind {
             0 => paid_by(on, payment),
             1 => json!({"not_paid_by": [payment]}),
@@ -471,7 +475,8 @@ async fn members_words_last(moves: Vec<Move>) {
         let before = rent.stored().await;
         let were = rent.shown().await["bills"].clone();
         let by = if one.by_agent { &agent } else { &alice };
-        let said = one.carried_out(&rent, by, &payments).await;
+        let about = ([NOVEMBER, DECEMBER][one.on], payments[one.payment]);
+        let said = one.carried_out(&rent, by, about).await;
         let after = rent.stored().await;
         match said {
             Ok(view) => {
