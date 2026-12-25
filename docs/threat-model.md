@@ -536,6 +536,12 @@
       A goal link the token can't see goes to a split of the one kept that a person
       filed, that has no goal and that a person could link to it, or else stays in the audit entry; the
       token is told neither.
+    - *Orders.* Nothing can write the orders of a purchase yet; what moves them is in place. A merge keeps a
+      person's list over an agent's, which the audit entry names. Two people's that differ, one emptied included,
+      are refused, and an agent can't discard either, with any scope: the refusal says that people gave different
+      orders, and not which. An agent can't delete a transaction whose orders a person decided. An un-merge takes
+      along the orders that came with its record, a person's too. The audit log never holds the path of an
+      address coffer doesn't check, only its site and a random mark.
     - *What the audit log keeps.* `transaction.merged`, under the duplicate's id, holds its account,
       origin, day, amount and description and each of those values, and `transaction.merge`, under
       the one kept, the bank records that moved, both with the member and token. No request puts

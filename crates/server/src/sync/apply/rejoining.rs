@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{AccountId, SourceRecordId, TransactionId};
 use coffer_domain::matching::ByLooks;
+use coffer_domain::orders::SetBy;
 use coffer_domain::transactions::{TransactionFlag, TransactionOrigin};
 use coffer_store::{
     AccountRecord, KeptApart, ProviderAccountRecord, SourceRecord, StoreError, StoreTx,
@@ -37,6 +38,7 @@ use super::kept_apart::look_again_without;
 use super::matching::{Repriced, Unplaced};
 use super::{Apply, ApplyReport, BINDING_MISMATCH, Record, latest_of_owner, sync_actor};
 use crate::canonical::by_hand::hold_records;
+use crate::canonical::orders::{MergedOrders, attach_source};
 use crate::canonical::{drop_candidate, posted_by};
 use crate::ledger::duplicates::absorb;
 use crate::sync::SyncError;
@@ -269,7 +271,7 @@ impl Apply<'_> {
         let own = self.provider_account;
         self.tx.take_back_hold(current.id, own).await?;
         for source in records {
-            self.tx.attach_source(source.id, current.id).await?;
+            attach_source(self.tx, self.now, &sync_actor(), source.id, current.id).await?;
         }
         if current.sources.is_empty() {
             self.tx.answers_are_about_records(current.id).await?;
@@ -390,13 +392,15 @@ impl Apply<'_> {
     }
 
     /// `moved` came here, and matching says `found`, here already, is the same purchase. The
-    /// one a person did nothing with goes into the other; flagged when they touched both.
+    /// one a person did nothing with goes into the other; flagged when they touched both, or
+    /// when the orders of both can't be one list.
     /// Returns the transaction the moved records are in, and the one that is gone, if any.
     pub(super) async fn settle(
         &mut self,
         moved: TransactionId,
         found: TransactionId,
     ) -> Result<(TransactionId, Option<TransactionId>), SyncError> {
+        let (moved_id, found_id) = (moved, found);
         let moved = self.tx.get_transaction(moved).await?;
         let found = self.tx.get_transaction(found).await?;
         let (kept, gone) = if !found.is_someones() {
@@ -406,6 +410,11 @@ impl Apply<'_> {
         } else {
             self.flag_apart(moved.id, [found.id].into_iter()).await?;
             return Ok((moved.id, None));
+        };
+        let orders = MergedOrders::read(self.tx, &kept, &gone, SetBy::Token, false).await?;
+        let Ok(orders) = orders else {
+            self.flag_apart(moved_id, [found_id].into_iter()).await?;
+            return Ok((moved_id, None));
         };
         let sources: Vec<String> = gone.sources.iter().map(|one| one.id.to_string()).collect();
         let mut changes = AuditChanges::new()
@@ -423,7 +432,8 @@ impl Apply<'_> {
             changes = changes.change("source_removed", true, false);
         }
         let asking = self.tx.listed_as_candidate(gone.id).await?;
-        absorb(self.tx, self.now, &sync_actor(), &kept, &gone, changes).await?;
+        let by = sync_actor();
+        absorb(self.tx, self.now, &by, &kept, &gone, orders, changes).await?;
         // Whichever side listed the other, one asked about with `gone` may be left to another.
         self.touched.extend(asking);
         self.touched.extend(&gone.duplicate_candidates);

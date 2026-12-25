@@ -63,6 +63,25 @@ the one kept. The answer (`orders_stayed_on`) and the page say so.
 Purchases entered by hand follow the same rules. A bind that meets a refusal above
 flags the two as possible duplicates instead.
 
+**Settled in step 2:**
+
+- A record may be placed in a purchase whose list refuses the orders that came with it. They then stay on the purchase it
+  left and forget the record, so nobody's word is lost and nothing takes them away later.
+- `orders_stayed_on` is said whenever the record took none along and the one kept has an order that names no record, an
+  agent's too: it may have been about the record that left.
+- Two agents' lists over 10 answer `conflict`, not `merge_conflict`, since discarding doesn't help.
+- When only the one to be deleted was entered by hand, that one is kept instead. `discard_duplicate_state` then says
+  nothing of the other's orders, and two people's that differ are refused.
+- Until steps 3 and 4, `orders_stayed_on` is only in the ledger's result and the audit entry of the un-merge, not in the
+  API's answer or on the page.
+- The audit log says `none` for a person's emptied list, and an unchecked address as its site and mark, never its path.
+- What replaces a hold is the record matching put in its place, or one that names it, whatever the clock says. Withdrawn
+  without either, the hold leaves its orders on the purchase, where they name no record.
+- A purchase whose other record is held, its account unbound, counts as one of several records: a merge notes none on
+  its own orders, since that record may come back.
+- `transaction.orders_came` names the orders the purchase got, and as `orders_dropped` those that lost to a person's
+  list. When all were refused it names only those.
+
 ## 3. Shops
 
 | Shop | Number | Opens |
@@ -172,7 +191,7 @@ Amazon shortened its mails in July 2026, perhaps dropping the number: the owner'
 |---|---|---|
 | 1 | Texts, shops, addresses and which list a merge gives: pure functions | Each rule of them is a test. A built address is always on its shop's host |
 | 2 | The table, merges, un-merges, binds and deletions | Each rule of §2 is a test, by hand and at a bind, before anything can write an order |
-| 3 | Writing, reading, search, the threat model | Each row of §5 is a test. An unchecked path is in no answer to a token, search result, audit entry, error or log |
+| 3 | Writing, reading, search, the threat model | Each row of §5 is a test. An unchecked path is in no answer to a token, search result, audit entry, error or log. The `revision` covers the list and who set it, and a merge that discards a person's list needs fresh revisions of both, in the page's form too. Where a merge left one address two marks, both are accepted |
 | 4 | The purchase's page; Amazon's link | An unchecked address is a link only on the warning page. A real Amazon order opens on the owner's iPhone |
 | 5 | The tool, the guide, an eval chore | The built list is within the unchanged limit. The chore covers §6's table |
 | 6 | More shops, one each; the app's button and warning, in its repository | A real order opened, as in §3 |
