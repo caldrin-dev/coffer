@@ -158,7 +158,7 @@ impl HeldKey {
                     return Ok(());
                 }
                 tx.release_idempotency(owner, &key).await?;
-                tx.commit().await
+                tx.commit_quietly(coffer_store::Quiet::IdempotencyKey).await
             }
             .await;
             if let Err(error) = released {
@@ -261,7 +261,8 @@ pub async fn reserve(
         let reservation = async {
             let mut tx = store.begin_for(&actor, now).await?;
             let reservation = tx.reserve_idempotency(owner, &key, hash, now).await?;
-            tx.commit().await?;
+            tx.commit_quietly(coffer_store::Quiet::IdempotencyKey)
+                .await?;
             Ok::<_, coffer_store::StoreError>(reservation)
         }
         .await

@@ -169,7 +169,7 @@ is current while its own tag holds that `state`.** Opening the app costs one sma
 | A number in the database, one more for each transaction that changed a row | Every write: people, agents, syncs, rates, daily values, settings, roles, disabled members, and commands run beside the server |
 | The household's day | Midnight, and a change of time zone |
 | A random value made when the server starts | A new version that calculates differently, a changed environment variable, a restored backup whose number went back |
-| The credential | One person's stored answer used for another on the same phone |
+| Who asks: the app session, or the agent's token | One person's stored answer used for another on the same phone; a token's state never equals an app's |
 
 Not one number per area: a change to a transaction moves nearly every screen, and a map from tables to screens is
 exactly where a wrong "nothing changed" would come from.
@@ -179,6 +179,8 @@ exactly where a wrong "nothing changed" would come from.
 1. **Moving is the default.** `StoreTx::commit` compares SQLite's `total_changes()` with its value when the
    transaction opened, and adds one to the number in the same transaction. A new feature needs to remember nothing.
    The number and the change commit together or not at all.
+   Payments are matched with bills before the number is counted, so the links a commit makes move the state with it,
+   once. A matching that fails leaves the write to commit and count.
 2. **Staying quiet is what has to be asked for,** with a reason from a short enum: when a credential was last used,
    and reserving or releasing an idempotency key. Without the first, the app's own requests would move the state once
    a minute and it would never settle. A test lists every quiet transaction with its count per file, as
@@ -194,15 +196,36 @@ exactly where a wrong "nothing changed" would come from.
 5. **Another test makes every write.** For each operation listed in `tests/it/grants/areas/operations.rs`, a success
    that changed something moves the state.
 
-What it does wrongly say is "changed": a sync that found nothing costs one reload.
+As built in step 3, beyond the points above:
+
+- The number is read before the app session is looked up too, so a member's role changed in between can't leave an
+  answer made with the old one under the new state.
+- An answer during which the household's day changed gets no tag: a clock put right could bring that day's state back.
+  Nor does one during which the clock went back at all, even to the same day: its figures may have been read past
+  midnight. `Clock::times_back` counts each reading earlier than the one before it, whoever asked. While that count
+  stands, every reading in between lies between the first and the last, so no calculation needs to be handed its day.
+- The number and the day are read as one: the number between two readings of the same day. `/changes` checks the day
+  again before it answers, and starts over if midnight passed.
+- `If-None-Match: *` gets a whole answer: it doesn't say which one is held.
+- The handler runs before a `304`, which so spares the sending and not the work. `/changes` is the cheap question.
+
+- A quiet commit matches no bills, since the links it made would go uncounted. What waits is matched by the next write that
+  counts, or by the job.
+
+What it does wrongly say is "changed": a sync that found nothing costs one reload. The bill matching's job costs none
+while what it looks at every 5 minutes still waits, such as a payment dated after today: a look that leaves the notes
+and the audit log as they were is rolled back, not committed. One that links a payment commits and counts.
 
 ### 4.4 Who gets it, and caches
 
-A token limited to some accounts would learn from the state that something moved in accounts it can't see. `revision`
-was built never to tell that. So the state, the tags and `/changes` are for app sessions and for tokens that see every
-account at `transactions`. Others get a 403 from `/changes`, and no tag.
+`/changes` answers app sessions, and an agent's token that sees every account at `transactions`: it can read everything
+already, so the state tells it nothing new. Any other token gets a 403. It would learn from the state that something
+moved in accounts it can't see, which `revision` was built never to tell.
+The tags, `304` and the cache headers are for app sessions only: every other answer to a token keeps exactly the headers
+it had, whatever the token may see. A token's state never equals an app's or another token's. A browser session never
+reaches the API, which takes bearer tokens only.
 Tagged answers get `Cache-Control: private, no-cache` and `Vary: Authorization`: no shared cache may store them, and a
-private one must ask before using them [7]. Every other `/api` answer gets `no-store`.
+private one must ask before using them [7]. Every other `/api` answer to the app's token gets `no-store`.
 The app keeps its own copy in a file under complete protection, with the tag beside each answer, and turns `URLCache`
 off, whose files it can't place or protect one by one. It erases the copy on signing out and on a `401`.
 
@@ -224,8 +247,7 @@ would have to ask anyway. This is one parameter on an operation needed without i
 - Midnight and a write by another process (a command run beside the server) ring no bell. The deadline catches both.
 - After waking it waits one second more, never past the deadline, so a sync that commits thirty times is an answer or
   two.
-- It checks the credential on waking and again before answering: that it is live, and that its grants still allow the
-  state (§4.4). Ending an app session is itself a write, so it wakes the request, which answers `401` at once. An
+- It checks the credential on waking and again before answering: that it is live. Ending an app session is itself a write, so it wakes the request, which answers `401` at once. An
   expiry shows by the deadline.
 - When the server stops, every waiting request answers at once, even within that one second, or it would hold up the
   drain.
@@ -473,11 +495,11 @@ Steps 1 to 3 let work on the app start against a real server; 5 to 9 don't depen
    session isn't listed. Security review.
 3. **The state.** The number, quiet transactions, `/api/v1/changes` without `wait`, tags, `304` and cache headers.
    *Accepted when* the tests of §4.3 pass, a corrected clock among them; `listConnections` and `getAppSession` carry
-   no tag; an old tag gets a full answer even when `/changes` has nothing new; a limited token gets no tag; a restart
-   moves the state; the cost is measured on a small machine and written in the pull request.
+   no tag; an old tag gets a full answer even when `/changes` has nothing new; no agent's token gets a tag, and `/changes`
+   answers 403 to each that doesn't see every account at `transactions`; a restart moves the state; the cost is measured on a small machine and written in the pull request.
 4. **The held question.** `wait`, waking, limits, stopping. *Accepted when* a write by an agent answers a question
    **already held** in under 2 seconds; a write just before the deadline doesn't push the answer past it; ending the
-   session answers `401`, and a grant taken away `403`; the server stops at once with 32 waiting, some in their last
+   session answers `401`; the server stops at once with 32 waiting, some in their last
    second; an unwoken change, midnight among them, shows by the deadline.
 5. **Spending compared**, with `set_apart` on categories, its box on the categories page and its MCP tool. *Accepted
    when* its totals equal `getSpending`'s for the same dates, read through the same store fragments; `everyday` and

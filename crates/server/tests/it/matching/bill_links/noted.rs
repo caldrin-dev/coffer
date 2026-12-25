@@ -57,7 +57,7 @@ impl Rent {
     }
 
     /// Runs `sql`, which takes one text and no notice of the checks.
-    async fn plant(&self, sql: &'static str, text: &str) {
+    pub(super) async fn plant(&self, sql: &'static str, text: &str) {
         let store = &self.world.server.store;
         store.execute_unchecked_for_tests(sql, text).await.unwrap();
     }
