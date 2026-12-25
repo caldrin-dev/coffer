@@ -21,17 +21,17 @@ use crate::ledger::LedgerError;
 pub(super) async fn record(
     tx: &mut StoreTx,
     item: PlannedItemId,
-    month: CalendarMonth,
+    (month, act): (CalendarMonth, coffer_store::BillPauseAct),
     active: bool,
     audited: AuditChanges,
 ) -> Result<AuditChanges, LedgerError> {
     let (pause, from, through) = if active {
-        let Some(ended) = tx.end_bill_pause(item, month).await? else {
+        let Some(ended) = tx.end_bill_pause(item, month, Some(act)).await? else {
             return Ok(audited.set("pause_start_unknown", true));
         };
         (Some(ended), "not_owed_from", "not_owed_through")
     } else {
-        let left_open = tx.begin_bill_pause(item, month).await?;
+        let left_open = tx.begin_bill_pause(item, month, act).await?;
         (left_open, "owed_again_from", "owed_again_through")
     };
     Ok(match pause.and_then(|pause| pause.months()) {

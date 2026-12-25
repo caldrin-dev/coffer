@@ -29,7 +29,7 @@ use super::super::Matcher;
 use super::super::input::ReadItem;
 use super::super::kept::Places;
 use super::super::whose::Speaker;
-use super::{Payments, Plan, is_open};
+use super::{PausedByAgent, Payments, Plan, is_open};
 
 /// For how long the lists show what an agent said.
 const LISTED: SignedDuration = SignedDuration::from_hours(30 * 24);
@@ -346,7 +346,15 @@ impl Matcher {
             items: reached.items,
         };
         let by = Speaker::of(agent).said_by();
-        for (before, after) in both {
+        for (mut before, after) in both {
+            if after.is_none() {
+                // With the item goes the line that says it was paused, so the bills are listed that
+                // this pause freed.
+                let bills = &mut before.bills;
+                let mut pauses = std::mem::take(&mut bills.records.pauses);
+                pauses.retain(|one| PausedByAgent::of(bills, one, day, |at| at >= since).is_none());
+                bills.records.pauses = pauses;
+            }
             let (item, item_name) = (&before.bills.item.id, &before.bills.item.name);
             let (item, item_name) = (*item, item_name.as_str().to_owned());
             let Some(before) = Side::new(before, (day, month)) else {

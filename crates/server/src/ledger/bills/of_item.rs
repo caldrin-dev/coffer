@@ -8,12 +8,14 @@ use std::iter;
 use coffer_domain::ids::{CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending};
-use coffer_store::{BillItemAnswer, BillItemSaid, PlannedItemRecord};
+use coffer_store::{BillItemAnswer, BillItemSaid, BillPauseAct, PlannedItemRecord};
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::{BillFilter, IsRecent, cut};
+use crate::bills::stored::{PausedByAgent, StoredBills};
 use crate::ledger::bill_names::BillSaidBy;
 
 /// That an item ended.
@@ -43,6 +45,9 @@ pub enum ItemWord {
     Ended,
     /// It is paid where coffer can't see. `paid_outside_from: null` of `answerBills` takes it back.
     PaidOutside,
+    /// It was paused: no money is held for it until `active: true` of `updatePlannedItem`, and nobody
+    /// owes its bills of the whole months between.
+    Paused,
 }
 
 /// What an agent said of an item.
@@ -56,6 +61,10 @@ pub struct ItemByAgent {
     /// Whether the schedule of an item that `ended` was changed since: only another change of its
     /// `schedule` undoes that.
     pub schedule_changed_since: bool,
+    /// The day an agent took an item that was `paused` up again, when that skipped bills: `said_by`
+    /// is then who did. `null` while it is paused.
+    #[schema(value_type = Option<String>, format = Date, required)]
+    pub taken_up_on: Option<Date>,
 }
 
 /// What agents said of items.
@@ -68,15 +77,26 @@ pub struct ItemsByAgents {
 }
 
 impl ItemsByAgents {
-    /// Those of `said` that `filter` takes and that an agent said lately.
-    pub(super) fn of<'a>(
-        said: impl Iterator<Item = &'a BillItemAnswer>,
+    /// What an agent said lately of the items of `stored` that `filter` takes, and its pauses of
+    /// them, by the days of `zone`.
+    pub(super) fn of(
+        stored: &StoredBills,
+        zone: &TimeZone,
         filter: &BillFilter,
         is_recent: IsRecent<'_>,
     ) -> Self {
-        let of_agents = said
-            .filter(|one| filter.is_of(one.item) && one.by.agent.is_some() && is_recent(one.at));
-        let mut shown: Vec<ItemByAgent> = of_agents.map(by_agent).collect();
+        let mut shown = Vec::new();
+        for bills in stored.items().filter(|one| filter.is_of(one.item.id)) {
+            let said = bills.of_item.iter();
+            let said = said.filter(|one| one.by.agent.is_some() && is_recent(one.at));
+            shown.extend(said.map(by_agent));
+            let pauses = bills.records.pauses.iter();
+            let pauses = pauses.filter_map(|pause| {
+                let pause = PausedByAgent::of(bills, pause, stored.day(), is_recent)?;
+                Some(paused_by_agent(bills.item.id, &pause, zone))
+            });
+            shown.extend(pauses);
+        }
         shown.sort_by_key(|one| Reverse(one.said_by.at));
         Self {
             others: cut(&mut shown, filter.limit()),
@@ -167,6 +187,20 @@ fn by_agent(one: &BillItemAnswer) -> ItemByAgent {
         from: one.from,
         said_by: BillSaidBy::new(one.by, one.at),
         schedule_changed_since,
+        taken_up_on: None,
+    }
+}
+
+fn paused_by_agent(item: PlannedItemId, pause: &PausedByAgent, zone: &TimeZone) -> ItemByAgent {
+    let day = |act: BillPauseAct| act.at.to_zoned_datetime(zone.clone()).date();
+    let last = pause.last();
+    ItemByAgent {
+        item,
+        said: ItemWord::Paused,
+        from: day(pause.paused),
+        said_by: BillSaidBy::new(last.by, last.at),
+        schedule_changed_since: false,
+        taken_up_on: pause.taken_up.map(day),
     }
 }
 

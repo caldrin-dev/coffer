@@ -26,6 +26,16 @@ CREATE TABLE bills_lowered (
 
 CREATE INDEX bills_lowered_at ON bills_lowered (lowered_at);
 
+-- Who paused an item and who took it up again, and when: an agent's pause is listed too, as nothing
+-- is held for a paused item and the months it is paused through are owed by nobody. Not known of a
+-- pause of before, nor of an item created paused.
+ALTER TABLE planned_item_pauses ADD COLUMN paused_by_member TEXT REFERENCES members (id);
+ALTER TABLE planned_item_pauses ADD COLUMN paused_by_agent TEXT REFERENCES agent_tokens (id);
+ALTER TABLE planned_item_pauses ADD COLUMN paused_at INTEGER;
+ALTER TABLE planned_item_pauses ADD COLUMN resumed_by_member TEXT REFERENCES members (id);
+ALTER TABLE planned_item_pauses ADD COLUMN resumed_by_agent TEXT REFERENCES agent_tokens (id);
+ALTER TABLE planned_item_pauses ADD COLUMN resumed_at INTEGER;
+
 CREATE TRIGGER bills_lowered_no_update BEFORE UPDATE ON bills_lowered
 BEGIN
     SELECT RAISE(ABORT, 'bills_lowered is append-only');

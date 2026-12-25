@@ -4,7 +4,7 @@
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, EffectiveFrom, PlanValues};
-use coffer_store::{BillItemSaid, PlannedItemRecord, SettlementRecord, StoreTx};
+use coffer_store::{BillItemSaid, BillPauseAct, PlannedItemRecord, SettlementRecord, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 
@@ -82,7 +82,11 @@ pub(in crate::ledger) async fn change_in(
         None
     };
     if let Some(active) = changes.active {
-        audited = pauses::record(tx, id, this_month, active, audited).await?;
+        let act = BillPauseAct {
+            by: speaker.said_by(),
+            at: now,
+        };
+        audited = pauses::record(tx, id, (this_month, act), active, audited).await?;
     }
     tx.update_planned_item(id, changes, now).await?;
     if let Some(new) = schedule {

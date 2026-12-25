@@ -4,9 +4,11 @@
 //! an agent's write, and `lowered` writes down the bills that such a write left owed for less.
 
 mod lowered;
+mod paused;
 mod whole;
 
 pub(crate) use self::lowered::{LetGoBy, Side};
+pub(crate) use self::paused::PausedByAgent;
 
 use std::collections::{BTreeMap, BTreeSet};
 

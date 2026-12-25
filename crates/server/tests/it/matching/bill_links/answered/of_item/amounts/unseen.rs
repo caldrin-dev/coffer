@@ -218,6 +218,113 @@ async fn an_amount_lowered_during_a_pause_is_listed() {
     assert_eq!(rent.lowered().await, november(1_000, 400));
 }
 
+impl Rent {
+    /// Each pause listed: the day it began, and the day an agent took the item up again.
+    async fn pauses(&self) -> Vec<Value> {
+        let listed = self.items_by_agents().await;
+        assert_eq!(listed["others"], 0);
+        let shown = listed["shown"].as_array().unwrap().iter();
+        let shown = shown.map(|one| {
+            assert_eq!([&one["said"], &one["item"]], [&json!("paused"), &self.item]);
+            assert!(one["said_by"]["agent"].is_string(), "it says who");
+            json!([one["from"], one["taken_up_on"]])
+        });
+        shown.collect()
+    }
+
+    /// All that the forecast holds, over the months it reaches.
+    async fn held(&self) -> i64 {
+        let forecast = read(self, "/api/v1/forecast").await;
+        let months = forecast["months"].as_array().unwrap().iter();
+        let lines = months.flat_map(|one| one["lines"].as_array().unwrap());
+        let held = lines.map(|line| line["outflows"]["minor_units"].as_i64().unwrap());
+        held.sum()
+    }
+
+    async fn months_with_a_bill(&self) -> Vec<String> {
+        let shown = self.shown().await;
+        let bills = shown["bills"].as_array().unwrap().iter();
+        let months = bills.map(|one| one["due_on"].as_str().unwrap()[..7].to_owned());
+        months.collect()
+    }
+}
+
+/// An agent's pause is one line for the item from that day on, for 30 days. Taken up again by an agent
+/// in February, December and January are owed by nobody, which is listed for 30 days more. Then the
+/// item is deleted, and the line with it: each bill that nobody paid is listed.
+#[tokio::test]
+async fn an_agents_pause_is_listed_and_so_is_what_it_skipped() {
+    let rent = rent().await;
+    assert_eq!(rent.held().await, 4_000);
+    rent.agent_patches(json!({"active": false})).await;
+    assert_eq!(rent.held().await, 0, "its money looks free");
+    let paused = [json!(["2026-11-15", null])];
+    assert_eq!(rent.pauses().await, paused);
+    assert_eq!(rent.lowered().await, [], "one line, and none for each bill");
+    rent.days_go_by(30);
+    assert_eq!(rent.pauses().await, paused);
+    rent.days_go_by(1);
+    assert_eq!(rent.pauses().await, [] as [Value; 0]);
+
+    rent.days_go_by(49);
+    rent.agent_patches(json!({"active": true})).await;
+    let skipped = [json!(["2026-11-15", "2027-02-03"])];
+    assert_eq!(rent.pauses().await, skipped);
+    let months = rent.months_with_a_bill().await;
+    assert_eq!(months[..2], ["2026-11", "2027-02"]);
+    assert_eq!(rent.lowered().await, []);
+
+    let deleted = rent.agent_asks(Method::DELETE, None).await;
+    assert!(deleted.0.is_success());
+    let mut listed = rent.lowered().await;
+    listed.sort();
+    let days = [NOVEMBER, DECEMBER, "2027-01-05", "2027-02-05"];
+    assert_eq!(listed, days.map(|on| (on.to_owned(), 1_000, 0)));
+}
+
+/// The line of a pause goes when a member speaks of the item or takes it up, and when an agent takes
+/// it up with no month in between. A member's pause and one of a budget have none.
+#[tokio::test]
+async fn a_pause_is_listed_only_while_a_member_may_not_know_of_it() {
+    const NONE: [Value; 0] = [];
+    for case in [
+        "speaks",
+        "takes it up",
+        "no month between",
+        "hers",
+        "a budget",
+    ] {
+        let rent = rent().await;
+        let (pause, resume) = (json!({"active": false}), json!({"active": true}));
+        if case == "a budget" {
+            rent.change(&json!({"spending": "budget"})).await;
+        }
+        if case == "hers" {
+            rent.change(&pause).await;
+            rent.days_go_by(80);
+            rent.agent_patches(resume).await;
+            assert_eq!(rent.pauses().await, NONE, "{case}");
+            continue;
+        }
+        rent.agent_patches(pause).await;
+        assert_eq!(rent.pauses().await.is_empty(), case == "a budget", "{case}");
+        rent.a_second_goes_by();
+        match case {
+            "speaks" => rent.alice_tells(outside(DECEMBER)).await,
+            "takes it up" => {
+                rent.days_go_by(80);
+                rent.change(&resume).await;
+            }
+            "no month between" => {
+                rent.days_go_by(20);
+                rent.agent_patches(resume).await;
+            }
+            _ => {}
+        }
+        assert_eq!(rent.pauses().await, NONE, "{case}");
+    }
+}
+
 /// The months to come are the agent's to plan, and what a member does is no agent's doing.
 #[tokio::test]
 async fn next_months_plan_and_a_members_change_are_not_listed() {

@@ -706,13 +706,8 @@ impl<'a> Shown<'a> {
                 .map(|item| self.item(item))
                 .collect::<Result<_, _>>()?,
             closed_by_agents: closed.unwrap_or_default(),
-            items_by_agents: if after.is_none() {
-                let said = self.items.values().flat_map(|bills| &bills.of_item);
-                ItemsByAgents::of(said, filter, is_recent)
-            } else {
-                ItemsByAgents::default()
-            },
-            // Read from the entries and not from the bills, so it is put in by whoever has them.
+            // Put in by whoever has the household's zone and the entries.
+            items_by_agents: ItemsByAgents::default(),
             lowered_by_agents: LoweredByAgents::default(),
         })
     }
@@ -745,15 +740,20 @@ impl Ledger {
             return Err(LedgerError::NotFound);
         }
         let stored = StoredBills::read(&mut tx, today, month).await?;
-        let lowered = if after.is_none() {
+        let is_first = after.is_none();
+        let lowered = if is_first {
             tx.lowered_bills(listed_from(today, &zone)?).await?
         } else {
             Vec::new()
         };
         drop(tx);
-        let is_recent = is_listed_since(today, zone);
+        let is_recent = is_listed_since(today, zone.clone());
         let mut page = Shown::new(&stored).page(filter, after, &is_recent)?;
-        page.lowered_by_agents = LoweredByAgents::of(&lowered, &stored, month, filter, &is_recent);
+        if is_first {
+            page.items_by_agents = ItemsByAgents::of(&stored, &zone, filter, &is_recent);
+            page.lowered_by_agents =
+                LoweredByAgents::of(&lowered, &stored, month, filter, &is_recent);
+        }
         Ok(page)
     }
 }
