@@ -405,6 +405,28 @@ async fn a_bill_owed_again_and_then_paid_in_full_is_whole_the_members() {
     members_words_stand(false, turns).await;
 }
 
+/// Turns that once dropped an answer of the member's: she settles November, whose four bills are then
+/// paid in the same words, and says that the first is still owed. An agent has the weeks begin a week
+/// later, so the last bill has no day, and the one before it comes to its day with the same answer.
+#[tokio::test]
+async fn an_answer_isnt_dropped_for_another_in_the_same_words() {
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent,
+    };
+    let (links, still_owed, settles) = (0, 6, 8);
+    let begins_a_week_later = 22;
+    let turns = vec![
+        turn(settles, false),
+        turn(still_owed, false),
+        turn(links, true),
+        turn(begins_a_week_later, true),
+    ];
+    members_words_stand(true, turns).await;
+}
+
 // A member and an agent take turns in every way there is to say something of a bill or to change
 // what it rests on. After each of the agent's, every word of the member's is as it was, and so is
 // each bill they answered for, on the day it has since. Two tests, so that they run side by side.

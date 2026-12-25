@@ -2,6 +2,7 @@
 //! swaps the payment, keeps its own word under a member's settlement, or changes the plan. An agent
 //! asks over the API.
 
+mod same_words;
 mod turns;
 
 use super::*;

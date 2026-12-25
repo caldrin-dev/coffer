@@ -184,7 +184,7 @@ impl MembersWords {
     /// Whether each still stands, now that the item is as in `after` and its bills as in `standing`.
     /// A bill's day may have changed, to the one that `went` says, and all that is said of it goes
     /// along. What a member's answer closed is closed still, and what they said is owed and is held
-    /// `now` is held: a pause would free it.
+    /// `now` is held: a pause would free it. No answer stands for two of them, whatever they say.
     ///
     /// # Errors
     ///
@@ -202,10 +202,17 @@ impl MembersWords {
                 return Err(in_the_way(About::Payment(one.transaction)));
             }
         }
+        // Two answers of one request are alike but for their day, so where one comes to the day of
+        // the other, the one left there looks like both.
+        let days = self.answers.iter().map(|(one, _)| one.answer.bill.on);
+        let come = days.filter_map(|on| Some(went(on)).filter(|to| *to != on));
+        let come: BTreeSet<Date> = come.collect();
         for (one, state) in &self.answers {
             let mut moved = *one;
             moved.answer.bill.on = went(one.answer.bill.on);
-            let stands = after.records.answers.contains(&moved);
+            let stays = moved.answer.bill.on == one.answer.bill.on;
+            let is_replaced = stays && come.contains(&one.answer.bill.on);
+            let stands = !is_replaced && after.records.answers.contains(&moved);
             let is_same = state.is_none() || standing.state(moved.answer.bill.on) == *state;
             let was_held = self.held.contains(&one.answer.bill.on);
             let is_freed = was_held && !now.is_open(moved.answer.bill.on);
