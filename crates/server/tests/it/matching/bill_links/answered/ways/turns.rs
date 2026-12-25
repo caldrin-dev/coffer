@@ -50,6 +50,20 @@ const GOES_ON: usize = 27;
 const PAID_OUTSIDE: usize = 28;
 const SEEN_AGAIN: usize = 29;
 const COSTS_NOW: usize = 30;
+/// The kinds that say nothing of any bill, and reach a payment or what its link rests on: where it is
+/// filed, its deletion or merge, the name of the rent, whether the account counts, and the zone.
+const FILES: usize = 12;
+const FILES_BACK: usize = 31;
+const DELETES_A_PAYMENT: usize = 32;
+const MERGES: usize = 33;
+const TAKES_THE_NAME_OFF: usize = 34;
+const NAMES: usize = 35;
+const LEAVES_THE_ACCOUNT_OUT: usize = 36;
+const COUNTS_THE_ACCOUNT: usize = 37;
+/// To where the day of the last payment hasn't come, and to where it has.
+const MOVES_WEST: usize = 38;
+const MOVES_EAST: usize = 39;
+const LAST: usize = MOVES_EAST;
 
 /// The changes of plan that a turn makes, from kind 13 on.
 fn plan_changes() -> [Value; 11] {
@@ -77,11 +91,14 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
     let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
     let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, 23, all, all];
     members.extend(of_item);
+    members.push(FILES);
+    members.extend(FILES_BACK..=LAST);
     let mut agents = vec![
-        0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-        21, 22, 23, DELETES, all,
+        0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, FILES, 13, 14, 15, 16, 17, 18, 19,
+        20, 21, 22, 23, DELETES, all,
     ];
     agents.extend(of_item.iter().chain(&of_item));
+    agents.extend((FILES_BACK..=LAST).chain(FILES_BACK..=LAST));
     let turn = |kinds: Vec<usize>, by_agent: bool| {
         let kinds = proptest::sample::select(kinds);
         // The last is of December in a weekly schedule too.
@@ -124,10 +141,15 @@ impl Household {
         let clothes = rent.world.expense("Clothes").await;
         let storage = outflow("Storage", 700, clothes, &monthly(NOVEMBER));
         let storage = id(&rent.world.item(&storage).await);
+        // Noon of the 15th in UTC, so already the 16th there.
+        rent.world
+            .settings(&json!({"timezone": "Pacific/Kiritimati"}))
+            .await;
+        // The last is no bank's, so it can be deleted and merged.
         let payments = [
             rent.pay("2026-11-06", 500).await,
             rent.pay("2026-11-07", 300).await,
-            rent.pay("2026-11-08", 100).await,
+            rent.type_in("2026-11-16", 100).await,
         ];
         Self {
             rent,
@@ -193,14 +215,7 @@ impl Household {
                 let on = [NOVEMBER, DECEMBER][usize::from(is_december)];
                 self.pays_storage(by, on, payment).await.map(|_| ())
             }
-            12 => {
-                let paid = [500, 300, 100][one.payment];
-                let split = json!({"category": self.clothes, "minor_units": -paid});
-                let uri = format!("/api/v1/transactions/{payment}");
-                let filed = json!({"splits": [split]});
-                rent.world.admin_send(Method::PATCH, &uri, &filed).await;
-                Ok(())
-            }
+            FILES | FILES_BACK..=LAST => self.reach(one, by).await,
             DELETES => ledger.delete_planned_item(by, item).await,
             ALLOWS_ALL_OF_IT => {
                 // Else it mostly pays its bill already. It may be refused: then it does.
@@ -220,6 +235,55 @@ impl Household {
                 changed.map(|_| ())
             }
         }
+    }
+
+    /// Writes that say nothing of any bill.
+    async fn reach(&self, one: &Move, by: &Actor) -> Result<(), LedgerError> {
+        let rent = &self.rent;
+        let ledger = rent.world.server.app_state().ledger;
+        let payment = self.payments[one.payment];
+        match one.kind {
+            FILES | FILES_BACK => {
+                let store = &rent.world.server.store;
+                let Ok(paid) = store.get_transaction(payment).await else {
+                    return Ok(());
+                };
+                let to = [rent.category, self.clothes][usize::from(one.kind == FILES)];
+                let split = json!({"category": to, "minor_units": paid.amount_minor});
+                let patch = serde_json::from_value(json!({"splits": [split]})).unwrap();
+                ledger.update_transaction(by, payment, patch).await?;
+            }
+            DELETES_A_PAYMENT => ledger.delete_transaction(by, payment).await?,
+            MERGES => {
+                let other = self.payments[(one.payment + 1) % self.payments.len()];
+                ledger.merge(by, payment, other, true).await?;
+            }
+            TAKES_THE_NAME_OFF | NAMES => {
+                let listed = json!(ledger.bill_names(by).await?);
+                let mut items = listed["items"].as_array().unwrap().iter();
+                let revision = &items.find(|one| one["item"] == rent.item).unwrap()["revision"];
+                let name = json!({"words": "purchase", "sells_more": false, "state": "confirmed"});
+                let names = if one.kind == NAMES {
+                    vec![name]
+                } else {
+                    Vec::new()
+                };
+                let body = json!([{"item": rent.item, "revision": revision, "names": names}]);
+                let operations = serde_json::from_value(body).unwrap();
+                ledger.set_bill_names(by, operations).await?;
+            }
+            LEAVES_THE_ACCOUNT_OUT | COUNTS_THE_ACCOUNT => {
+                let patch = json!({"include_in_forecast": one.kind == COUNTS_THE_ACCOUNT});
+                let patch = serde_json::from_value(patch).unwrap();
+                ledger.update_account(by, rent.checking, patch).await?;
+            }
+            _ => {
+                let zone = ["UTC", "Pacific/Kiritimati"][usize::from(one.kind != MOVES_WEST)];
+                let patch = serde_json::from_value(json!({"timezone": zone})).unwrap();
+                ledger.update_forecast_settings(by, patch).await?;
+            }
+        }
+        Ok(())
     }
 
     /// The days the rent is due by the schedules the plan has for November and December.
@@ -271,7 +335,20 @@ impl Household {
         let item = tx.get_planned_item(id(&self.rent.item), month).await;
         let item = item.unwrap();
         let open = |bill: &&Value| ["open", "to_come"].contains(&bill["state"].as_str().unwrap());
-        for bill in bills.iter().filter(open) {
+        // A payment that doesn't count for now, as its account is left out or its day hasn't come,
+        // shows on no bill, and its bill keeps the amount it was paid at until it counts again.
+        let links = self.rent.stored().await.payments;
+        let is_waited_for = |bill: &&Value| {
+            let shown = bill["payments"].as_array().unwrap();
+            let mut links = links.iter().filter(|one| {
+                one.bill.item == id(&self.rent.item) && bill["due_on"] == json!(one.bill.on)
+            });
+            links.any(|one| {
+                let mut shown = shown.iter();
+                !shown.any(|paid| paid["transaction"] == json!(one.transaction))
+            })
+        };
+        for bill in bills.iter().filter(open).filter(|one| !is_waited_for(one)) {
             let on: Date = bill["due_on"].as_str().unwrap().parse().unwrap();
             let month = coffer_domain::plan::CalendarMonth::of(on).unwrap();
             let planned = item.values_in(month).amount.minor_units;
@@ -361,6 +438,19 @@ struct Given {
 }
 
 impl Given {
+    /// An agent may change which payments pay a bill, as long as it stays paid. A paused item shows
+    /// none of them.
+    fn may_be_paid_by_others(&mut self, now: Option<&Self>) {
+        let still = now.map_or(&[][..], |now| &now.payments);
+        self.payments.retain(|paid| still.contains(paid));
+    }
+
+    /// Whether a later payment closed the bill of which she had said that it was all of it: no agent
+    /// opens it from then on.
+    fn is_whole_with(&self, now: &Self) -> bool {
+        self.said == BillSaid::PaidInFull && now.is_closed
+    }
+
     /// What a member closed is closed, by the same payments if they said that those were all of it,
     /// and what they said is owed is held until payments pay it. While the item is paused it has no
     /// bills, which frees nothing that was held.
@@ -496,13 +586,21 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             given = home.given_by_her(all_of, &given).await;
             continue;
         }
-        let words = home.words().await.on_days(|on| on);
-        assert!(words == before.on_days(went), "a member's word changed");
+        // Her link goes along with a payment that is merged, or goes with it.
+        if ![DELETES_A_PAYMENT, MERGES].contains(&one.kind) {
+            let words = home.words().await.on_days(|on| on);
+            assert!(words == before.on_days(went), "a member's word changed");
+        }
         let now = home.given().await;
         let is_paused = home.is_paused().await;
-        for (on, was) in &given {
-            let is_as_it_was = was.stands_as(now.get(on), is_paused);
+        for (on, was) in &mut given {
+            let now = now.get(on);
+            if (FILES_BACK..=LAST).contains(&one.kind) {
+                was.may_be_paid_by_others(now);
+            }
+            let is_as_it_was = was.stands_as(now, is_paused);
             assert!(is_as_it_was, "a bill isn't as the member left it");
+            was.is_closed |= now.is_some_and(|now| was.is_whole_with(now));
         }
     }
 }
