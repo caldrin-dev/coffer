@@ -28,7 +28,7 @@ use crate::transfer_links::{
     both_counted_when_posted, counted_when_posted, link_amount, link_legs, link_stands, moved_minor,
 };
 use crate::unbinding::AT_ONCE;
-use crate::{Store, StoreError, StoreTx};
+use crate::{BillItemAnswer, Store, StoreError, StoreTx, bill_items};
 
 /// How many words the database looks for in each text. `SQLite` takes no expression nested deeper
 /// than 1,000, and each word is two levels. With more, every payment is read.
@@ -179,6 +179,8 @@ pub struct PaymentRow {
 pub struct ItemBills {
     pub item: PlannedItemRecord,
     pub records: BillRecords,
+    /// What was said of the item as a whole.
+    pub of_item: Vec<BillItemAnswer>,
     /// What is said and what is proposed of whether its amount is only about what will be paid.
     pub marks: Vec<BillMarkRecord>,
     /// How many times its names or its mark were changed.
@@ -321,6 +323,7 @@ impl StoreTx {
                 let bills = ItemBills {
                     item,
                     records: BillRecords::default(),
+                    of_item: Vec::new(),
                     marks: Vec::new(),
                     names_changed: 0,
                     awaits_first_matching: false,
@@ -328,6 +331,11 @@ impl StoreTx {
                 (bills.item.id, bills)
             })
             .collect();
+        for one in bill_items::read(&mut self.tx, None).await? {
+            if let Some(of) = found.get_mut(&one.item) {
+                of.of_item.push(one);
+            }
+        }
         for one in marks {
             if let Some(of) = found.get_mut(&one.item) {
                 of.marks.push(one);
@@ -391,6 +399,7 @@ impl StoreTx {
             item: record,
             names_changed: names_changed.first().map_or(0, |(_, times)| *times),
             records: records(&mut self.tx, Some(item)).await?,
+            of_item: self.bill_item_answers(item).await?,
             marks: self.bill_marks_of(item).await?,
             awaits_first_matching,
         })

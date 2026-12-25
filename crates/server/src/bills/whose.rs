@@ -14,7 +14,8 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::TransactionId;
 use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
-    BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, OpenedBills, SaidBy,
+    BillAnswerRecord, BillItemAnswer, BillItemSaid, BillPaymentRecord, BillRecords, ItemBills,
+    LinkMadeBy, OpenedBills, SaidBy,
 };
 use jiff::civil::Date;
 
@@ -32,13 +33,46 @@ pub(crate) enum About {
     Month(CalendarMonth),
     /// Whom the item pays, or whether its amount is approximate.
     Names,
+    /// The day from which the item has no bill any more.
+    Ended(Date),
+    /// The day from which the item is paid where coffer can't see.
+    PaidOutside(Date),
     /// Something of the item that can't be read, so nobody can tell whose it is.
     Unreadable,
+}
+
+impl From<&BillItemAnswer> for About {
+    fn from(one: &BillItemAnswer) -> Self {
+        match one.said {
+            BillItemSaid::Ended { .. } => Self::Ended(one.from),
+            BillItemSaid::PaidOutside => Self::PaidOutside(one.from),
+        }
+    }
+}
+
+/// The first bill from `from` on that isn't closed and that a member answered for or linked a
+/// payment to: no agent has it held no more.
+pub(crate) fn members_open_bill(
+    records: &BillRecords,
+    from: Date,
+    is_closed: impl Fn(Date) -> bool,
+) -> Option<About> {
+    let answers = records.answers.iter().filter(|one| is_a_members(one.by));
+    let answers = answers.map(|one| one.answer.bill.on);
+    let links = records.payments.iter();
+    let links = links.filter(|one| is_linked_by_member(one));
+    let bills = answers.chain(links.map(|one| one.bill.on));
+    let open = bills.filter(|on| *on >= from && !is_closed(*on));
+    open.min().map(About::Bill)
 }
 
 impl fmt::Display for About {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Ended(on) => write!(to, "the end of this item on {on}"),
+            Self::PaidOutside(from) => {
+                write!(to, "how this item is paid from {from} on")
+            }
             Self::Bill(on) => write!(to, "the bill of {on}"),
             Self::Payment(payment) => write!(to, "payment {payment}"),
             Self::Month(month) => write!(to, "the bills of {month} by settling it"),

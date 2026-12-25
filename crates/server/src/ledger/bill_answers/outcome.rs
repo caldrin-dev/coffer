@@ -9,7 +9,7 @@ use coffer_domain::ids::{PlannedItemId, TransactionId};
 use jiff::civil::Date;
 
 use super::refused::{
-    not_as_said, not_paid_by, nothing_paid, paid_again, paid_already, paid_by_others,
+    not_as_said, not_paid_by, nothing_paid, paid_again, paid_already, paid_by_others, paid_for_less,
 };
 use super::{BillAnswerInput, NO_BILL};
 use crate::bills::stored::{StoredBills, is_open};
@@ -55,6 +55,33 @@ impl ClosedByMembers {
         let opened = opened.next().map(|bill| About::Bill(bill.on));
         self.speaker.take_away(opened)
     }
+}
+
+/// Refuses an agent what closes a bill of `item` by a lower amount alone: payments that were a part
+/// of what it cost `before` are all of what it costs `now`, and nobody said that they were all.
+/// It is on no list of what agents closed, so nobody would hear of the rest. A bill of which nothing
+/// was paid `before` may find a payment of its new amount.
+///
+/// # Errors
+///
+/// [`LedgerError::BillConflict`] naming the first such bill.
+pub(super) fn closes_none_for_less(
+    speaker: Speaker,
+    item: PlannedItemId,
+    before: &Bills,
+    now: &Bills,
+) -> Result<(), LedgerError> {
+    if speaker.is_member() {
+        return Ok(());
+    }
+    let mut bills = now.of(item).filter(|bill| {
+        let had = before.get(bill.id).filter(|had| had.paid_minor > 0);
+        let is_all = bill.paid_minor > 0 && bill.paid_minor >= bill.amount.minor_units;
+        is_all && had.is_some_and(|had| bill.paid_minor < had.amount.minor_units)
+    });
+    bills
+        .next()
+        .map_or(Ok(()), |bill| Err(paid_for_less(bill.id.on)))
 }
 
 fn is_paid(bills: &Bills, bill: BillId) -> bool {

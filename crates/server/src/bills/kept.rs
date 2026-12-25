@@ -20,6 +20,9 @@ use super::naming::BillsStanding;
 use super::whose::{MembersWords, Speaker};
 use crate::ledger::{LedgerError, PartedBill};
 
+/// What tells a link from every other.
+pub(super) type LinkKey = (TransactionId, BillId);
+
 /// Which bills of an item its payments or somebody's word closed. That a payment may be a duplicate,
 /// is a transfer or is on an account left out for now takes nothing off what it paid: its link
 /// counts again once that is over.
@@ -49,12 +52,25 @@ impl Standing {
         dates: &[DueDate],
         day: Date,
     ) -> Result<Self, StoreError> {
-        let own = &bills.records.payments;
+        Self::read_without(tx, bills, dates, day, &BTreeSet::new()).await
+    }
+
+    /// Does so as if the links of `fallen`, which are about to go, weren't there.
+    async fn read_without(
+        tx: &mut StoreTx,
+        bills: &ItemBills,
+        dates: &[DueDate],
+        day: Date,
+        fallen: &BTreeSet<LinkKey>,
+    ) -> Result<Self, StoreError> {
+        let stays = |one: &&BillPaymentRecord| !fallen.contains(&(one.transaction, one.bill));
+        let own: Vec<_> = bills.records.payments.iter().filter(stays).collect();
         let linked: BTreeSet<TransactionId> = own.iter().map(|one| one.transaction).collect();
         let linked: Vec<TransactionId> = linked.into_iter().collect();
         // A payment may pay other items' bills too, and counts for no more than it is.
         let links = tx.bill_payments_of(&linked).await?;
-        let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
+        let links = links.iter().filter(stays).map(BillPaymentRecord::link);
+        let links: Vec<BillLink> = links.collect();
         let mut payments = tx.payments_that_count_or_not(&linked).await?;
         let counted = tx
             .payments_for_bills(BillPaymentScope::These(&linked))
@@ -210,6 +226,38 @@ impl PlanBefore {
             dates,
             standing,
         })
+    }
+
+    /// The bills from `day` on that payments paid, whole or in part, or that somebody said were
+    /// paid, whether or not the item is paused. One that nobody can see the payment of isn't among
+    /// them for that alone.
+    pub(crate) fn paid_since(&self, day: Date) -> Vec<Date> {
+        let records = &self.bills.records;
+        let linked = records.payments.iter().map(|one| one.bill.on);
+        let answered = records.answers.iter().map(|one| one.answer.bill.on);
+        let said: BTreeSet<Date> = linked.chain(answered).collect();
+        let bills = self.standing.bills.iter();
+        let part_paid = bills.filter(|(_, bill)| bill.paid_minor > 0);
+        let paid = self.standing.paid.keys();
+        let paid = paid.chain(part_paid.map(|(on, _)| on)).copied();
+        let paid = paid.filter(|on| *on >= day && said.contains(on));
+        let paid: BTreeSet<Date> = paid.collect();
+        paid.into_iter().collect()
+    }
+
+    /// Those of `months` that have a bill from `day` on by the schedule alone: paused or not, and
+    /// however long before the first bill that is owed.
+    pub(crate) fn with_bills_since(
+        &self,
+        day: Date,
+        months: impl Iterator<Item = CalendarMonth>,
+    ) -> Vec<CalendarMonth> {
+        let has_any = |month: &CalendarMonth| {
+            let first = month.first_day();
+            let dates = input::dates_between(&self.bills, first, first, self.day);
+            dates.iter().any(|due| due.on() >= day)
+        };
+        months.filter(has_any).collect()
     }
 
     /// Once the plan has changed: moves the links, the answers and the amounts paid of the bills
@@ -397,6 +445,45 @@ impl PlanBefore {
         }
         Ok(())
     }
+}
+
+/// Takes off the amount kept of each of `bills`, an item's with their `dates`, that neither payments
+/// nor somebody's word closes once the links of `fallen` are gone, so that it costs what is planned
+/// for its month, and says whether there were any. A payment that doesn't count for now closes its
+/// bill all the same, and a bill that has no date any more keeps its amount, as both may come back.
+/// coffer's other links to such a bill are judged again, as when the plan changes.
+///
+/// An item one of whose payments can't be read is left as it is: nobody knows what is open.
+///
+/// # Errors
+///
+/// Storage failures.
+pub(super) async fn reprice_open_bills(
+    tx: &mut StoreTx,
+    (bills, dates): (&ItemBills, &[DueDate]),
+    day: Date,
+    fallen: &BTreeSet<LinkKey>,
+) -> Result<bool, StoreError> {
+    let standing = match Standing::read_without(tx, bills, dates, day, fallen).await {
+        Ok(standing) => standing,
+        Err(error) if error.is_database_fault() => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    let kept = bills.records.amounts.iter().map(|one| one.bill);
+    let open: Vec<BillId> = kept
+        .filter(|bill| standing.open.contains(&bill.on))
+        .collect();
+    for bill in &open {
+        tx.delete_bill_amount(*bill).await?;
+        let links = bills.records.payments.iter().map(BillPaymentRecord::link);
+        for link in links.filter(|link| link.bill == *bill && is_coffers(link)) {
+            // One that is about to go is judged already, for a reason of its own.
+            if !fallen.contains(&(link.transaction, link.bill)) {
+                tx.judge_link_again(&link, Some(WhyJudged::Plan)).await?;
+            }
+        }
+    }
+    Ok(!open.is_empty())
 }
 
 /// What a change of plan does to the answers of an item.

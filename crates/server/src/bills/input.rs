@@ -188,12 +188,14 @@ pub(super) fn bill_item(bills: &ItemBills, dates: Vec<DueDate>) -> BillItem {
                 (first.first_day()..last.next().first_day()).contains(&due.on())
             })
     };
+    let mut of_item = bills.of_item.iter();
+    let outside = of_item.find(|one| one.said == coffer_store::BillItemSaid::PaidOutside);
     BillItem {
         item: bills.item.id,
         dates: dates.into_iter().filter(is_owed).collect(),
         owed_from: bills.item.owed_from,
         names: confirmed(&bills.records.names),
-        paid_outside_from: None,
+        paid_outside_from: outside.map(|one| one.from),
         matching_failed: bills.awaits_first_matching,
     }
 }

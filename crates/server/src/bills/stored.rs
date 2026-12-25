@@ -127,6 +127,11 @@ impl StoredBills {
         .await
     }
 
+    /// The day they are as of.
+    pub(crate) fn day(&self) -> Date {
+        self.household.day
+    }
+
     /// The items read whole, those that are no bill included.
     pub(crate) fn items(&self) -> impl Iterator<Item = &ItemBills> {
         whole(&self.household.read)

@@ -1,0 +1,141 @@
+//! Changing a planned item within a transaction somebody opened: the one way its plan changes,
+//! whether a patch asks for it or what is said of its bills (bill matching design §6).
+
+use coffer_domain::identity::Actor;
+use coffer_domain::ids::PlannedItemId;
+use coffer_domain::plan::{CalendarMonth, EffectiveFrom, PlanValues};
+use coffer_store::{BillItemSaid, PlannedItemRecord, SettlementRecord, StoreTx};
+use jiff::Timestamp;
+use jiff::civil::Date;
+
+use super::patch::{CheckedPatch, Planned};
+use super::{ENTITY, invalid_month, pauses};
+use crate::bills::PlanBefore;
+use crate::bills::whose::{About, Speaker};
+use crate::ledger::settlements::{end_outdated, settlements_value};
+use crate::ledger::{LedgerError, audit};
+
+/// An item once it was changed.
+pub(in crate::ledger) struct Changed {
+    /// As its values and schedule are this month.
+    pub(in crate::ledger) record: PlannedItemRecord,
+    /// The settlements it still has.
+    pub(in crate::ledger) settlements: Vec<SettlementRecord>,
+    /// Those that the change ended.
+    pub(in crate::ledger) ended: Vec<SettlementRecord>,
+    /// Whether anything was written.
+    pub(in crate::ledger) is_new: bool,
+}
+
+/// Changes item `id` as `patch` says, with its audit entry, on `today`, the household's day. A patch
+/// that changes nothing writes nothing.
+///
+/// # Errors
+///
+/// [`LedgerError::NotFound`] for an unknown item; [`LedgerError::Invalid`] for a value the item may
+/// not hold; [`LedgerError::BillConflict`] when an agent would change what a member said, that the
+/// item ended included; [`LedgerError::Conflict`] and [`LedgerError::PartsBill`] when it doesn't fit
+/// what was linked or settled; storage failures.
+pub(in crate::ledger) async fn change_in(
+    tx: &mut StoreTx,
+    actor: &Actor,
+    (now, today): (Timestamp, Date),
+    id: PlannedItemId,
+    patch: CheckedPatch,
+) -> Result<Changed, LedgerError> {
+    let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
+    let current = tx.get_planned_item(id, this_month).await?;
+    let Planned {
+        changes,
+        versions,
+        schedule,
+        mut audited,
+    } = patch.changes(tx, &current, today).await?;
+    let settlements = tx.settlements_of_item(id).await?;
+    if audited.is_empty() {
+        return Ok(Changed {
+            record: current,
+            settlements,
+            ended: Vec::new(),
+            is_new: false,
+        });
+    }
+    let speaker = Speaker::of(actor);
+    if schedule.is_some() {
+        keep_the_end(tx, speaker, id).await?;
+    }
+    // A new name, note, hint or tier changes no bill, and needs none of them read.
+    let changes_a_bill = |(month, new): &(CalendarMonth, PlanValues)| {
+        let says = |values: &PlanValues| {
+            let kind = (values.direction, values.spending);
+            (values.amount, values.category, kind)
+        };
+        says(new) != says(&current.values_in(*month))
+    };
+    let changes_bills = schedule.is_some()
+        || changes.schedule.is_some()
+        || changes.active.is_some()
+        || versions.iter().any(changes_a_bill);
+    let before = if changes_bills {
+        Some(PlanBefore::read(tx, id, today, this_month).await?)
+    } else {
+        None
+    };
+    if let Some(active) = changes.active {
+        audited = pauses::record(tx, id, this_month, active, audited).await?;
+    }
+    tx.update_planned_item(id, changes, now).await?;
+    if let Some(new) = schedule {
+        let from = EffectiveFrom::Month(new.asked);
+        tx.add_plan_schedule(id, today, from, new.schedule, new.of_budget)
+            .await?;
+    }
+    for (month, values) in versions {
+        if month > this_month.next() {
+            tx.add_waiting_plan_version(id, today, month, values)
+                .await?;
+        } else {
+            tx.add_plan_version(id, today, EffectiveFrom::Month(month), values)
+                .await?;
+        }
+    }
+    if let Some(before) = before {
+        audited = before.keep(tx, now, speaker, audited).await?;
+    }
+    let record = tx.get_planned_item(id, this_month).await?;
+    // A settlement was made on what its month then owed and when, so a change to either ends
+    // it. It errs toward counting, and the member can settle again.
+    let (settlements, ended) =
+        end_outdated(tx, speaker, settlements, this_month, &current, &record).await?;
+    if !ended.is_empty() {
+        audited = audited.unset("settlements", settlements_value(&ended)?);
+    }
+    let action = "planned_item.update";
+    audit(tx, now, actor, action, ENTITY, id, audited).await?;
+    Ok(Changed {
+        record,
+        settlements,
+        ended,
+        is_new: true,
+    })
+}
+
+/// Refuses an agent another schedule while the one there is says what a member said: that the item
+/// ended.
+async fn keep_the_end(
+    tx: &mut StoreTx,
+    speaker: Speaker,
+    id: PlannedItemId,
+) -> Result<(), LedgerError> {
+    for one in tx.bill_item_answers(id).await? {
+        let BillItemSaid::Ended {
+            schedule_changed: false,
+            ..
+        } = one.said
+        else {
+            continue;
+        };
+        speaker.stand_above(one.by, About::from(&one))?;
+    }
+    Ok(())
+}

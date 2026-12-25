@@ -173,7 +173,7 @@ fn only_one_path_changes_a_plan() {
         ".add_plan_schedule(",
         "tx.update_planned_item(",
     ] {
-        let path = known(&[("ledger/plan_items.rs", 1)]);
+        let path = known(&[("ledger/plan_items/changing.rs", 1)]);
         assert_eq!(calls_of(SERVER, needle), path, "{needle}");
         assert_eq!(calls_of(STORE, needle), known(&[]), "{needle}");
     }
