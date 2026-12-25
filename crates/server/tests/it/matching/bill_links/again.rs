@@ -56,7 +56,7 @@ impl Paid {
     }
 
     /// A payment from the joint account.
-    async fn from_joint(&self, day: i8, minor_units: i64) -> TransactionId {
+    async fn pay_jointly(&self, day: i8, minor_units: i64) -> TransactionId {
         let day = date(2026, 11, day);
         let paid = self.rent.insert(self.joint, day, -minor_units, "Purchase");
         paid.await
@@ -172,7 +172,7 @@ async fn a_payment_that_counts_again_does_not_pay_a_bill_a_second_time() {
         for how in EVERY_WAY {
             let home = Paid::new(named).await;
             let rent = &home.rent;
-            let first = home.from_joint(6, USD_10).await;
+            let first = home.pay_jointly(6, USD_10).await;
             assert_eq!(rent.paying().await, november(&[first]), "{how:?}");
             let mark = home.leave_out(first, how).await;
 
@@ -199,7 +199,7 @@ async fn a_payment_that_counts_again_does_not_pay_a_bill_a_second_time() {
 async fn a_payment_that_counts_again_pays_its_bill_if_nobody_else_did() {
     for how in EVERY_WAY {
         let home = Paid::new(true).await;
-        let first = home.from_joint(6, USD_10).await;
+        let first = home.pay_jointly(6, USD_10).await;
         let mark = home.leave_out(first, how).await;
         home.count_again(first, how, mark).await;
         assert_eq!(home.rent.paying().await, november(&[first]), "{how:?}");
@@ -211,7 +211,7 @@ async fn a_payment_that_counts_again_pays_its_bill_if_nobody_else_did() {
 #[tokio::test]
 async fn a_members_link_stays_when_its_payment_counts_again() {
     let home = Paid::new(true).await;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     let due = date(2026, 11, 5);
     home.rent.link_by_hand(first, due, USD_10).await;
     let transfer = home.moved(first, USD_10).await;
@@ -230,7 +230,7 @@ async fn a_payment_whose_link_went_is_matched_like_any_other() {
     let often = json!({"type": "recurring", "every": 5, "unit": "days",
                        "anchor_on": "2026-11-05"});
     home.rent.change(&json!({"schedule": often})).await;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     let transfer = home.moved(first, USD_10).await;
     let second = home.rent.pay("2026-11-07", USD_10).await;
     assert_eq!(home.rent.paying().await, november(&[first, second]));
@@ -254,7 +254,7 @@ async fn a_bill_paid_in_parts_keeps_what_it_needs() {
         ("the whole beside 4.00", USD_10, 400, true),
     ] {
         let home = Paid::new(true).await;
-        let first = home.from_joint(6, first_minor).await;
+        let first = home.pay_jointly(6, first_minor).await;
         let transfer = home.moved(first, first_minor).await;
         let second = home.rent.pay("2026-11-07", second_minor).await;
         home.end_transfers(&[transfer]).await;
@@ -274,7 +274,7 @@ async fn a_bill_that_less_than_its_amount_closed_takes_no_payment_back() {
         if approximate {
             assert_eq!(rent.agent_marks(true).await.0, 200);
         }
-        let first = home.from_joint(6, USD_10).await;
+        let first = home.pay_jointly(6, USD_10).await;
         let transfer = home.moved(first, USD_10).await;
         let second = rent.pay("2026-11-07", 400).await;
         if !approximate {
@@ -296,11 +296,11 @@ async fn several_payments_that_count_again_leave_one() {
         for reversed in [false, true] {
             for together in [false, true] {
                 let home = Paid::new(true).await;
-                let first = home.from_joint(6, USD_10).await;
+                let first = home.pay_jointly(6, USD_10).await;
                 let mut links = vec![home.moved(first, USD_10).await];
-                let second = home.from_joint(7, USD_10).await;
+                let second = home.pay_jointly(7, USD_10).await;
                 links.push(home.moved(second, USD_10).await);
-                let third = home.from_joint(8, USD_10).await;
+                let third = home.pay_jointly(8, USD_10).await;
                 if !has_third {
                     let refused = id(&home.rent.item);
                     home.rent.refuse(third, refused).await;
@@ -332,7 +332,7 @@ async fn several_payments_that_count_again_leave_one() {
 #[tokio::test]
 async fn a_bill_whose_date_comes_back_is_not_paid_twice() {
     let home = Paid::new(true).await;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     let transfer = home.moved(first, USD_10).await;
     let second = home.rent.pay("2026-11-07", USD_10).await;
     let mut from_december = monthly("2026-12-25");
@@ -354,7 +354,7 @@ async fn a_bill_whose_date_comes_back_is_not_paid_twice() {
 #[tokio::test]
 async fn a_paid_bill_of_a_past_month_keeps_the_amount_it_was_paid_at() {
     let home = Paid::new(false).await;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     let transfer = home.moved(first, USD_10).await;
     home.rent.change(&costs(1_200)).await;
     let second = home.rent.pay("2026-11-07", USD_10).await;
@@ -372,7 +372,7 @@ async fn a_paid_bill_of_a_past_month_keeps_the_amount_it_was_paid_at() {
 #[tokio::test]
 async fn a_pause_puts_nothing_off() {
     let home = Paid::new(true).await;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     let transfer = home.moved(first, USD_10).await;
     let second = home.rent.pay("2026-11-07", USD_10).await;
     home.rent.change(&json!({"active": false})).await;
@@ -386,7 +386,7 @@ async fn a_pause_puts_nothing_off() {
 #[tokio::test]
 async fn a_payment_that_cannot_be_read_takes_no_link_from_another() {
     let home = Paid::new(true).await;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     let transfer = home.moved(first, USD_10).await;
     let second = home.rent.pay("2026-11-07", USD_10).await;
     let text = second.to_string();
@@ -410,9 +410,9 @@ async fn a_payment_that_cannot_be_read_takes_no_link_from_another() {
 async fn a_merge_does_not_pay_a_bill_twice_either() {
     let home = Paid::new(true).await;
     let rent = &home.rent;
-    let first = home.from_joint(6, USD_10).await;
+    let first = home.pay_jointly(6, USD_10).await;
     rent.mark_duplicate(first, true).await;
-    let kept = home.from_joint(6, USD_10).await;
+    let kept = home.pay_jointly(6, USD_10).await;
     let paid = rent.pay("2026-11-07", USD_10).await;
     let due = date(2026, 11, 5);
     rent.link_by_hand(paid, due, USD_10).await;
