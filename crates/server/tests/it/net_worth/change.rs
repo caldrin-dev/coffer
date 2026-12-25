@@ -281,9 +281,10 @@ async fn an_unfiled_deposit_is_no_gain() {
     assert_eq!(line["status"], "provisional");
 }
 
-/// Taken from pay, so no account of the household shows it leaving.
+/// Taken from pay, so no account of the household shows it leaving. Nothing says where it came
+/// from, so it isn't counted as saved.
 #[tokio::test]
-async fn a_contribution_from_pay_is_saved_and_paid_in() {
+async fn a_contribution_from_pay_is_paid_in_without_a_link() {
     let story = story().await;
     let pension = story
         .holding("retirement", "USD", &[(FROM, 100_000), (LAST, 141_000)])
@@ -296,7 +297,11 @@ async fn a_contribution_from_pay_is_saved_and_paid_in() {
 
     assert_parts(
         &answer,
-        &[("total", 41_000), ("saved", 40_000), ("earned", 1_000)],
+        &[
+            ("total", 41_000),
+            ("paid_in_unlinked", 40_000),
+            ("earned", 1_000),
+        ],
     );
     assert_eq!(split(investment(&answer, pension)), [40_000, 1_000, 0]);
 }

@@ -86,7 +86,7 @@ async fn an_unfiled_dividend_leaves_the_rest_earned() {
 }
 
 /// 10,000 from checking to the brokerage, each side filed as a transfer or not at all, and no
-/// link: nobody saved anything.
+/// link: nobody saved anything, and both sides say what is missing.
 #[tokio::test]
 async fn an_unlinked_move_into_an_investment_is_not_saved() {
     for unfiled in [false, true] {
@@ -106,20 +106,27 @@ async fn an_unlinked_move_into_an_investment_is_not_saved() {
 
         let answer = story.change(OCTOBER).await;
 
-        assert_parts(&answer, &[]);
+        assert_parts(
+            &answer,
+            &[
+                ("paid_in_unlinked", 1_000_000),
+                ("not_explained", -1_000_000),
+            ],
+        );
         let sent = if unfiled {
             "not_filed"
         } else {
             "transfer_not_linked"
         };
-        assert_eq!(reasons(&answer), [sent, "transfer_not_linked"]);
+        assert_eq!(reasons(&answer), [sent]);
         assert_eq!(split(investment(&answer, brokerage)), [1_000_000, 0, 0]);
     }
 }
 
-/// 4,000 left checking without a link and 10,000 reached the pension: 6,000 is new for sure.
+/// 4,000 left checking and 10,000 reached the pension, neither linked: each is said whole, and
+/// neither is taken off the other.
 #[tokio::test]
-async fn a_contribution_is_saved_beyond_what_other_accounts_could_have_sent() {
+async fn what_left_one_account_is_not_netted_against_what_reached_an_investment() {
     let story = story().await;
     let checking = story
         .holding("checking", "USD", &[(FROM, 2_000_000), (LAST, 1_600_000)])
@@ -133,8 +140,15 @@ async fn a_contribution_is_saved_beyond_what_other_accounts_could_have_sent() {
 
     let answer = story.change(OCTOBER).await;
 
-    // The brokerage's 4,000 and checking's cancel out in what isn't explained.
-    assert_parts(&answer, &[("total", 600_000), ("saved", 600_000)]);
+    assert_parts(
+        &answer,
+        &[
+            ("total", 600_000),
+            ("paid_in_unlinked", 1_000_000),
+            ("not_explained", -400_000),
+        ],
+    );
+    assert_eq!(reasons(&answer), ["transfer_not_linked"]);
     assert_eq!(answer["status"], "provisional");
 }
 
@@ -156,8 +170,15 @@ async fn an_unlinked_move_into_another_currency_is_not_saved() {
 
     let answer = story.change(OCTOBER).await;
 
-    assert_eq!(answer["change"]["saved"]["minor_units"], 0);
-    assert_eq!(answer["change"]["not_explained"]["minor_units"], 5_000);
+    // Total: 6,500 before, 6,550 after. What left savings is at the last day's rate.
+    assert_parts(
+        &answer,
+        &[
+            ("total", 5_000),
+            ("paid_in_unlinked", 115_000),
+            ("not_explained", -110_000),
+        ],
+    );
 }
 
 /// The move left checking on the last day of October and arrived in November, with no link.
@@ -183,7 +204,7 @@ async fn an_unlinked_move_across_the_edge_is_saved_in_neither_month() {
 
     let left = [("total", -200_000), ("not_explained", -200_000)];
     assert_parts(&october, &left);
-    let arrived = [("total", 200_000), ("not_explained", 200_000)];
+    let arrived = [("total", 200_000), ("paid_in_unlinked", 200_000)];
     assert_parts(&november, &arrived);
 }
 
@@ -327,7 +348,7 @@ async fn a_contribution_that_may_be_listed_twice_is_no_loss() {
 
     let answer = story.change(OCTOBER).await;
 
-    assert_parts(&answer, &[("total", 50_000), ("saved", 50_000)]);
+    assert_parts(&answer, &[("total", 50_000), ("paid_in_unlinked", 50_000)]);
     assert_eq!(cautions(&answer), ["possible_duplicate"]);
     let line = investment(&answer, brokerage);
     assert_eq!(split(line), [50_000, 0, 0]);
