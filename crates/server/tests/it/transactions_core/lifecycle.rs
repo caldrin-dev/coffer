@@ -10,7 +10,9 @@ use coffer_domain::ids::AccountId;
 use coffer_domain::transactions::{ReviewStatus, TransactionOrigin};
 use coffer_server::ledger::LedgerError;
 use coffer_server::ledger::accounts::AccountPatch;
-use coffer_server::ledger::transactions::{NewManualTransactionInput, Patch, TransactionPatch};
+use coffer_server::ledger::transactions::{
+    AssigneeChoice, NewManualTransactionInput, Patch, TransactionPatch,
+};
 use jiff::civil::date;
 
 #[tokio::test]
@@ -156,7 +158,7 @@ async fn no_op_patch_not_audited() {
         payee: Patch::Set("Grocer".into()),
         notes: Patch::Set("weekly".into()),
         review: Some(ReviewStatus::Reviewed),
-        assignee: Patch::Set(bob),
+        assignee: Patch::Set(bob.into()),
         splits: Some(splits(&[(food, -700)])),
         ..TransactionPatch::default()
     };
@@ -189,7 +191,7 @@ async fn no_op_patch_not_audited() {
             TransactionPatch {
                 payee: Patch::Clear,
                 notes: Patch::Clear,
-                assignee: Patch::Clear,
+                assignee: Patch::Set(AssigneeChoice::Automatic),
                 review: Some(ReviewStatus::Unreviewed),
                 splits: Some(Vec::new()),
                 ..TransactionPatch::default()
@@ -198,4 +200,25 @@ async fn no_op_patch_not_audited() {
         .await
         .unwrap();
     assert_eq!(transaction_audit(&world, id).await.len(), before);
+
+    // "Nobody" is an answer, so it is stored where nobody had said anything, and only once.
+    let nobody = TransactionPatch {
+        assignee: Patch::Clear,
+        ..TransactionPatch::default()
+    };
+    let mut answers = Vec::new();
+    for time in ["the first", "the second"] {
+        let said = world
+            .ledger
+            .update_transaction(&world.alice, id, nobody.clone())
+            .await
+            .unwrap();
+        assert_eq!(said.assignee, None, "{time} time");
+        assert!(said.assigned_by.is_some(), "{time} time, somebody said it");
+        let audited = transaction_audit(&world, id).await.len();
+        assert_eq!(audited, before + 1, "{time} time");
+        advance(&world);
+        answers.push(said);
+    }
+    assert_eq!(answers[0], answers[1], "not even updated_at");
 }

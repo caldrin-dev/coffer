@@ -19,8 +19,8 @@ use coffer_domain::transactions::{
     TransactionFlag, TransactionOrigin, validate_splits,
 };
 use coffer_store::{
-    AssigneeChange, AssigneeFilter, Attribution, NewTransaction, PageRequest, PayeeChange,
-    ReviewChange, StoreError, StoreTx, TransactionFilter, TransactionRecord, UserFieldChanges,
+    AssigneeFilter, Attribution, NewTransaction, PageRequest, PayeeChange, ReviewChange,
+    StoreError, StoreTx, TransactionFilter, TransactionRecord, UserFieldChanges,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -34,10 +34,13 @@ use crate::canonical::by_hand::ask_about_entered;
 use crate::http::idempotency::IdempotencySlot;
 use crate::http::problem::ProblemCode;
 
+mod assignee;
 mod deleting;
 mod orders;
 mod view;
 
+pub use assignee::AssigneeChoice;
+use assignee::edit_assignee;
 pub(super) use orders::as_read as orders_as_read;
 pub use orders::{MAX_OTHERS, OrderLink, OrderView, OtherWithOrder, OthersWithOrders, SentOrder};
 pub(super) use view::check_revision;
@@ -113,10 +116,13 @@ pub struct TransactionPatch {
     /// `reviewed` records who reviewed it (unless it already was);
     /// `unreviewed` forgets the reviewer.
     pub review: Option<ReviewStatus>,
-    /// An active member; `null` unassigns.
+    /// Who bought it: an active member, `null` for nobody, or `automatic`. A member and nobody
+    /// are both answers that stay, whatever the bank's buyer, a rule or the account's holder
+    /// say, even where `person` shows the same already. `automatic` forgets such an answer, so
+    /// that `person` is worked out again.
     #[serde(default)]
-    #[schema(value_type = Option<MemberId>)]
-    pub assignee: Patch<MemberId>,
+    #[schema(value_type = Option<AssigneeChoice>)]
+    pub assignee: Patch<AssigneeChoice>,
     /// Replaces every split and records who categorized it: `[]`
     /// uncategorizes, otherwise 1 to 50 non-zero splits on categories that
     /// are not archived, summing exactly to the amount. A split sent without
@@ -406,23 +412,11 @@ async fn apply_patch(
         Patch::Set(value) => notes(value)?.map_or(Patch::Clear, Patch::Set),
     };
 
-    let (mut changes, mut audited) =
+    let (mut changes, audited) =
         text_and_review_changes(&current, new_payee, new_notes, patch.review, actor, now);
-    let new_assignee = match patch.assignee {
-        Patch::Absent => None,
-        Patch::Clear => Some(None),
-        Patch::Set(member) => {
-            check_assignee(tx, member).await?;
-            Some(Some(member))
-        }
-    };
-    if let Some(assignee) = new_assignee.filter(|assignee| *assignee != current.assignee) {
-        audited = audited.change("assignee", current.assignee, assignee);
-        changes.assignee = Some(AssigneeChange {
-            member: assignee,
-            by: attribution(actor, now),
-        });
-    }
+    let by = attribution(actor, now);
+    let mut audited =
+        edit_assignee(tx, &current, &patch.assignee, by, &mut changes, audited).await?;
     let mut new_splits = None;
     if let Some(splits) = patch.splits {
         validate_splits(current.amount_minor, &splits)

@@ -6,7 +6,7 @@ use coffer_domain::ids::MemberId;
 use coffer_domain::time::Clock as _;
 use coffer_domain::transactions::{TransactionOrigin, UserState};
 use coffer_server::ledger::LedgerError;
-use coffer_server::ledger::transactions::{Patch, TransactionPatch};
+use coffer_server::ledger::transactions::{AssigneeChoice, Patch, TransactionPatch};
 use jiff::civil::date;
 
 #[tokio::test]
@@ -130,7 +130,7 @@ async fn assignee_must_be_active_member() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    for candidate in [carol, MemberId::new()] {
+    for candidate in [carol, MemberId::new()].map(AssigneeChoice::Member) {
         let err = world
             .ledger
             .update_transaction(
@@ -153,7 +153,7 @@ async fn assignee_must_be_active_member() {
             &world.alice,
             created.id,
             TransactionPatch {
-                assignee: Patch::Set(bob),
+                assignee: Patch::Set(AssigneeChoice::Member(bob)),
                 ..TransactionPatch::default()
             },
         )

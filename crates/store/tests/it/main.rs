@@ -3,6 +3,7 @@
 
 mod account_belonging;
 mod bills;
+mod buyers;
 mod changes;
 mod covers;
 mod duplicates;

@@ -35,7 +35,7 @@ fn split(n: u32, of: u32, net_minor: i64) -> SpendingSplit {
         group_name: "Group".to_owned(),
         payee: None,
         description: "CARD 1234".to_owned(),
-        assignee: None,
+        person: crate::spending::SpendingPerson::Nobody,
         for_goal: false,
         net_minor,
         left_out_minor: 0,

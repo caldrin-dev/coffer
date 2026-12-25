@@ -11,6 +11,6 @@ async fn a_server_says_what_it_is_without_a_credential_and_not_its_version() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"product": "coffer", "level": 2,"oldest_app_level": 1})
+        json!({"product": "coffer", "level": 3, "oldest_app_level": 1})
     );
 }

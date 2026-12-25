@@ -102,7 +102,7 @@ async fn an_assignee_set_meanwhile_stays_when_only_the_payee_changes() {
         .meanwhile(
             id,
             TransactionPatch {
-                assignee: Patch::Set(bob.member),
+                assignee: Patch::Set(bob.member.into()),
                 ..TransactionPatch::default()
             },
         )

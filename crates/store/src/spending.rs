@@ -13,7 +13,8 @@ use jiff::civil::Date;
 use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
-use crate::convert::{int, parsed, parsed_opt, text, text_opt};
+use crate::buyers::{Names, person_is, person_shown, shown_as};
+use crate::convert::{int, parsed, text, text_opt};
 use crate::spending_sql::{
     adds_to_category, count, duplicate_lowering, duplicate_raising, left_out_of_category,
     not_the_households, spendable, splits_hold, summed, the_households, uncategorized,
@@ -58,13 +59,16 @@ pub struct SpendingData {
     pub rates: RateBook,
 }
 
-/// A transaction `t` of the period, `?1` to before `?2`, in the account `?3` and assigned
-/// to `?4` (empty for nobody), either left open with a null.
+/// A transaction `t` of the period, `?1` to before `?2`, in the account `?3` and shown to be
+/// by `?4` (a [`shown_as`]), either left open with a null.
 macro_rules! in_period {
     () => {
-        "t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 \
-         AND (?3 IS NULL OR t.account_id = ?3) \
-         AND (?4 IS NULL OR COALESCE(t.assignee_id, '') = ?4)"
+        concat!(
+            "t.pending = 0 AND t.posted_on >= ?1 AND t.posted_on < ?2 \
+             AND (?3 IS NULL OR t.account_id = ?3) AND (?4 IS NULL OR ",
+            person_is!("t", "?4"),
+            ")"
+        )
     };
 }
 
@@ -82,8 +86,9 @@ const SPLITS: &str = concat!(
     "SELECT t.id AS transaction_id, t.posted_on AS posted_on, t.currency AS currency, \
      s.category_id AS category, c.name AS category_name, c.kind AS kind, \
      c.group_id AS category_group, g.name AS group_name, t.payee AS payee, \
-     t.raw_description AS description, t.assignee_id AS assignee, \
-     m.display_name AS assignee_name, s.goal_id IS NOT NULL AS for_goal, \
+     t.raw_description AS description, ",
+    person_shown!("t"),
+    " AS person, s.goal_id IS NOT NULL AS for_goal, \
      CASE WHEN ",
     left_out_of_category!(),
     " THEN 0 ELSE ",
@@ -108,7 +113,6 @@ const SPLITS: &str = concat!(
      JOIN category_groups g ON g.id = c.group_id \
      JOIN transactions t ON t.id = s.transaction_id \
      JOIN accounts a ON a.id = t.account_id \
-     LEFT JOIN members m ON m.id = t.assignee_id \
      WHERE ",
     in_period!(),
     " AND ",
@@ -200,10 +204,9 @@ fn currency(row: &SqliteRow) -> Result<Currency, StoreError> {
     Currency::parse(&text(row, "currency")?).map_err(StoreError::backend)
 }
 
-fn split_from_row(row: &SqliteRow) -> Result<SpendingSplit, StoreError> {
-    let assignee = parsed_opt(row, "assignee")?;
-    let assignee_name = text_opt(row, "assignee_name")?;
+fn split_from_row(row: &SqliteRow, names: &Names) -> Result<SpendingSplit, StoreError> {
     Ok(SpendingSplit {
+        person: names.person(row)?,
         transaction: parsed(row, "transaction_id")?,
         posted_on: parsed(row, "posted_on")?,
         currency: currency(row)?,
@@ -214,7 +217,6 @@ fn split_from_row(row: &SqliteRow) -> Result<SpendingSplit, StoreError> {
         group_name: text(row, "group_name")?,
         payee: text_opt(row, "payee")?,
         description: text(row, "description")?,
-        assignee: assignee.zip(assignee_name),
         for_goal: int(row, "for_goal")? != 0,
         net_minor: int(row, "net_minor")?,
         left_out_minor: int(row, "left_out_minor")?,
@@ -309,18 +311,14 @@ impl Narrowed {
         &self,
         conn: &mut SqliteConnection,
         sql: &'static str,
-        of: fn(&SqliteRow) -> Result<T, StoreError>,
+        of: impl Fn(&SqliteRow) -> Result<T, StoreError> + Send + Sync,
     ) -> Result<Vec<T>, StoreError> {
         let filter = self.filter;
-        let assignee = filter.assignee.map(|assignee| match assignee {
-            AssigneeFilter::Member(member) => member.to_string(),
-            AssigneeFilter::Unassigned => String::new(),
-        });
         sqlx::query(sql)
             .bind(self.from.to_string())
             .bind(self.to_exclusive.to_string())
             .bind(filter.account.map(|id| id.to_string()))
-            .bind(assignee)
+            .bind(filter.assignee.map(shown_as))
             .bind(filter.category.map(|id| id.to_string()))
             .bind(filter.group.map(|id| id.to_string()))
             .map(|row: SqliteRow| of(&row))
@@ -336,7 +334,9 @@ impl Narrowed {
         &self,
         conn: &mut SqliteConnection,
     ) -> Result<Vec<SpendingSplit>, StoreError> {
-        self.rows(conn, SPLITS, split_from_row).await
+        let names = Names::read(conn).await?;
+        self.rows(conn, SPLITS, |row| split_from_row(row, &names))
+            .await
     }
 
     /// See [`SpendingData::uncategorized`].

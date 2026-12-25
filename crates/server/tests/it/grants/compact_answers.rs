@@ -147,7 +147,8 @@ fn holds_nothing_more(compact: &Value, full: &Value, left_out: &str) {
         let name = format!("`{field}`");
         if !always.contains(&name) {
             assert!(when_empty.contains(&name), "{field}");
-            let empty = [json!(false), Value::Null, json!([])].contains(value);
+            let nobody = json!({"member": null, "from": null});
+            let empty = [json!(false), Value::Null, json!([]), nobody].contains(value);
             assert!(empty, "{field} is missing though it holds something");
         }
     }
