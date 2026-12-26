@@ -190,8 +190,9 @@ impl Corrected {
             let is_linked = |id: &TransactionId| has.of(now).any(|link| link.transaction == *id);
             kept.off.retain(|id, _| is_linked(id));
             if only_plans(one) && stood == Paid::Whole {
-                // One that has no day is no bill: its payments may pay another, as any without a bill.
-                let has_day = was.days.contains(&bill.on);
+                // One that has no day, or loses it in this turn, is no bill: its payments may pay
+                // another, as any without a bill.
+                let has_day = was.days.contains(&bill.on) && is.days.contains(&on);
                 let pays_another = |id: &TransactionId| {
                     let mut links = has.links.iter().filter(|link| link.transaction == *id);
                     !has_day && links.any(|link| link.bill != now)

@@ -126,6 +126,75 @@ async fn payments_that_wait_on_a_day_without_a_bill_pay_another() {
     members_words_stand(false, false, turns.into()).await;
 }
 
+/// The bank took 100 off a payment of the first bill, which was paid at 800, so 100 are left of it
+/// whatever is planned since. It reports 151 of 12 November, which pay a part of that day's bill, and all
+/// of it once a cent is planned. Then it takes 100 more off the first. An agent has the rent fall every
+/// month on the 8th: the first bill goes there, and that of the 12th has no day any more. So its payment
+/// is one without a bill, and pays what it can of the first.
+#[tokio::test]
+async fn a_payment_whose_bill_loses_its_day_pays_what_a_bank_left_open() {
+    let turn = |kind, payment, on, by_agent| Move {
+        kind,
+        payment,
+        on,
+        by_agent,
+    };
+    let (plans_1_200, costs_a_cent, on_the_8th, by_100) = (13, 23, 15, 3);
+    let reports_151 = 41;
+    let (the_5th, the_8th, the_12th) = (NOVEMBER, "2026-11-08", "2026-11-12");
+    // The bills of note after each turn, with what each costs, what is paid of it and what is left.
+    let turns = [
+        (
+            turn(COSTS_ABOUT_WHAT_IS_PAID, 0, 0, false),
+            vec![(the_5th, "paid", [800, 800, 0])],
+        ),
+        (
+            turn(bank::CORRECTS, 0, by_100, false),
+            vec![(the_5th, "open", [800, 700, 100])],
+        ),
+        (
+            turn(plans_1_200, 0, 0, false),
+            vec![(the_5th, "open", [800, 700, 100])],
+        ),
+        (
+            turn(reports_151, 2, by_100, false),
+            vec![
+                (the_5th, "open", [800, 700, 100]),
+                (the_12th, "open", [1_200, 151, 1_049]),
+            ],
+        ),
+        (
+            turn(COSTS_ABOUT_WHAT_IS_PAID, 0, 0, false),
+            vec![(the_12th, "open", [800, 151, 649])],
+        ),
+        (
+            turn(bank::CORRECTS, 0, by_100, false),
+            vec![(the_5th, "open", [800, 600, 200])],
+        ),
+        (
+            turn(costs_a_cent, 0, 0, false),
+            vec![
+                (the_5th, "open", [800, 600, 200]),
+                (the_12th, "paid", [1, 151, 0]),
+            ],
+        ),
+        (
+            turn(on_the_8th, 0, 0, true),
+            vec![(the_8th, "open", [800, 751, 49])],
+        ),
+    ];
+    let home = Household::new(true).await;
+    for (one, bills) in &turns {
+        home.takes(one).await;
+        for (on, state, amounts) in bills {
+            let name = format!("{on} after the turn of kind {}", one.kind);
+            home.shows(&name, on, state, *amounts).await;
+        }
+    }
+    let turns = turns.map(|(one, _)| one);
+    members_words_stand(true, false, turns.into()).await;
+}
+
 /// The rent is approximate, so the 50 that an agent says a payment of 300 paid of it close it. Alice
 /// says that the storage has the other 250. The bank corrects the payment to 298, which leaves 48 for
 /// the rent, and then to 198, which leaves nothing: the storage's part is the member's word. A bill
