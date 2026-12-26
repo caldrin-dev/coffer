@@ -1,6 +1,9 @@
 //! The OpenAPI 3.1 document of the JSON API, generated from the routes, and
 //! `GET /api/v1/openapi.json`, which serves it without authentication.
 
+mod nulls;
+mod unions;
+
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
@@ -40,7 +43,12 @@ pub(super) mod tags {
     pub const META: &str = "meta";
 }
 
-static DOCUMENT: LazyLock<OpenApi> = LazyLock::new(|| super::routes().split().1);
+static DOCUMENT: LazyLock<OpenApi> = LazyLock::new(|| {
+    let mut document = super::routes().split().1;
+    unions::name_alternatives(&mut document);
+    nulls::say_what_null_does(&mut document);
+    document
+});
 
 /// The OpenAPI document of every `/api/v1` operation.
 #[must_use]
@@ -139,7 +147,15 @@ pub(super) fn base() -> OpenApi {
             "The JSON API of a coffer server, a self-hosted household finance hub. \
              An operation takes a credential as `Authorization: Bearer coffer_…`, but for the \
              few that say they need none. Errors are `application/problem+json` \
-             bodies whose `type` is `urn:coffer:problem:<code>`.",
+             bodies whose `type` is `urn:coffer:problem:<code>`.\n\n\
+             `null` in an optional field of a request that takes it is the same as leaving the \
+             field out, but for the fields that an operation names in `x-null-clears`: there, `null` \
+             empties the field, takes back what was said or returns to a default, and leaving \
+             it out changes nothing. Every operation that changes only the fields it is sent \
+             has `x-null-clears`, an empty list where no field is cleared so. A field inside \
+             another is named with its path, `[]` standing for each of a list.\n\n\
+             A client must accept a value of an enum and an alternative of a union that it \
+             doesn't know: a newer server may answer them.",
         ))
         .contact(Some(
             ContactBuilder::new()

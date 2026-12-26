@@ -114,7 +114,11 @@ async fn on_real_things(world: &World, full: &str, code: &str) -> Vec<Write> {
 }
 
 /// Every write there is, each on something it can change.
-async fn real_writes(world: &World, auth: &mut SoftAuthenticator, full: &str) -> Vec<Write> {
+pub(super) async fn real_writes(
+    world: &World,
+    auth: &mut SoftAuthenticator,
+    full: &str,
+) -> Vec<Write> {
     let mut rows = writes(world).await;
     // The table's rule looks for this word once it was changed.
     let account = world.account("Shopping").await;

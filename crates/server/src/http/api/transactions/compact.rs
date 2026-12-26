@@ -38,10 +38,14 @@ const LEFT_OUT_OF_A_BATCH: &str = "Every operation was applied. Only each transa
 
 /// The `view` a compact answer says it is, which tells it from a full one.
 pub(in crate::http::api) fn always_compact() -> Object {
+    always("compact")
+}
+
+fn always(view: &str) -> Object {
     ObjectBuilder::new()
         .schema_type(Type::String)
-        .enum_values(Some(["compact"]))
-        .description(Some("Always `compact`."))
+        .enum_values(Some([view]))
+        .description(Some(format!("Always `{view}`.")))
         .build()
 }
 
@@ -261,8 +265,41 @@ pub struct CompactTransactionList {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Viewed<Full, Compact> {
-    Full(Full),
+    Full(InFull<Full>),
     Compact(Compact),
+}
+
+/// A full answer, which says that it is one, so that a client can tell it from a compact one.
+#[derive(Debug, Serialize)]
+pub struct InFull<Full> {
+    view: AnswerView,
+    #[serde(flatten)]
+    answer: Full,
+}
+
+impl<Full> InFull<Full> {
+    pub(in crate::http::api) fn of(answer: Full) -> Self {
+        Self {
+            view: AnswerView::Full,
+            answer,
+        }
+    }
+}
+
+/// `Full`'s own schema, with its `view`.
+impl<Full: ToSchema> PartialSchema for InFull<Full> {
+    fn schema() -> RefOr<Schema> {
+        match Full::schema() {
+            RefOr::T(Schema::Object(mut answer)) => {
+                answer
+                    .properties
+                    .insert("view".to_owned(), always("full").into());
+                answer.required.insert(0, "view".to_owned());
+                answer.into()
+            }
+            other => other,
+        }
+    }
 }
 
 /// A page of transactions, in the `view` asked for.
@@ -273,7 +310,7 @@ pub type ViewedList = Viewed<TransactionList, CompactTransactionList>;
 impl ViewedPage {
     pub(super) fn of(page: TransactionPage, view: AnswerView) -> Self {
         match view {
-            AnswerView::Full => Self::Full(page),
+            AnswerView::Full => Self::Full(InFull::of(page)),
             AnswerView::Compact => Self::Compact(CompactTransactionPage {
                 view,
                 left_out: LEFT_OUT_OF_A_PAGE,
@@ -287,7 +324,7 @@ impl ViewedPage {
 impl ViewedList {
     pub(super) fn of(items: Vec<TransactionView>, view: AnswerView) -> Self {
         match view {
-            AnswerView::Full => Self::Full(TransactionList { items }),
+            AnswerView::Full => Self::Full(InFull::of(TransactionList { items })),
             AnswerView::Compact => Self::Compact(CompactTransactionList {
                 view,
                 left_out: LEFT_OUT_OF_A_BATCH,
@@ -300,8 +337,7 @@ impl ViewedList {
     }
 }
 
-/// `anyOf`, by hand: the derived `oneOf` would refuse a compact page with no items, which
-/// is a full one too.
+/// `anyOf`, by hand, though each says its `view`: v0.5.0 had it, whose full answers didn't.
 impl<Full: ToSchema, Compact: ToSchema> PartialSchema for Viewed<Full, Compact> {
     fn schema() -> RefOr<Schema> {
         AnyOfBuilder::new()
@@ -320,7 +356,7 @@ impl<Full: ToSchema, Compact: ToSchema> ToSchema for Viewed<Full, Compact> {
     }
 
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
-        schemas.push((Full::name().into_owned(), Full::schema()));
+        schemas.push((Full::name().into_owned(), InFull::<Full>::schema()));
         schemas.push((Compact::name().into_owned(), Compact::schema()));
         Full::schemas(schemas);
         Compact::schemas(schemas);

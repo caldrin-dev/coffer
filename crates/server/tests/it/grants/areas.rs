@@ -2,6 +2,7 @@
 //! OpenAPI document that isn't a `GET` is in one table with its area (`operations.rs`), so a
 //! new one can't be added without deciding.
 
+mod counted;
 mod operations;
 mod pairs;
 mod replacing;

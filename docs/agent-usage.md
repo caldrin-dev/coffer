@@ -274,6 +274,13 @@ other operation for an agent needs at least `read`:
 `kind` of caution, say). A client must accept a value or a kind it doesn't know, and treat it as
 "other", rather than fail on the answer.
 
+In a request, `null` in an optional field that takes it is the same as leaving the field out, but for the fields an
+operation names in `x-null-clears` in `openapi.json`: there it empties the field, takes back what was said or returns to
+a default. `updateAccount` has none, so `"beneficiary": null` changes nothing, and `""` removes a beneficiary.
+
+`GET /api/v1/currencies` (`listCurrencies`) lists every currency coffer takes with its `decimals`: 2 for USD, 0 for JPY, 3
+for KWD. It changes only with coffer's version, so read it once. No tool does this.
+
 `GET /api/v1/changes` answers one opaque `state` that moves with every write, so a program can ask it, read
 what it needs, and read again only once the `state` differs. Ask it before reading, not after. One answer follows the clock
 rather than the `state`: `GET /api/v1/connections` (`listConnections`), whose `next_sync_at` can move with nothing
@@ -312,7 +319,8 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   its `agent` (`id`, `name` and `member`), `changes` in all, and `kinds`, each with its own `changes`:
   `transactions`, `entries` (entered or deleted), `transfers`, `duplicates`, `bills`, `plan`,
   `categories`, `rules`, `balances`, `buyers`, `accounts` or `other`. A batch counts each thing it
-  changed. What a person or coffer itself did isn't in it.
+  changed. What only goes with a change isn't counted: a merge is 1, and so is unbinding a bank account. What an
+  answer says of a whole item is 1, and 1 more in `plan` if it changes the plan, as that the item ended. What a person or coffer itself did isn't in it.
 - `POST /api/v1/agent-reports` leaves the household a short report, which its members read in the app as this
   agent's own words. Send `from` and `to` (days of the household's, both included, at most 92 and not after today),
   `text` of up to 600 characters and up to 5 `findings` of up to 200 each, every one with a character that shows. The

@@ -2,6 +2,7 @@
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::ids::{AgentTokenId, MemberId};
+use futures_util::TryStreamExt as _;
 use jiff::Timestamp;
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
@@ -63,17 +64,18 @@ impl StoreTx {
             .collect()
     }
 
-    /// What each entry of one of `actions` that a token has changed, at or after `from` and before
-    /// `to`.
+    /// Hands `each` the token, the action and the changes of every entry of one of `actions` that a
+    /// token has, at or after `from` and before `to`. It holds one at a time, however many there are.
     ///
     /// # Errors
     ///
     /// Backend failures, or a row that no longer parses.
-    pub async fn changes_of_agents(
+    pub async fn each_change_of_agents(
         &mut self,
         (from, to): (Timestamp, Timestamp),
         actions: impl Iterator<Item = &str>,
-    ) -> Result<Vec<(AgentTokenId, AuditChanges)>, StoreError> {
+        mut each: impl FnMut(AgentTokenId, &str, &AuditChanges),
+    ) -> Result<(), StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new(
             "SELECT actor_agent_id, action, changes_json, changes_version FROM audit_events \
              WHERE +actor_agent_id IS NOT NULL AND at >= ",
@@ -88,13 +90,15 @@ impl StoreTx {
             listed.push_bind(action.to_owned());
         }
         query.push(")");
-        let rows = query
-            .build()
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        rows.iter()
-            .map(|row| Ok((parsed(row, "actor_agent_id")?, stored_changes(row)?)))
-            .collect()
+        let mut rows = query.build().fetch(&mut *self.tx);
+        while let Some(row) = rows.try_next().await.map_err(StoreError::from_sqlx)? {
+            let action = text(&row, "action")?;
+            each(
+                parsed(&row, "actor_agent_id")?,
+                &action,
+                &stored_changes(&row)?,
+            );
+        }
+        Ok(())
     }
 }
