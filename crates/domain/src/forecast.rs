@@ -27,14 +27,16 @@ mod item_input;
 mod lines;
 mod months;
 mod needs_a_look;
+mod old_rule;
 mod openings;
 mod projection;
 mod reduction;
 mod settled;
 mod settled_budgets;
 mod settled_pools;
-mod todays_bills;
 mod types;
+
+pub use types::BillsSource;
 
 pub use bill_matching::{
     BILL_AMOUNT_TOLERANCE_PERCENT, BILL_EARLY_PAYMENT_DAYS, BILL_LOOK_BACK_MONTHS,
