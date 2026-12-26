@@ -108,17 +108,17 @@ async fn one_of_two_payments_is_corrected() {
 async fn what_pays_the_rest_goes_again_and_the_corrected_payment_stays() {
     for (by_name, basis) in WAYS {
         let (rent, bank) = at_a_bank(by_name).await;
-        let rest = lists(&rent, &bank, "rest-1", date(2026, 11, 9), 2).await;
-        rent.alice_tells(json!({"not_paid_by": [rest]})).await;
+        let two_cents = lists(&rent, &bank, "rest-1", date(2026, 11, 9), 2).await;
+        rent.alice_tells(json!({"not_paid_by": [two_cents]})).await;
         says(&rent, &bank, PAID, 1_000).await;
         rent.agent_plans(1_200).await;
         says(&rent, &bank, PAID, 998).await;
-        let mut pays = paid_by(NOVEMBER, rest);
-        pays["may_pay_again"] = json!([rest]);
+        let mut pays = paid_by(NOVEMBER, two_cents);
+        pays["may_pay_again"] = json!([two_cents]);
         rent.alice_tells(pays).await;
         assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
 
-        rent.alice_tells(json!({"not_paid_by": [rest]})).await;
+        rent.alice_tells(json!({"not_paid_by": [two_cents]})).await;
 
         assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 1_000, 2]));
         assert_eq!(rent.links().await, one(NOVEMBER, 998, basis));
@@ -329,14 +329,14 @@ async fn a_corrected_payment_goes_when_somebody_says_so() {
 
         // Filed as it is, it stays the bill's.
         let uri = format!("/api/v1/transactions/{paid}");
-        let files = |category| json!({"splits": [{"category": category, "minor_units": -998}]});
-        let filed = files(rent.category);
+        let under = |category| json!({"splits": [{"category": category, "minor_units": -998}]});
+        let filed = under(rent.category);
         rent.world.admin_send(Method::PATCH, &uri, &filed).await;
         assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 1_000, 2]));
         if case == "refused" {
             rent.alice_tells(json!({"not_paid_by": [paid]})).await;
         } else {
-            let filed = files(rent.world.expense("Clothes").await);
+            let filed = under(rent.world.expense("Clothes").await);
             rent.world.admin_send(Method::PATCH, &uri, &filed).await;
         }
 

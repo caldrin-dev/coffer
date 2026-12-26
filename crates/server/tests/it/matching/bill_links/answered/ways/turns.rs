@@ -102,13 +102,13 @@ impl Household {
         let second = bank::lists_filed(&rent, &bank, bank::OF_THE_BEGINNING[1]).await;
         let payments = [first, second, last];
         Self {
-            bank,
             rent,
             agent,
             days,
             storage,
             clothes,
             payments,
+            bank,
         }
     }
 

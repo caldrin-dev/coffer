@@ -74,6 +74,37 @@ async fn what_a_bank_took_off_goes_with_the_record_it_corrected() {
     }
 }
 
+/// Two banks' records of one purchase say 1,000, and one of them is corrected to 998. The purchase shows
+/// the first bank's: corrected, 2 are left, and what the other says changes nothing. Either way the
+/// link stays, as its payment is the same purchase still.
+#[tokio::test]
+async fn one_of_two_banks_records_of_a_purchase_is_corrected() {
+    for (is_the_one_shown, stands, pays) in [
+        (true, json!(["open", 1_000, 2]), 998),
+        (false, json!(["paid", 1_000, 0]), 1_000),
+    ] {
+        let rent = rent().await;
+        let bank = bank(&rent).await;
+        let paid = lists(&rent, &bank, PAID, on(), 1_000).await;
+        let other_bank = another_bank(&rent).await;
+        let other = lists(&rent, &other_bank, "other-1", on(), 990).await;
+        rent.merges(paid, other).await;
+        says(&rent, &other_bank, "other-1", 1_000).await;
+        assert_eq!(rent.links().await, one(NOVEMBER, 1_000, "exact"));
+        rent.agent_plans(1_200).await;
+
+        if is_the_one_shown {
+            says(&rent, &bank, PAID, 998).await;
+        } else {
+            says(&rent, &other_bank, "other-1", 998).await;
+        }
+
+        assert_eq!(rent.stands(NOVEMBER).await, stands, "{is_the_one_shown}");
+        let link = one(NOVEMBER, pays, "exact");
+        assert_eq!(rent.links().await, link, "{is_the_one_shown}");
+    }
+}
+
 /// A hold of 1,000 pays nothing yet. It posts as 998, under its own id or another, and no bank took
 /// anything off a bill that was paid: this one costs what is planned.
 #[tokio::test]

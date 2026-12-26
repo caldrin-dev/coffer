@@ -518,6 +518,26 @@ async fn a_line_taken_out_again_is_matched_again() {
     assert_eq!(world.links().await, [(parted, 1_200, "exact")]);
 }
 
+/// Alice merged a line of 12.00, which pays the bill, into what she had entered for 10.00. As the file
+/// is undone the purchase shows her 10.00 again. No bank corrected it, so it pays the bill no more.
+#[tokio::test]
+async fn an_undone_line_that_gives_back_another_amount_is_no_correction() {
+    let world = world().await;
+    let card = world.card(&[COFFEE]).await;
+    let coffee = world.purchases(card).await[0].id;
+    let entered = world.enter(card, DUE, -1_000).await;
+    let file = world.import(&file(&[RENT]), &Target::Account(card)).await;
+    let held = world.purchases(card).await;
+    let line = held.iter().find(|one| one.id != coffee).unwrap().id;
+    world.merge(entered, line).await;
+    world.paid(entered, By::Amount).await;
+
+    world.undo(file.receipt.id).await;
+
+    assert_eq!(world.one(entered).await.amount_minor, -1_000);
+    assert_eq!(world.links().await, []);
+}
+
 /// How the most bills of a test are named.
 #[derive(Debug, Clone, Copy)]
 enum Names {
