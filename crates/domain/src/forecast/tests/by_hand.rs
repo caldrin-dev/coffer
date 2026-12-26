@@ -13,12 +13,14 @@ use crate::bills::{
 use crate::forecast::{
     BillsSource, Bucket, Buckets, BucketsInput, CashProjection, Caution, Coming, CoverInput,
     Forecast, ForecastInput, FreeMoney, ItemInput, LineSource, LookEntry, NeedsALook,
-    NeedsALookInput, compute_buckets, compute_cash_projection, compute_coming, compute_forecast,
-    compute_free_money, needs_a_look,
+    NeedsALookInput, coming_through, compute_buckets, compute_cash_projection, compute_coming,
+    compute_forecast, compute_free_money, needs_a_look,
 };
 use crate::ids::{CategoryId, CoverId, PlannedItemId, TransactionId};
 use crate::plan::{CalendarMonth, CoverSource, PlanTier, SettlementKind, Thresholds};
 
+mod in_part;
+mod in_part_properties;
 mod kept;
 mod old_rule_alone;
 
@@ -33,7 +35,7 @@ struct Answers {
     forecast: Forecast,
     free_money: FreeMoney,
     projection: CashProjection,
-    /// Through 14 February, as the projection.
+    /// Through the projection's last day.
     coming: Coming,
     buckets: Buckets,
     look: NeedsALook,
@@ -71,7 +73,7 @@ impl Answers {
         Self {
             forecast: compute_forecast(input).unwrap(),
             projection: compute_cash_projection(input).unwrap(),
-            coming: compute_coming(input, date(2027, 2, 14)).unwrap(),
+            coming: compute_coming(input, coming_through(input.as_of)).unwrap(),
             free_money,
             buckets,
             look,
