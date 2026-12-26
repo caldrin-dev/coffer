@@ -159,11 +159,13 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
         shown.insert(name);
     }
 
-    let writing: BTreeSet<String> = listed_tools(&household.server, &household.admin)
+    // A reading tool may have an example too, which ran above.
+    let without: Vec<String> = listed_tools(&household.server, &household.admin)
         .await
         .iter()
         .filter(|tool| tool["annotations"]["readOnlyHint"] != true)
         .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .filter(|name| !shown.contains(name))
         .collect();
-    assert_eq!(shown, writing);
+    assert_eq!(without, Vec::<String>::new());
 }

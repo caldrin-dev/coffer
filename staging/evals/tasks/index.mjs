@@ -3,6 +3,7 @@ import { cardHolder } from './card-holder.mjs';
 import { filePurchases, filePurchasesInstruction } from './file-purchases.mjs';
 import { freeToSpend } from './free-to-spend.mjs';
 import { internetBill } from './internet-bill.mjs';
+import { netWorthMoved } from './net-worth-moved.mjs';
 import { noPermission } from './no-permission.mjs';
 import { phoneNewCard } from './phone-new-card.mjs';
 import { whichInsurance } from './which-insurance.mjs';
@@ -17,4 +18,5 @@ export const TASKS = [
   internetBill,
   cardHolder,
   phoneNewCard,
+  netWorthMoved,
 ];

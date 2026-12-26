@@ -381,7 +381,7 @@ How to read it:
 ### Why it moved
 
 `GET /api/v1/reports/net-worth-change?from=2026-09-30&to=2026-10-31` (`read`) says why net worth
-moved between the ends of two days. No MCP tool answers it. For October, name the last day of
+moved between the ends of two days; over MCP it is `get_net_worth_change`. For October, name the last day of
 September: the change starts from the end of `from`. By default it covers the last year.
 
 `change` holds `total` and the parts that add up to it exactly, in the display currency. What isn't

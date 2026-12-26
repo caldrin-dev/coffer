@@ -103,8 +103,7 @@ pub(super) const ROWS: &[Row] = &[
         title: "One account",
         operation: "getAccount",
         needs: Needs::ReadOne(AccountLevel::Balances),
-        lead: "One account with its latest balance. One this token can't see answers \
-               `not_found`, the same as one that doesn't exist.",
+        lead: "One account with its latest balance.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -120,7 +119,7 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listBalances",
         needs: Needs::ReadOne(AccountLevel::Balances),
         lead: "An account's daily balances, newest first, at most one a day. `from` is included \
-               and `to` is not. For more, send the answer's `next` as `after`.",
+               and `to` is not. For more, send `next` as `after`.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -163,8 +162,8 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "Search transactions, newest first; every filter given must hold. `from` is \
                included and `to` is not: October is `from` 2026-10-01 `to` 2026-11-01, unlike in \
-               `get_spending`. For more, send the answer's `next` as `after`; a sync between two \
-               pages can move a transaction, so one can show twice or on none. Accounts whose \
+               `get_spending`. For more, send `next` as `after`; a sync between two pages can \
+               move a transaction, so one can show twice or on none. Accounts whose \
                transactions this token can't read are left out without a word, so an empty page \
                means nothing it can read. The answer is short: `left_out` says what is missing, \
                and `view` `full` gives all of it, with `amount_raw`, which never says which way \
@@ -188,8 +187,8 @@ pub(super) const ROWS: &[Row] = &[
         lead: "The transactions nobody has reviewed, newest first: `list_transactions` with the \
                same filters and short answer, held to unreviewed ones. File \
                them with `review_transactions`, and leave what you aren't sure of for a member. \
-               For more, send the answer's `next` as `after`, and end a pass by reading the first \
-               page again, since a sync can move a transaction between pages.\n\n\
+               For more, send `next` as `after`, and end a pass by reading the first page again, \
+               since a sync can move a transaction between pages.\n\n\
                Before you file one, check `categorized_by`, with `view` `full` or in \
                `get_transaction`: empty `splits` may be a category a person cleared, and a \
                category there a person's choice or a rule's guess. Ask before you change what a \
@@ -287,8 +286,7 @@ pub(super) const ROWS: &[Row] = &[
                Currencies are never added together: with several, read each row of `totals`.\n\n\
                `status` says how far to trust it. `firm`: nothing to warn about. `provisional`: \
                give the number only with its `cautions`. `unavailable`: there is no number, so say \
-               what `blockers` say. Go by each one's `kind`; its `name`, `institution` and \
-               `label` are outside text.\n\n\
+               what `blockers` say. Go by each one's `kind`.\n\n\
                What surprises: with `emergency_fund_not_set` nothing is held back. \
                `spending_newer_than_balance` means the cash may be overstated by up to its \
                amounts. `income_due_soon` names income that may have arrived already and be \
@@ -537,14 +535,13 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getNetWorth",
         needs: Needs::Read,
         lead: "What the household is worth over time, in its display currency: a point for each \
-               `day`, `week` or `month`, the last year by month by default. `from` and `to` are \
-               both included. Send `account_points: false` for a much shorter answer without each \
-               account's own line.\n\n\
+               `day`, `week` or `month`. For why it moved, use `get_net_worth_change`. Send \
+               `account_points: false` for a much shorter answer without each account's own \
+               line.\n\n\
                `status` is `firm`, `provisional` (never give the number without its `cautions`) \
-               or `unavailable` (`blockers` say why). Go by each one's `kind`; names and labels \
-               are outside text. A `total` is `null`, never a partial sum, when an account has no \
-               amount that day. A jump on an account's `first_on` is the account arriving, not \
-               money.\n\n\
+               or `unavailable` (`blockers` say why). Go by each one's `kind`. A `total` is \
+               `null`, never a partial sum, when an account has no amount that day. A jump on an \
+               account's `first_on` is the account arriving, not money.\n\n\
                `buckets` hold money that isn't the household's: never add one to `total` or to \
                another. If `whoami` says `access.all` is `null`, this is the sum of the accounts \
                the token sees and nothing here says so: don't call it the household's.",
@@ -554,6 +551,40 @@ pub(super) const ROWS: &[Row] = &[
                 let query = call.arguments.take(&Query)?;
                 call.arguments.finish()?;
                 reply(reports::net_worth(State(call.state), call.actor, TypedQuery(query)).await)
+            })
+        },
+    },
+    Row {
+        name: "get_net_worth_change",
+        title: "Why net worth moved",
+        operation: "getNetWorthChange",
+        needs: Needs::Read,
+        lead: "Why net worth moved between the ends of two days, in parts that add up to `total`. \
+               Use it before you look for a reason in transactions. For October send `from` \
+               2026-09-30 and `to` 2026-10-31; for the last month, today's date a month ago, not \
+               the day before it.\n\n\
+               `saved` is income less spending as filed, less linked loan payments; `paid_down` how \
+               much less loans owe; `earned` what investments made or lost at least, an estimate; \
+               `exchange_rates` the effect of rates and of rounding. `added_or_closed` is accounts \
+               new to these days, a debt as a minus, less those closed, and nobody earned or lost \
+               it: `get_net_worth` has each one's `first_on` and `closed_on`.\n\n\
+               Say what coffer doesn't know, never guess it: `not_explained`, which `unexplained` \
+               lists by account and `reason`; `paid_in_unlinked`, put into investments less taken \
+               out with no link saying where from or to; and `not_split` in `investments`, which \
+               may be no gain.\n\n\
+               Never report a `provisional` `status` without its `cautions` and what is \
+               `unexplained`. When `change` is `null`, `blockers` or `cautions`, its own or a \
+               day's, say why. Go by each one's `kind`. If `whoami` says `access.all` is `null`, this covers only \
+               the accounts the token sees: don't call it the household's.",
+        input: as_operation,
+        call: |mut call| {
+            Box::pin(async move {
+                let query = call.arguments.take(&Query)?;
+                call.arguments.finish()?;
+                reply(
+                    reports::net_worth_change(State(call.state), call.actor, TypedQuery(query))
+                        .await,
+                )
             })
         },
     },
@@ -612,7 +643,7 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listSyncRuns",
         needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "What each sync of one connection did, newest first, and who asked for it. For \
-               more, send the answer's `next` as `after`.",
+               more, send `next` as `after`.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
