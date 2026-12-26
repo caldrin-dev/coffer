@@ -520,6 +520,10 @@ As built:
 - The audit log names who asked and who answered, with the question's id and not which answer. Asking isn't counted in
   what agents did.
 - `listAgentQuestions` takes `state`, so the app finds the open ones at once.
+- Over MCP: `create_agent_question` and `list_agent_questions`, and no tool that answers. The weekly audit begins with
+  the answers and ends with what waits for a member. **Nothing marks an answer as acted on:** the audit takes those
+  given since the day before the last report's `to`, one day more than needed, and skips what `about` shows is done. So an
+  answer without an `about`, or one whose effect doesn't show there, can be looked at twice.
 - For the app: show the question and its answers under the agent's name, isolate the direction of each text, answers
   included, and clip each to its own box, as for a report.
 
