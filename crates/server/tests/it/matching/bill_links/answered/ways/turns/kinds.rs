@@ -58,8 +58,8 @@ pub(super) const WAITS: usize = 52;
 /// The kinds that make a budget of the rent from this month on, and a bill again.
 pub(super) const IS_A_BUDGET: usize = 53;
 pub(super) const IS_A_BILL: usize = 54;
-/// The kind that plans the rent at what the payments of the beginning come to.
-pub(super) const COSTS_900: usize = 55;
+/// The kind that plans the rent at what the bank's payments of the beginning come to, or at 100 more.
+pub(super) const COSTS_ABOUT_WHAT_IS_PAID: usize = 55;
 
 fn costs(minor_units: i64, currency: &str, from: &str) -> Value {
     json!({
@@ -98,7 +98,7 @@ impl Move {
             COSTS_EUROS => costs(euros, "EUR", "this_month"),
             COSTS_DOLLARS => costs(1_000, "USD", "this_month"),
             // The bank's payments of the beginning come to 800: that is paid whole, and 900 isn't.
-            COSTS_900 => costs([800, 900, 900][self.payment], "USD", "this_month"),
+            COSTS_ABOUT_WHAT_IS_PAID => costs([800, 900, 900][self.payment], "USD", "this_month"),
             _ => unreachable!("no change of plan"),
         }
     }
@@ -211,7 +211,7 @@ fn corrected_and_planned() -> impl Strategy<Value = Vec<Move>> {
     let by_agents = (any::<bool>(), any::<bool>());
     (0..2_usize, is_less, plans, by_agents).prop_map(|(payment, on, plans, by_agents)| {
         let turns = [
-            (COSTS_900, 0, by_agents.0),
+            (COSTS_ABOUT_WHAT_IS_PAID, 0, by_agents.0),
             (bank::CORRECTS, on, false),
             (plans, 0, by_agents.1),
         ];

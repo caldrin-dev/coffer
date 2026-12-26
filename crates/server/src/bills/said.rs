@@ -24,7 +24,7 @@ pub(crate) struct SaidOfBills {
     refusals: Vec<BillRefusalRecord>,
     /// The refusals that "still owed" made, by item: the date of the bill it was said of.
     owed: BTreeMap<PlannedItemId, Date>,
-    /// What banks took off the links since their bills were paid.
+    /// What banks took off the links by correcting the payment, whether or not their bills were paid.
     taken: BTreeMap<BillId, coffer_store::TakenByBank>,
 }
 
@@ -219,7 +219,7 @@ struct MatchedLink {
     name: Option<String>,
     /// Whether its payment counted for nothing.
     is_left_out: bool,
-    /// What banks took off it since its bill was paid.
+    /// What banks took off it by correcting its payment, whether or not its bill was paid.
     taken: Option<coffer_store::TakenByBank>,
 }
 

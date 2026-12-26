@@ -126,7 +126,8 @@ fn costs(bill: &Bill) -> Amount {
 
 /// Whether the turn changes only what is planned, which takes no payment from a bill that is paid.
 fn only_plans(one: &Move) -> bool {
-    (13..DELETES).contains(&one.kind) || (COSTS_EUROS..=COSTS_900).contains(&one.kind)
+    (13..DELETES).contains(&one.kind)
+        || (COSTS_EUROS..=COSTS_ABOUT_WHAT_IS_PAID).contains(&one.kind)
 }
 
 /// The item before and after a turn.

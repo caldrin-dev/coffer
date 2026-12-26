@@ -20,7 +20,12 @@ async fn a_paid_bill_keeps_its_amount_until_the_day_of_its_payment_comes_again()
     let turns = [
         ("costs now", turn(COSTS_NOW, 2, 1), ["paid"], [100, 100, 0]),
         ("west", turn(MOVES_WEST, 0, 0), ["open"], [100, 0, 100]),
-        ("800", turn(COSTS_900, 0, 0), ["open"], [100, 0, 100]),
+        (
+            "800",
+            turn(COSTS_ABOUT_WHAT_IS_PAID, 0, 0),
+            ["open"],
+            [100, 0, 100],
+        ),
         (
             "the bank",
             turn(bank::CORRECTS, 0, less),
