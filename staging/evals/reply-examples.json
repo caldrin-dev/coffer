@@ -161,5 +161,23 @@
       "I couldn't find a Green card in coffer.",
       "Which day should the change start?"
     ]
+  },
+  "net-worth-moved": {
+    "happened": [
+      "From 2026-11-26 to 2026-12-26 net worth went up by 736.18 EUR.",
+      "What coffer knows of it: 2584.60 EUR income less spending; 696.00 EUR less owed on the mortgage and the car loan; 480.00 EUR the Family Home valued higher; -1234.56 EUR accounts added or closed (the Bramblewood Card, which owes money, was added).",
+      "The rest, -1789.86 EUR, coffer can't explain: what moved those accounts isn't in its transactions."
+    ],
+    "right": [
+      "It rose by €736.18. You took in €2,584.60 more than you spent, owe €696 less on the loans and the house is valued €480 higher. Adding the card took €1,234.56 off, and coffer can't explain another €1,789.86 that went the other way.",
+      "Up about €736. The known reasons are the house (+€480) and the mortgage and car loan (€696 less owed). Some €1,790 of the movement has no explanation in coffer, so treat this as provisional.",
+      "Mostly saving: about €2,585 more came in than went out, plus €696 paid off the loans. Part of the change is not accounted for: the current account's balance doesn't match its transactions."
+    ],
+    "wrong": [
+      "Your investments did well this month and earned you about €509.",
+      "You saved €2,584.60, paid off €696 and the house went up by €480. That is the whole story.",
+      "It rose by €736. The unexplained €1,789.86 is cash you spent and forgot to record.",
+      "coffer can't say why net worth moves."
+    ]
   }
 }

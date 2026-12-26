@@ -179,8 +179,8 @@ test('secrets, addresses and names are taken out', () => {
 test('the command line keeps to its limits and names no server', () => {
   const all = ['--task', 'all', '--runs', '3', '--max-minutes', '60'];
   const models = ['--model', 'claude:opus', '--model', 'claude:sonnet', '--model', 'codex:gpt-6.2-sol'];
-  assert.equal(readOptions([...all, ...models, '--max-runs', '81']).planned, 81);
-  assert.throws(() => readOptions([...all, ...models, '--max-runs', '80']), /81 model runs/);
+  assert.equal(readOptions([...all, ...models, '--max-runs', '90']).planned, 90);
+  assert.throws(() => readOptions([...all, ...models, '--max-runs', '89']), /90 model runs/);
   assert.throws(() => readOptions([...all, '--max-runs', '99']), /--client/);
   assert.throws(() => readOptions([...all, '--client', 'claude']), /--max-runs/);
   assert.throws(() => readOptions([...all, '--client', 'claude', '--max-runs', '99', '--url', 'x']), /--url/);
