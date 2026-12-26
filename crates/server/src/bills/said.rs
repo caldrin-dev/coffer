@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{BillFact, Weight};
+use coffer_domain::bills::{BillFact, BillId, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
     BillMarkRecord, BillMarkState, BillNameState, BillPaymentRecord, BillRecords,
@@ -24,6 +24,8 @@ pub(crate) struct SaidOfBills {
     refusals: Vec<BillRefusalRecord>,
     /// The refusals that "still owed" made, by item: the date of the bill it was said of.
     owed: BTreeMap<PlannedItemId, Date>,
+    /// What banks took off the links by correcting the payment, whether or not their bills were paid.
+    taken: BTreeMap<BillId, coffer_store::TakenByBank>,
 }
 
 /// What a transaction can hold of what was said of the one merged into it.
@@ -60,6 +62,7 @@ impl SaidOfBills {
             owed.extend(of_item.get(&transaction).map(|on| (one.item, *on)));
         }
         Ok(Self {
+            taken: tx.taken_by_banks_of(transaction).await?,
             links,
             refusals,
             owed,
@@ -112,6 +115,9 @@ impl SaidOfBills {
             }
             if amount_minor > 0 {
                 room -= amount_minor;
+                let taken = self.taken.get_key_value(&one.bill);
+                held.taken
+                    .extend(taken.map(|(bill, taken)| (*bill, *taken)));
                 held.links.push(BillPaymentRecord {
                     amount_minor,
                     // For less it is another payment. Writing its link has it close the bill if
@@ -194,6 +200,9 @@ impl Carried {
             })
             .await?;
         }
+        for (bill, taken) in &self.held.taken {
+            tx.set_taken_by_banks(target, *bill, Some(*taken)).await?;
+        }
         self.held.refuse(tx, target).await?;
         Ok(changes)
     }
@@ -210,6 +219,8 @@ struct MatchedLink {
     name: Option<String>,
     /// Whether its payment counted for nothing.
     is_left_out: bool,
+    /// What banks took off it by correcting its payment, whether or not its bill was paid.
+    taken: Option<coffer_store::TakenByBank>,
 }
 
 impl Matched {
@@ -226,9 +237,11 @@ impl Matched {
             return Ok(Self(Vec::new()));
         }
         let changed = tx.links_to_judge_again().await?;
+        let taken = tx.taken_by_banks_of(transaction).await?;
         let mut matched = Vec::new();
         for record in links {
             matched.push(MatchedLink {
+                taken: taken.get(&record.bill).copied(),
                 again: changed.get(&(transaction, record.bill)).copied(),
                 name: tx.name_behind_link(&record.link()).await?,
                 is_left_out: tx.is_link_left_out(&record.link()).await?,
@@ -275,6 +288,10 @@ impl Matched {
                 ..one
             };
             tx.put_bill_payment(&one).await?;
+            if !is_other {
+                tx.set_taken_by_banks(kept.id, one.bill, matched.taken)
+                    .await?;
+            }
             let why = matched.again.max(is_other.then_some(WhyJudged::Itself));
             tx.judge_link_again(&one.link(), why).await?;
             tx.set_name_behind_link(&one.link(), matched.name.as_deref())

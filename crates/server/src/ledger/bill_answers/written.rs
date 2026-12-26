@@ -24,6 +24,8 @@ pub(super) struct Written {
     pub(super) unsettled: Vec<String>,
     pub(super) answers_before: Vec<String>,
     pub(super) answers_after: Vec<String>,
+    /// The bills that were owed what banks took off their payments, and now cost what those paid.
+    pub(super) corrections: Vec<String>,
     /// How the item is paid, at most one of each fact.
     pub(super) ways: Vec<WayWritten>,
 }
@@ -38,6 +40,7 @@ impl Written {
             unsettled,
             answers_before,
             answers_after,
+            corrections,
             ways,
         } = self;
         let all = [
@@ -48,12 +51,16 @@ impl Written {
             unsettled,
             answers_before,
             answers_after,
+            corrections,
         ];
         ways.is_empty() && all.iter().all(|some| some.is_empty())
     }
 
     pub(super) fn changes(self) -> AuditChanges {
         let mut changes = AuditChanges::new();
+        if !self.corrections.is_empty() {
+            changes = changes.unset("bill_bank_corrections", self.corrections.join(","));
+        }
         for WayWritten { before, after } in &self.ways {
             let (field, now) = (audit_field(after.way.fact()), audit_text(after));
             changes = if before.is_empty() {

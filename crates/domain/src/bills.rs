@@ -31,12 +31,15 @@ mod todays;
 mod types;
 mod ways;
 
+pub use book::shares;
 pub use budgets::BudgetSpending;
 pub use caution::{BillUnpaid, UnpaidAmount};
 pub use common_words::{CommonWord, CommonWords, MOST_WORDS, common_words, words_since};
 #[cfg(test)]
 pub(crate) use matching::match_payments;
-pub use matching::{JudgedLink, PaidAgain, judge_payments, paid_again, paid_minor, still_stands};
+pub use matching::{
+    JudgedLink, PaidAgain, is_too_little, judge_payments, paid_again, paid_minor, still_stands,
+};
 pub use may_be::{Candidate, Candidates, MOST_CANDIDATES, NotLinked};
 pub use names::{BillName, BillNameError, MAX_NAME_CHARS, PaymentWords};
 pub use state::{Bill, BillState, Bills, PaidWith};

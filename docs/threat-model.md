@@ -697,7 +697,7 @@
       know no way to lower one. It writes a line in the same transaction, or the write fails. `lowered_by_agents` shows each line for 30 days, also beside another list that says the same. A line is never merged or changed. An agent ends one only by
       giving back what was taken; else only a member's word on the bill does. An agent that lowers a bill in many steps leaves a line for each;
     - **what is still unseen.** Bills of later months that nothing is linked to and nobody answered for have no line: they are the agent's to plan, and the plan shows them. Nor has what a bank does: once an agent plans less than a bill was paid at, and
-      the bank corrects that payment or takes it back, the bill opens at the lower amount (cof-1bz.40 for corrections). What an agent frees by marking a bill "approximate" before its payment comes has none either: the mark itself is listed.
+      the bank takes that payment back, the bill opens at the lower amount. One that the bank only corrects goes on costing what it was paid at. What an agent frees by marking a bill "approximate" before its payment comes has none either: the mark itself is listed.
       An item that can't be read has none until it can. Nobody is told beyond the list, which only `listBills` has: no page shows it yet. After 30 days only the audit log has what the agent did;
     - **two sequences of allowed steps close a bill paid in part, and are listed like the rest.** A member linked 400 of 1,000. *Through a pause:* the agent says `paid_in_full` and plans 400, pauses the item,
       takes its answer back and resumes the item, and the 400 are then all of the bill. *Through "paid outside":* it links another payment of 600, says `paid_outside_from`, which nothing refuses as the bill is
@@ -1120,6 +1120,11 @@
   and if it said a stored transaction was removed or changed, that transaction
   stays as it was. A provider can use this to hide a change from coffer, which
   it could also do by not reporting it.
+- **A provider can change a payment that paid a bill, and the bill stays paid.**
+  It can raise the amount or write another text: coffer takes that for the bank's
+  correction of the same payment, and doesn't ask again whether it is the bill's.
+  The transaction shows what the bank says now, and the audit log what it said
+  before. What a bank takes off is left to pay.
 - **Plaid's script runs on the Link page.** Link needs Plaid's script from
   `https://cdn.plaid.com/link/v2/stable/link-initialize.js`. Plaid serves it
   from that one URL and changes it in place, so coffer cannot pin a version or

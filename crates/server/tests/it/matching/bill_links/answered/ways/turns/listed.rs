@@ -8,6 +8,12 @@ use jiff::Timestamp;
 
 use super::*;
 
+mod corrected;
+mod payments;
+
+use corrected::Corrected;
+use payments::Payments;
+
 /// No turn says anything of a bill after this day.
 const LAST_DAY: &str = "2026-12-31";
 
@@ -54,6 +60,10 @@ struct Line {
     before: Amount,
     after: Amount,
     at: Timestamp,
+    /// The calendar alone brought its bill back, and the last turn changed neither what the API shows of
+    /// the item nor a payment linked to it. Whether its write reached the bill all the same, which
+    /// would end the line, nobody can know from outside. It is asked anew after each turn.
+    may_be_over: bool,
 }
 
 impl Line {
@@ -80,6 +90,8 @@ struct State {
     is_paused: bool,
     /// What a bill of each month costs, by the month's first day.
     costs: Vec<(Date, String)>,
+    /// The amount alone, which an open bill costs.
+    planned: BTreeMap<Date, Amount>,
     /// The schedule of this month, and all there are.
     schedule: Value,
     schedules: String,
@@ -115,6 +127,7 @@ impl State {
                 said: Value::Null,
                 is_paused: false,
                 costs: Vec::new(),
+                planned: BTreeMap::new(),
                 schedule: Value::Null,
                 schedules: String::new(),
             };
@@ -156,12 +169,17 @@ impl State {
             let cost = (values.amount, values.direction, values.spending);
             (month.first_day(), format!("{cost:?}"))
         });
+        let planned = months.map(|month| {
+            let amount = json!(record.values_in(month).amount);
+            (month.first_day(), Amount::of(&amount))
+        });
         Self {
             days: of_bills(&record, days),
             bills,
             said,
             is_paused: !item.active,
             costs: costs.into(),
+            planned: planned.into(),
             schedule: json!(item)["schedule"].clone(),
             schedules: format!("{:?}", record.schedules),
         }
@@ -169,6 +187,19 @@ impl State {
 
     fn is_deleted(&self) -> bool {
         self.said.is_null()
+    }
+
+    /// Whether the API shows the same of the item in both.
+    fn is_shown_as(&self, other: &Self) -> bool {
+        let bills = |of: &Self| -> Vec<Value> {
+            let bills = of.bills.values();
+            bills.map(|bill| bill.shown.clone()).collect()
+        };
+        self.said == other.said
+            && self.is_paused == other.is_paused
+            && self.costs == other.costs
+            && self.schedules == other.schedules
+            && bills(self) == bills(other)
     }
 
     /// Which bill of its month that of `on` is.
@@ -379,9 +410,11 @@ pub(super) struct Listed {
     /// The rent and the storage, which shares payments with it.
     items: [PlannedItemId; 2],
     states: [State; 2],
+    payments: Payments,
     /// Every bill as the API shows it after the last turn.
     page: Value,
     lines: Vec<Line>,
+    corrected: Corrected,
     /// When the rent was paused and whether by the agent, as long as it is.
     paused: Option<(Timestamp, bool)>,
 }
@@ -395,7 +428,9 @@ impl Listed {
             agent: agent.agent(),
             this_month: this_month.parse::<Date>().unwrap().first_of_month(),
             items,
+            corrected: Corrected::new(items, &states),
             states,
+            payments: Payments::read(home).await,
             page,
             lines: Vec::new(),
             paused: None,
@@ -412,6 +447,17 @@ impl Listed {
         (page, states)
     }
 
+    /// Whether the rent's bill of `on` was paid until banks corrected its payments, so that it goes on
+    /// costing what was planned then.
+    pub(super) fn is_open_for_a_bank_alone(&self, on: Date) -> bool {
+        let of = BillId {
+            item: self.items[0],
+            on,
+        };
+        let bill = self.states[0].bills.get(&on);
+        bill.is_some_and(|bill| self.corrected.was_paid(of, bill, &self.payments))
+    }
+
     /// The rent as the list of bills showed it after the last turn, paused or not.
     pub(super) async fn shown(&self, home: &Household) -> Value {
         match of_item(&self.page, self.items[0]) {
@@ -425,14 +471,29 @@ impl Listed {
         let at = home.rent.world.server.clock.now();
         let (page, now) = Self::read(home, self.items).await;
         let was = std::mem::replace(&mut self.states, now);
+        let had = std::mem::replace(&mut self.payments, Payments::read(home).await);
         // A member who settles a month speaks of every bill the rent had in it, gone ones too.
         if is_done && !one.by_agent && SETTLES.contains(&one.kind) {
             let (rent, month) = (self.items[0], home.day(one).first_of_month());
             let is_settled = |line: &Line| line.item == rent && line.bill().0 == month;
             self.lines.retain(|line| !is_settled(line));
         }
+        // Whoever says what a bill costs says it of that one, unless its month is over.
+        let on = home.day(one);
+        let today = at.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+        if is_done && one.kind == COSTS_NOW && on.first_of_month() >= today.first_of_month() {
+            let item = self.items[0];
+            self.corrected.costs_what_is_paid(BillId { item, on });
+        }
         for (item, was) in self.items.into_iter().zip(&was) {
-            self.goes_by(one, item, was, at);
+            // A refused turn wrote nothing, so it ends no line, not even one whose bill the calendar
+            // alone had brought back.
+            if is_done {
+                self.goes_by(one, item, (was, &had), at);
+                let is = &self.states[usize::from(item != self.items[0])];
+                let payments = (&had, &self.payments);
+                self.corrected.follows(one, item, (was, is), payments);
+            }
         }
         self.check(&page);
         self.check_pause(home, one, &page, at).await;
@@ -444,7 +505,13 @@ impl Listed {
     }
 
     /// Ends the lines of `item` that the turn ends, and adds those that it makes.
-    fn goes_by(&mut self, one: &Move, item: PlannedItemId, was: &State, at: Timestamp) {
+    fn goes_by(
+        &mut self,
+        one: &Move,
+        item: PlannedItemId,
+        (was, had): (&State, &Payments),
+        at: Timestamp,
+    ) {
         // What a bill comes to by the calendar alone is nobody's write: a change of the zone lists
         // nothing, and the bills as they are then are what the next turn is held against.
         if [MOVES_WEST, MOVES_EAST].contains(&one.kind) {
@@ -453,16 +520,26 @@ impl Listed {
         let is_a_members = !one.by_agent && !one.is_a_banks();
         let mut lines = std::mem::take(&mut self.lines);
         let is = self.is(item);
-        let mut back = Vec::new();
-        lines.retain(|line| {
+        let is_touched = !was.is_shown_as(is) || had.is_reached(&self.payments, item);
+        // A bank that says again what it said has nothing written.
+        let is_nothing = !is_touched && one.is_a_banks() && had.are_as(&self.payments);
+        let (mut back, mut may_be_back) = (Vec::new(), Vec::new());
+        lines.retain_mut(|line| {
             if line.item != item {
                 return true;
             }
             let on = in_month(&is.days, line.on).get(line.place).copied();
             let now = on.and_then(|on| is.bills.get(&on));
-            if now.is_some_and(|now| now.comes_to.is_at_least(&line.before)) {
-                back.push(line.bill());
+            let is_back = now.is_some_and(|now| now.comes_to.is_at_least(&line.before));
+            if is_back && !is_nothing {
+                let to = if is_touched {
+                    &mut back
+                } else {
+                    &mut may_be_back
+                };
+                to.push(line.bill());
             }
+            line.may_be_over = may_be_back.contains(&line.bill());
             let is_known = is_a_members && was.is_known(is, line, self.this_month);
             !is_known && !back.contains(&line.bill())
         });
@@ -482,6 +559,7 @@ impl Listed {
                 before: bill.comes_to.clone(),
                 after: now.map_or_else(|| bill.paid.clone(), |now| bill.comes_to_as(now)),
                 at,
+                may_be_over: false,
             };
             // Of a bill that came to nothing, there is nothing to take off in any currency.
             let is_less = line.before.minor > 0 && !line.after.is_at_least(&line.before);
@@ -493,18 +571,22 @@ impl Listed {
     }
 
     /// The list has each line once and nothing else, whatever the other lists say.
-    fn check(&self, page: &Value) {
+    fn check(&mut self, page: &Value) {
         let shown = all(&page["lowered_by_agents"]["shown"]).iter();
         let shown = shown.map(|one| {
             let (by, on) = (&one["lowered_by"], &one["due_on"]);
             let amounts = ["before", "after"].map(|of| format!("{:?}", Amount::of(&one[of])));
             json!([one["item"], on, amounts, by["agent"], by["at"]]).to_string()
         });
-        let lines = self.lines.iter().map(|line| {
+        let mut shown: Vec<String> = shown.collect();
+        let agent = self.agent;
+        let as_shown = |line: &Line| {
             let amounts = [&line.before, &line.after].map(|of| format!("{of:?}"));
-            json!([line.item, line.on, amounts, self.agent, line.at]).to_string()
-        });
-        let (mut shown, mut lines): (Vec<_>, Vec<_>) = (shown.collect(), lines.collect());
+            json!([line.item, line.on, amounts, agent, line.at]).to_string()
+        };
+        self.lines
+            .retain(|line| !line.may_be_over || shown.contains(&as_shown(line)));
+        let mut lines: Vec<String> = self.lines.iter().map(as_shown).collect();
         shown.sort();
         lines.sort();
         let missing = lines.iter().any(|line| !shown.contains(line));

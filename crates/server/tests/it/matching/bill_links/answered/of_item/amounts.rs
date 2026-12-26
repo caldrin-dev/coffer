@@ -206,6 +206,30 @@ async fn a_bill_whose_payment_is_left_out_for_a_while_keeps_its_amount() {
     assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
 }
 
+/// The rent was paid on 16 November, and the household moves to where that day hasn't come. That
+/// ends nothing either, whatever is planned meanwhile.
+#[tokio::test]
+async fn a_bill_whose_payment_is_of_a_day_to_come_again_keeps_its_amount() {
+    for planned in [1_200, 800] {
+        let rent = rent().await;
+        let lives_in = async |zone: &str| rent.world.settings(&json!({"timezone": zone})).await;
+        lives_in("Pacific/Kiritimati").await;
+        rent.pay("2026-11-16", 1_000).await;
+        let links = rent.links().await;
+        assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+
+        lives_in("UTC").await;
+        rent.agent_plans(planned).await;
+
+        let stands = json!(["open", 1_000, 1_000]);
+        assert_eq!(rent.stands(NOVEMBER).await, stands, "{planned}");
+        lives_in("Pacific/Kiritimati").await;
+        let stands = json!(["paid", 1_000, 0]);
+        assert_eq!(rent.stands(NOVEMBER).await, stands, "{planned}, later");
+        assert_eq!(rent.links().await, links, "{planned}");
+    }
+}
+
 /// 400 of 1,000 were paid. An agent that makes 400 the planned amount says as well that they were
 /// all of that bill, which is listed with the 600 nobody paid. A member needn't.
 #[tokio::test]

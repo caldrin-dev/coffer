@@ -293,8 +293,9 @@ impl Apply<'_> {
             let sources: Vec<SourceRecord> =
                 current.sources.iter().chain(records).cloned().collect();
             if self.owns_imported_fields(&sources).await? {
+                // Since they left, it has shown another record, or was no payment any more.
                 changes = self
-                    .imported_changes(current, &says.fields, changes)
+                    .imported_changes(current, &says.fields, super::Shows::Another, changes)
                     .await?;
                 if current.amount_minor != says.fields.amount_minor {
                     let record = Record::from_held(says.clone());
@@ -423,7 +424,9 @@ impl Apply<'_> {
         let all: Vec<SourceRecord> = kept.sources.iter().chain(&gone.sources).cloned().collect();
         let live = self.live_sources(&all).await?;
         if let Some(says) = latest_of_owner(&live) {
-            changes = self.imported_changes(&kept, &says.fields, changes).await?;
+            changes = self
+                .imported_changes(&kept, &says.fields, super::Shows::Another, changes)
+                .await?;
         }
         if kept.flags.contains(&TransactionFlag::SourceRemoved) && !gone.sources.is_empty() {
             self.tx

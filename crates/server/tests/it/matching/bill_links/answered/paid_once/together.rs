@@ -303,11 +303,12 @@ async fn no_agent_opens_a_members_bill_that_coffer_found_a_payment_for() {
 async fn a_payment_is_confirmed_for_what_it_pays_now() {
     let rent = rent().await;
     rent.is_approximate(true).await;
-    let paid = rent.pay("2026-11-06", 800).await;
+    let payment = rent.pays_at_a_bank("2026-11-06", 800, "Purchase").await;
+    let paid = payment.paid;
     let linked = rent.sends(&rent.world.admin, paid_by(NOVEMBER, paid));
     assert_eq!(linked.await.0, 200);
     rent.is_approximate(false).await;
-    rent.becomes(paid, -600).await;
+    rent.bank_corrects(&payment, 600).await;
     assert_eq!(rent.payments_on(NOVEMBER).await, [(paid, 600)]);
     let phone = rent.phone().await;
 

@@ -24,14 +24,15 @@ use coffer_domain::audit::{AuditActor, AuditChanges, AuditEntry};
 use coffer_domain::ids::{ConnectionId, ProviderAccountId, SourceRecordId, TransactionId};
 use coffer_domain::money::Currency;
 use coffer_domain::rules::Rule;
-use coffer_domain::transactions::{Buyer, TransactionFlag, TransactionOrigin};
+use coffer_domain::transactions::{Buyer, TransactionFlag};
 use coffer_store::{
-    AccountRecord, Attribution, ConnectionStatus, ImportedFields, KeptApart, NewSource,
-    ProviderAccountRecord, SourceRecord, StoreTx, TransactionRecord,
+    AccountRecord, Attribution, ConnectionStatus, KeptApart, NewSource, ProviderAccountRecord,
+    SourceRecord, StoreTx,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
+use self::corrected::Shows;
 pub(super) use self::holding::Answered;
 pub(crate) use self::kept_apart::look_again;
 pub(super) use self::kept_apart::look_again_without;
@@ -42,10 +43,11 @@ use self::relisted::Listed;
 pub(super) use self::retiring::{end_holds, retire};
 use super::SyncError;
 use super::dating::{RecordDating, Zones};
+use crate::canonical::drop_stale_candidates;
 use crate::canonical::orders::attach_source;
-use crate::canonical::{apply_imported_fields, drop_stale_candidates};
 
 mod around;
+mod corrected;
 mod holding;
 mod kept_apart;
 mod matching;
@@ -689,8 +691,9 @@ impl Apply<'_> {
         let sources = self.tx.sources_of(transaction).await?;
         self.note_replaced(source, record, &sources);
         if self.owns_imported_fields(&sources).await? {
+            let shows = Shows::joined(&current, record, (source, self.provider_account));
             changes = self
-                .imported_changes(&current, &record.fields, changes)
+                .imported_changes(&current, &record.fields, shows, changes)
                 .await?;
         }
         if current.flags.contains(&TransactionFlag::SourceRemoved) {
@@ -707,24 +710,6 @@ impl Apply<'_> {
         Ok(current.amount_minor)
     }
 
-    /// Applies `fields` to `current`'s imported fields as an audited update
-    /// of its own, if they change anything.
-    async fn update_imported_fields(
-        &mut self,
-        current: &TransactionRecord,
-        fields: &ImportedFields,
-    ) -> Result<(), SyncError> {
-        let changes = self
-            .imported_changes(current, fields, AuditChanges::new())
-            .await?;
-        if !changes.is_empty() {
-            self.audit("transaction.imported_update", current.id, changes)
-                .await?;
-            self.report.updated += 1;
-        }
-        Ok(())
-    }
-
     /// Hands the imported fields of `transaction` to the next owner, if
     /// losing `gone` changed who owns them. `remaining` are its sources now.
     async fn follow_new_owner(
@@ -736,33 +721,9 @@ impl Apply<'_> {
         let live = self.live_sources(remaining).await?;
         if let Some(latest) = handed_over(&live, &[gone]) {
             let current = self.tx.get_transaction(transaction).await?;
-            self.update_imported_fields(&current, &latest.fields)
+            self.update_imported_fields(&current, &latest.fields, Shows::Another)
                 .await?;
         }
         Ok(())
-    }
-
-    /// Applies `fields` to `current`'s imported fields, appending what
-    /// changed to `changes`. A pending record never overwrites a posted
-    /// transaction.
-    async fn imported_changes(
-        &mut self,
-        current: &TransactionRecord,
-        fields: &ImportedFields,
-        changes: AuditChanges,
-    ) -> Result<AuditChanges, SyncError> {
-        // One entered by hand has shown no bank's record yet: its first one says it all.
-        let entered = current.origin == TransactionOrigin::Manual;
-        if !current.pending && fields.pending && !entered {
-            return Ok(changes);
-        }
-        Ok(apply_imported_fields(
-            self.tx,
-            current,
-            fields,
-            changes,
-            &sync_attribution(self.now),
-        )
-        .await?)
     }
 }

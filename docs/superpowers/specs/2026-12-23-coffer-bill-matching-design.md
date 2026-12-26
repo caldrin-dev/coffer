@@ -218,6 +218,24 @@ pays none of it by itself. The same holds when the matching itself takes off the
 paid where coffer can't see whose day is to come again, as the household chose a zone where it isn't over: it costs what is planned, and is paid at that once its day is over. A payment that only
 doesn't count for now still closes it (§7), and a bill whose date is gone keeps its amount for when the date comes back.
 
+**A bank that corrects a payment never undoes what it paid.** It is the same payment, so coffer's link stays and is of the new amount, and a link
+that somebody made stays at the amount they gave, for at most the payment. A bill that was paid goes on costing what it was planned at then: only what the bank took off is left to pay.
+1,000 were planned and paid, and 1,200 is planned since. Corrected to 1,002, the bill is still paid. Corrected to 998, 2 are left. `bill_payments.bank_took_minor` holds what was taken off, and
+`corrected_source` the bank's record that was corrected: it goes with that record when a merge is undone. An unbinding, or a bank that takes one of its records back, parts no purchase: while the purchase keeps
+another record and its amount, what was taken off goes on with that record. A bill that was never paid whole costs what is planned, as any open one.
+Somebody can say since that what the payment paid is what its bill costs (`becomes_planned`, §6). Then nothing more is owed for what the bank took off: made 400 of 1,000, the bill costs 400 and is paid, and a later correction counts
+from the 400. Every other bill keeps its amount, and so does one of a month that is over. An agent has to say `paid_in_full` too.
+Only the sync knows a correction, since only it knows that a bank says something else of the same record, or of the one that takes its place. It notes that in `bills_to_match` right before it writes the amount,
+and the trigger of migration 0068 exempts that one change. Any other change of an amount has coffer's links judged again: a merge, an un-merge, a statement undone, or a transaction that shows
+another of its records, as it may after an unbinding. So a writer that says nothing never keeps a wrong link. Each link that follows is audited as `bill.link_corrected`.
+
+- **What was taken off is noted before anyone asks whether the bill was paid,** from the payment and its links alone, so it is kept for a bill that has no date for now or whose item can't be read. Whoever reads the bill asks:
+  it was paid if what its payments pay and what banks took off them come to its amount. No more is taken off than the bill costs. It is forgotten once the bill is open for another reason.
+- **One sync can take off one payment and add to another.** Of a bill that wasn't paid before, nothing is noted then, as the two together would say that it was: 500 and 300 of 1,000 become 400 and 600, and the bill is paid now, not before.
+- **An approximate bill asks what all its payments pay together.** While that is at least 25% of the bill, the least by which coffer closes one by itself, it stays closed: 700 and 200 of 1,000 paid it, and the 200 become 1. Under it coffer's own links
+  are judged again, as those of a new payment. The 25% are of the amount the bill was paid at, whatever is planned since: 300 closed one of 1,000, and once they are 240 it opens, at the 100 or the 1,300 planned now. "That was all of it" stands whatever is left, as it is somebody's word and not the amount's. A bill for which nothing is left of its payments is open, whoever linked them.
+- **A correction that can't be worked out,** as of an amount too large to hold, has that payment's links judged again. It is logged, and holds up no other payment and no sync.
+
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
 can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it: the
 table refuses one that would. A bank that lowers the amount later changes no link, and only what is left of it counts. A link
@@ -334,7 +352,7 @@ can't read the forecast.
   A link by hand takes the place of coffer's links of that payment and of a refusal, `skipped` or `paid_another_way` of no heavier word. It never takes that of another
   link by hand: that is a 409 that names the bills it pays.
   coffer's own links on the bill give way too, as far as it would be paid more than it asks, the smaller first, and their payments are matched again at once: 600 and 400
-  paid 1,000 by name, and 400 more linked by hand take the place of the 400. Links by hand that would pay a bill more than it asks together are a 409 that names the
+  paid 1,000 by name, and 400 more linked by hand take the place of the 400. A paid bill that this leaves with less costs what is planned now, which cof-1bz.41 is to change. Links by hand that would pay a bill more than it asks together are a 409 that names the
   others and what is left. One payment alone may be more than the bill. An approximate bill is paid by one payment: all of coffer's links give way to one by hand, and a second by hand is that 409.
   What an answer does to payments is decided from the bill as the request found it, and once all is written and matched, each bill answered is held against its answer: "that was all of it" is paid by a payment
   that counts, "skipped" and "paid another way" are closed by that word, "still owed" is open, with nothing paid if payments had closed it, and each payment linked pays what was said. If one isn't so, as when coffer would have
@@ -352,7 +370,7 @@ can't read the forecast.
     the unpaid bills it takes away, and only the audit log has the end itself.
   - `paid_outside_from`: its bills are paid once their day is over, unless one is said to be still owed. The forecast reads it from step 9 on, and until then holds them as before. `null` takes it back.
   - `becomes_planned` of one payment in `paid_by`: what it pays of its bill is the planned amount from the bill's month on, or from this month if that one is over. The forecast counts it at once. Paid bills keep the
-    amount they were paid at. The plan and the audit log show it, and `lowered_by_agents` each bill that it leaves owed for less. Of a bill after next month it is a 422, as the amount would change the bills in between, unless
+    amount they were paid at. If a bank took something off the bill it is said of, that is owed no more, unless its month is over (§5). The plan and the audit log show it, and `lowered_by_agents` each bill that it leaves owed for less. Of a bill after next month it is a 422, as the amount would change the bills in between, unless
     that amount is planned already. A one-off has one bill, so its amount changes however far ahead that is due. Once its month is over it is a 422, as a change of the plan is.
   - **No agent's answer closes a bill by a lower amount alone,** since what nobody paid would be on no list: 400 of 1,000 are paid, and 400 becomes the planned amount. A 409 `conflict` that asks for `paid_in_full`
     of the bill, which is listed with the 600, in two cases: `becomes_planned` of a bill paid in part, and an answer whose new amount would close another bill of the item that was paid in part before the request. A bill of a past month keeps what was planned
@@ -386,8 +404,9 @@ can't read the forecast.
     takes it up, those months are free by the member's word, and there is none.
   - **No line** comes from what isn't an agent's write: the calendar, a change of the household's zone, a bank or the server. Nor from what a mark "approximate" that stood before frees as a payment comes to pay the bill. An item that can't be
     read is left out until it can.
-  - **Left to cof-1bz.40:** a bank that corrects a payment. A bill of 1,000 was paid by its exact amount, 1,200 is planned since, and the bank makes the payment 1,002: coffer's link goes, and the bill opens at 1,200. With 400 planned since by an agent
-    it opens at 400, and no line says so.
+  - **A bank that corrects a payment** leaves a bill that was paid at the amount it was paid at (§5), so nothing is owed for less and there is no line. A payment that the bank takes back opens the bill at what is planned now.
+    If that is an agent's lower amount, no line says so. One line can come from a bank: an agent's write also works off the corrections that a failed matching left, and an approximate bill that opens for one of those (§5) may be listed as lowered by
+    that agent. The bill did open, so the member is told of something true.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
 - "Still owed" of a bill whose payment pays other dates of the item too is a 409 that names those dates, as they would open in silence: refuse the
   payment by itself, or first take back what was said of this bill. Another answer in the place of "still owed" takes back the refusals it made.
@@ -412,7 +431,7 @@ Each write is audited with member and agent, and coffer's own links as `system:b
 **A bill that is paid stays paid.** Once payments or somebody's word closed a bill, no change of plan has its links judged
 again: not a new amount, category, schedule, pause, mark or end, nor a confirmed name or another payment. coffer's link to it goes only when
 
-- its payment says otherwise: it is withdrawn, deleted, merged, or of another amount;
+- its payment says otherwise: it is withdrawn, deleted, merged, or shows another amount that isn't its bank's correction (§5);
 - somebody files its payment in a category outside the bill's or counts any of it towards a goal, and the link is by the exact
   amount: they say that the payment is something else;
 - the very name it rests on is corrected or removed;
@@ -428,6 +447,7 @@ spending, matched like any other. A link that a person or an agent made never go
 among those the write noted, those of the items it noted, those already marked `left_out` and those dated after today, never
 among all links: a change to an account notes every item, so it does look at them all. A payment that is left out as its day hasn't come, by the
 bank's date or because the household's zone went back a day, waits in `bills_to_match`, and the job looks at it when that day comes.
+Until then its bill is shown open and goes on costing what it was paid at, whatever is planned or a bank corrects meanwhile: a change of zone is no change of what was done.
 
 An edit that changes no bill (a name, a note, a hint, a tier) reads none, so a row of the item that can't be read doesn't stop it. One
 that changes what the item owes, or when, is refused while such a row is there: nobody could say what was paid.
@@ -441,12 +461,14 @@ the plan says something else of it.
 | A record comes back under a new id and joins its transaction (§8.4 of the main design), or its account closes | Stays |
 | The bank withdraws the transaction | coffer's link goes and the bill is open again. One made by hand counts for nothing until a record is back |
 | A linked transaction is deleted by hand | Its link goes, the bill is open again, and the page that asks and the API's answer say so. An agent is refused when the link is a member's |
-| Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link |
+| Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link. If it keeps another bank's record and its amount, nothing changes for its bill, what a bank took off included (§5) |
 | A merge | The one kept keeps its link, or takes the other's, coffer's own included however the one kept is filed: only another amount has that judged again. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received. A refusal that "still owed" made goes on going with that answer. If the other payment was refused by itself, or for another date, the one refusal that is left stands by itself, until somebody says that the payment may pay again |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
 | It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile. coffer links no other payment for what that one paid: told apart, the two would pay the bill twice |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again once the payment is filed to other categories or goals, not for another edit of its splits |
-| The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again. |
+| The bank corrects the amount | Every link stays: coffer's is of the new amount, one by hand for at most that. A bill that was paid keeps the amount it was planned at then, and only what the bank took off is left to pay (§5) |
+| Somebody then says that what the payment paid is what the bill costs | The bill costs that and is paid, with nothing left. One of a month that is over keeps its amount, and "that was all of it" closes it (§6) |
+| The transaction shows another amount for any other reason, as another of its records | A link by hand stays, for at most the new amount. coffer's is judged again |
 | It becomes a transfer between counted accounts, or its account is left out | The link counts for nothing while that stands (T6), and stays as for a duplicate. Another payment may pay the bill meanwhile, and coffer's link then goes once the first counts again |
 | The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
 | The schedule changes | Earlier months keep their dates. In the others all that was paid and said of a bill moves together, by order, the first of the month to the first: links, covers, every answer, and the amount it was paid at. Rent marked "paid another way" on the 1st and moved to the 28th stays paid. A one-off's only bill moves to its new date, however far that is, and is read there by the plan's one rule for one-offs (§8.9 R9a of the main design): in a month before this one, at what the plan says now. A date newly brought in is unanswered. **A bill that has no date left** is owed no more. What was paid and said stays on its old date, counts for nothing, and counts again if the date comes back. Until then its payment is spending, or pays another bill by the rules of §2, as any payment that has no bill, and then coffer's link goes. If another bill moves to that date, coffer's link goes too and its payment is matched again. **No change closes more bills than were answered, or drops a word.** Where two answers meet on a date and only one is a member's own, that one stays, by whom and when they gave it, whatever the two say: no agent takes a member's word over. If the bill that loses its day is the member's, only a member makes that change (§6). Any other change that would is refused for everyone with a 409 that names the bill's date and the payment, and says what to do: an answer whose date another bill would take, unless that bill brings the same answer; and a payment that a member or an agent linked whose bill would have no date, be a budget or income, or lose its date to another bill. Unlink that payment first, choose another day, or make the change from a later month. Example: rent every two weeks, and a member linked a payment to the 15th. Monthly on the 15th from this month would make it the first bill's payment, so it is refused; from next month it isn't |

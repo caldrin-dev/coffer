@@ -118,7 +118,8 @@ pub enum WhyJudged {
     Plan = 1,
     /// Its payment was filed to other categories or goals.
     Filed = 2,
-    /// What it rests on changed: the payment, its very name, or somebody refused it.
+    /// What it rests on changed: its payment is withdrawn or was merged into one of another amount,
+    /// its very name, or somebody refused it.
     Itself = 3,
 }
 

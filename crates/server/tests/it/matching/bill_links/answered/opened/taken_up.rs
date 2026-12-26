@@ -101,6 +101,46 @@ async fn which_months_are_owed_changes_with_the_month() {
     }
 }
 
+/// 1,000 come on 22 November, while the rent is paused, and then its bills move to the 1st. They are
+/// to pay the bill that Alice closed, now of 1 November. With a garage of 1,000 they could be either
+/// item's, so they pay neither.
+#[tokio::test]
+async fn a_bill_that_would_open_is_named_by_the_day_it_has_now() {
+    let moved = "2026-11-01";
+    for by_agent in [true, false] {
+        let hers = Closed::open().await;
+        let rent = &hers.rent;
+        hers.agent_sets_active(false).await;
+        rent.goes_on_to(date(2026, 11, 22));
+        let day = date(2026, 11, 22);
+        let came = rent.insert(rent.checking, day, -1_000, "Purchase").await;
+        rent.change(&json!({"schedule": monthly(moved)})).await;
+
+        let garage = outflow("Garage", 1_000, rent.category, &monthly(DECEMBER));
+        if by_agent {
+            let uri = "/api/v1/plan-items";
+            let refused = hers.agent_sends(Method::POST, uri, &garage).await;
+            let detail = detail_of(&refused, "a garage");
+            let named = format!("the bill of {moved}, which payment {came} pays,");
+            assert!(detail.contains(&named), "which bill, and by which day");
+        } else {
+            let ledger = rent.world.server.app_state().ledger;
+            let garage = serde_json::from_value(garage).unwrap();
+            let added = ledger.create_planned_item(&rent.world.alice, garage, None);
+            added.await.unwrap();
+        }
+
+        hers.agent_sets_active(true).await;
+        let is = if by_agent { "paid" } else { "open" };
+        assert_eq!(rent.status(moved).await, is, "by an agent: {by_agent}");
+        let stored = rent.stored().await;
+        let of_what_came = stored.payments.iter().filter(|one| one.transaction == came);
+        let pays: Vec<String> = of_what_came.map(|one| one.bill.on.to_string()).collect();
+        let expected = if by_agent { vec![moved] } else { vec![] };
+        assert_eq!(pays, expected, "by an agent: {by_agent}");
+    }
+}
+
 /// What happens next to a rent whose November Alice closed.
 #[derive(Debug, Clone, Copy)]
 enum Next {
@@ -145,6 +185,7 @@ async fn is_as_tried_all_along(is_by_name: bool, story: Vec<Next>) {
         let changed = ledger.update_planned_item(&rent.world.alice, id(&rent.item), patch);
         let _ = changed.await;
     };
+    let mut came = Vec::new();
     for next in story {
         let clock = &rent.world.server.clock;
         clock.advance(jiff::SignedDuration::from_secs(1));
@@ -155,7 +196,7 @@ async fn is_as_tried_all_along(is_by_name: bool, story: Vec<Next>) {
             Next::IsTakenUp => changes(json!({"active": true})).await,
             Next::Comes(paid, ago) => {
                 let on = today.checked_sub(jiff::Span::new().days(ago)).unwrap();
-                rent.insert(rent.checking, on, -paid, "Purchase").await;
+                came.push(rent.insert(rent.checking, on, -paid, "Purchase").await);
             }
             Next::FallsOn(day) => {
                 changes(json!({"schedule": monthly(&date(2026, 11, day).to_string())})).await;
@@ -164,10 +205,19 @@ async fn is_as_tried_all_along(is_by_name: bool, story: Vec<Next>) {
                 let body = outflow("Garage", 1_000, rent.category, &monthly(DECEMBER));
                 let sent = hers.agent_sends(Method::POST, "/api/v1/plan-items", &body);
                 let sent = sent.await;
-                // It may be the one that would get what came for the bill Alice closed.
+                // What came for the bill Alice closed could then be either item's.
                 if !sent.0.is_success() {
                     let detail = detail_of(&sent, "another bill");
-                    assert!(detail.contains(NOVEMBER), "another bill: which it opens");
+                    // Her one answer is on the day that the bill has now.
+                    let answers = rent.stored().await.answers;
+                    assert_eq!(answers.len(), 1, "another bill: what she said");
+                    let hers = answers[0].answer.bill;
+                    assert_eq!(hers.item, id(&rent.item), "another bill: of the rent");
+                    let named = came
+                        .iter()
+                        .map(|paid| format!("the bill of {}, which payment {paid} pays,", hers.on));
+                    let is_named = named.into_iter().any(|named| detail.contains(&named));
+                    assert!(is_named, "another bill: which it opens");
                 }
             }
         }

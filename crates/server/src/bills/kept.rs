@@ -4,9 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::{Bill, BillId, BillLink, BillSaid, BillState, Bills, DueDate, Weight};
+use coffer_domain::bills::{
+    Bill, BillId, BillLink, BillSaid, BillState, Bills, DueDate, Weight, is_too_little,
+};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
-use coffer_domain::money::Money;
+use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSchedule};
 use coffer_store::{
     BillAmountRecord, BillAnswerRecord, BillPaymentRecord, BillPaymentScope, ItemBills, StoreError,
@@ -24,19 +26,25 @@ use crate::ledger::{LedgerError, PartedBill};
 pub(super) type LinkKey = (TransactionId, BillId);
 
 /// Which bills of an item its payments or somebody's word closed. That a payment may be a duplicate,
-/// is a transfer or is on an account left out for now takes nothing off what it paid: its link
-/// counts again once that is over.
+/// is a transfer, is on an account left out or is of a day to come takes nothing off what it paid: its
+/// link counts again once that is over.
 pub(super) struct Standing {
     /// Each bill that has a date, as its payments and somebody's word left it.
     bills: BTreeMap<Date, Bill>,
     /// What each paid bill was paid at.
     paid: BTreeMap<Date, Money>,
-    /// Those that neither payments nor somebody's word closed, as far as they have a date.
+    /// Those that neither payments nor somebody's word closed, as far as they have a date. One that
+    /// payments closed until banks corrected them isn't among them: it was paid.
     open: BTreeSet<Date>,
     /// The links to payments filed to another category than their bill's, or to a goal.
     elsewhere: BTreeSet<(TransactionId, Date)>,
     /// The payments that don't count for now, but for those somebody refused for the item.
     waiting: BTreeSet<TransactionId>,
+    /// What banks took off each link by correcting its payment, no more than its bill costs beside
+    /// what the link pays still.
+    taken: BTreeMap<(TransactionId, Date), i64>,
+    /// The days of the bills that somebody answered for.
+    answered: BTreeSet<Date>,
 }
 
 impl Standing {
@@ -52,17 +60,19 @@ impl Standing {
         dates: &[DueDate],
         day: Date,
     ) -> Result<Self, StoreError> {
-        Self::read_without(tx, bills, dates, day, &BTreeSet::new()).await
+        let as_it_is = (&BTreeSet::new(), &BTreeMap::new());
+        Self::read_as_if(tx, (bills, dates), day, as_it_is).await
     }
 
-    /// Does so as if the links of `fallen`, which are about to go, weren't there.
-    async fn read_without(
+    /// Does so as if the links of `fallen`, which are about to go, weren't there, and each payment of
+    /// `were` were of that amount.
+    async fn read_as_if(
         tx: &mut StoreTx,
-        bills: &ItemBills,
-        dates: &[DueDate],
+        (bills, dates): (&ItemBills, &[DueDate]),
         day: Date,
-        fallen: &BTreeSet<LinkKey>,
+        (fallen, were): (&BTreeSet<LinkKey>, &BTreeMap<TransactionId, i64>),
     ) -> Result<Self, StoreError> {
+        let answers = &bills.records.answers;
         let stays = |one: &&BillPaymentRecord| !fallen.contains(&(one.transaction, one.bill));
         let own: Vec<_> = bills.records.payments.iter().filter(stays).collect();
         let linked: BTreeSet<TransactionId> = own.iter().map(|one| one.transaction).collect();
@@ -86,7 +96,26 @@ impl Standing {
             if is_marked && !refused.contains(&payment) {
                 waiting.insert(payment);
             }
+            // Nor does another zone, where its day is to come again, take anything off what it paid.
+            row.posted_on = row.posted_on.min(day);
+            if let Some(was_minor) = were.get(&payment) {
+                row.amount.minor_units = *was_minor;
+            }
         }
+        // A link whose payment is none for now, or was refused, pays nothing that a bank took off.
+        let mut taken = tx.taken_by_banks(bills.item.id).await?;
+        let there = payments.rows.iter();
+        let there = there.map(|row| (row.transaction, row.amount.currency));
+        let there: BTreeMap<_, _> = there.collect();
+        taken.retain(|(payment, on), _| {
+            let bill = BillId {
+                item: bills.item.id,
+                on: *on,
+            };
+            there.contains_key(payment)
+                && !refused.contains(payment)
+                && !fallen.contains(&(*payment, bill))
+        });
         let mut read = input::bill_item(bills, Vec::new());
         read.dates = input::at_kept_amounts(bills, dates.to_vec());
         // Nor does it matter whether a one-off's day is before the first that is owed: it may move.
@@ -130,6 +159,8 @@ impl Standing {
             .iter()
             .filter(|(_, bill)| bill.state == BillState::Paid);
         paid.extend(closed.map(|(on, bill)| (*on, bill.amount)));
+        paid.extend(paid_before_banks(&bills, &mut taken, &there));
+        let answered = answers.iter().map(|one| one.answer.bill.on);
         let is_closed = |state| matches!(state, BillState::Paid | BillState::Skipped);
         let open = bills.iter().filter(|(_, bill)| !is_closed(bill.state));
         let open = open.map(|(on, _)| *on);
@@ -139,6 +170,27 @@ impl Standing {
             paid,
             elsewhere,
             waiting,
+            taken,
+            answered: answered.collect(),
+        })
+    }
+
+    /// Whether `link`, coffer's own, closes its bill though banks left so little of what its payments
+    /// pay together that this would close none now. What somebody said of the bill is their word, not
+    /// the amount's. Nor did the amount close one that was paid as little before any correction, as
+    /// when it was marked approximate later.
+    pub(super) fn closes_too_little(&self, link: &BillLink) -> bool {
+        let on = link.bill.on;
+        if !link.closes || !is_coffers(link) || self.answered.contains(&on) {
+            return false;
+        }
+        let taken = self.taken.iter().filter(|((_, day), _)| *day == on);
+        let taken = taken.fold(0_i64, |all, (_, minor_units)| {
+            all.saturating_add(*minor_units)
+        });
+        self.bills.get(&on).is_some_and(|bill| {
+            let is_little = |paid| is_too_little(paid, bill.amount.minor_units);
+            is_little(bill.paid_minor) && !is_little(bill.paid_minor.saturating_add(taken))
         })
     }
 
@@ -182,6 +234,38 @@ impl Standing {
     }
 }
 
+/// Those of `bills` that their payments pay whole beside what banks took off those, each at its
+/// amount: one that is open only for that was paid. Leaves in `taken` what was taken off each, of the
+/// payments that are `there` in their currency. No payment is worth more to a bill than it costs, so
+/// no more was taken off than that.
+fn paid_before_banks(
+    bills: &BTreeMap<Date, Bill>,
+    taken: &mut BTreeMap<(TransactionId, Date), i64>,
+    there: &BTreeMap<TransactionId, Currency>,
+) -> BTreeMap<Date, Money> {
+    taken.retain(|(payment, on), minor_units| {
+        let Some(bill) = bills.get(on) else {
+            return true;
+        };
+        let links = bill.payments.iter();
+        let mut links = links.filter(|link| link.transaction == *payment);
+        let pays = links.next().map_or(0, |link| link.amount_minor);
+        *minor_units = (*minor_units).min(bill.amount.minor_units.saturating_sub(pays));
+        *minor_units > 0 && there.get(payment) == Some(&bill.amount.currency)
+    });
+    let mut of_banks: BTreeMap<Date, i64> = BTreeMap::new();
+    for ((_, on), minor_units) in taken {
+        let all = of_banks.entry(*on).or_default();
+        *all = all.saturating_add(*minor_units);
+    }
+    let paid = of_banks.into_iter().filter_map(|(on, taken)| {
+        let bill = bills.get(&on)?;
+        let is_whole = bill.paid_minor.saturating_add(taken) >= bill.amount.minor_units;
+        is_whole.then_some((on, bill.amount))
+    });
+    paid.collect()
+}
+
 /// The bills of one item before its plan changes, read in the transaction that changes it.
 pub(crate) struct PlanBefore {
     day: Date,
@@ -199,10 +283,13 @@ impl PlanBefore {
     /// is logged with its item: nobody could say then what its bills were paid at.
     pub(crate) async fn read(
         tx: &mut StoreTx,
+        now: Timestamp,
         item: PlannedItemId,
-        day: Date,
-        month: CalendarMonth,
+        (day, month): (Date, CalendarMonth),
     ) -> Result<Self, StoreError> {
+        // A matching that failed may have left a correction to be followed. Once the plan has
+        // changed, nobody could say what the payment paid before.
+        super::corrected::follow(tx, now, (day, month)).await?;
         let read = Self::read_all(tx, item, day, month).await;
         if let Err(error) = &read {
             tracing::error!(%item, ?error, "an item can't be changed: its bills can't be read");
@@ -331,7 +418,7 @@ impl PlanBefore {
         self.keep_amounts(tx, places, &answers.replaced, &planned)
             .await?;
 
-        for link in stay.into_iter().filter(is_coffers) {
+        for link in stay {
             let on = link.bill.on;
             // The plan said nothing of a day before the first that is owed, and what was paid then
             // is as it was.
@@ -341,8 +428,13 @@ impl PlanBefore {
             let to = went.get(&(link.transaction, on)).copied().unwrap_or(on);
             let says = |due: &DueDate| (due.amount(), due.category(), due.is_approximate());
             let differs = Some(says(was)) != planned.get(&to).map(|due| says(due));
-            if differs && self.standing.is_judged_again(&link, WhyJudged::Plan) {
-                let bill = BillId { item, on: to };
+            if !differs || !self.standing.is_judged_again(&link, WhyJudged::Plan) {
+                continue;
+            }
+            let bill = BillId { item, on: to };
+            // It wasn't paid at what is planned now.
+            tx.set_taken_by_banks(link.transaction, bill, None).await?;
+            if is_coffers(&link) {
                 tx.judge_link_again(&BillLink { bill, ..link }, Some(WhyJudged::Plan))
                     .await?;
             }
@@ -448,7 +540,8 @@ impl PlanBefore {
 /// nor somebody's word closes once the links of `fallen` are gone, so that it costs what is planned
 /// for its month, and says whether there were any. A payment that doesn't count for now closes its
 /// bill all the same, and a bill that has no date any more keeps its amount, as both may come back.
-/// coffer's other links to such a bill are judged again, as when the plan changes.
+/// coffer's other links to such a bill are judged again, as when the plan changes. What banks took off
+/// the links of an open bill is forgotten, whether or not an amount was kept of it.
 ///
 /// An item one of whose payments can't be read is left as it is: nobody knows what is open.
 ///
@@ -461,26 +554,52 @@ pub(super) async fn reprice_open_bills(
     day: Date,
     fallen: &BTreeSet<LinkKey>,
 ) -> Result<bool, StoreError> {
-    let standing = match Standing::read_without(tx, bills, dates, day, fallen).await {
+    let as_if = (fallen, &BTreeMap::new());
+    let standing = match Standing::read_as_if(tx, (bills, dates), day, as_if).await {
         Ok(standing) => standing,
         Err(error) if error.is_database_fault() => return Err(error),
         Err(_) => return Ok(false),
     };
+    let links = || bills.records.payments.iter().map(BillPaymentRecord::link);
+    // One that is about to go is judged already, for a reason of its own.
+    let stay = || links().filter(|link| !fallen.contains(&(link.transaction, link.bill)));
+    // It was never paid whole, or is open for more than what banks took off it. Another payment that
+    // pays the rest later wouldn't make it one that was.
+    for link in stay().filter(|link| standing.open.contains(&link.bill.on)) {
+        tx.set_taken_by_banks(link.transaction, link.bill, None)
+            .await?;
+    }
     let kept = bills.records.amounts.iter().map(|one| one.bill);
     let open: Vec<BillId> = kept
         .filter(|bill| standing.open.contains(&bill.on))
         .collect();
     for bill in &open {
         tx.delete_bill_amount(*bill).await?;
-        let links = bills.records.payments.iter().map(BillPaymentRecord::link);
-        for link in links.filter(|link| link.bill == *bill && is_coffers(link)) {
-            // One that is about to go is judged already, for a reason of its own.
-            if !fallen.contains(&(link.transaction, link.bill)) {
-                tx.judge_link_again(&link, Some(WhyJudged::Plan)).await?;
-            }
+        for link in stay().filter(|link| link.bill == *bill && is_coffers(link)) {
+            tx.judge_link_again(&link, Some(WhyJudged::Plan)).await?;
         }
     }
     Ok(!open.is_empty())
+}
+
+/// The bills of `item` that nothing had closed while each payment of `were` was of that amount, before
+/// its links follow what its bank corrected it to.
+///
+/// # Errors
+///
+/// Storage failures, including a row of the item that no longer parses.
+pub(super) async fn open_before(
+    tx: &mut StoreTx,
+    item: PlannedItemId,
+    (day, month): (Date, CalendarMonth),
+    were: &BTreeMap<TransactionId, i64>,
+) -> Result<BTreeSet<BillId>, StoreError> {
+    let bills = tx.item_bills(item, month).await?;
+    let dates = every_date(&bills, day);
+    let as_if = (&BTreeSet::new(), were);
+    let standing = Standing::read_as_if(tx, (&bills, &dates), day, as_if).await?;
+    let open = standing.open.into_iter().map(|on| BillId { item, on });
+    Ok(open.collect())
 }
 
 /// What a change of plan does to the answers of an item.

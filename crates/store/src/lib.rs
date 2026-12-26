@@ -94,8 +94,8 @@ pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
     BillMatcher, BillNameRecord, BillNameState, BillPauseAct, BillPauseRecord, BillPaymentRecord,
     BillPaymentScope, BillRecords, BillRefusalRecord, BillWayRecord, BillsTouched, BriefPayment,
-    ItemBills, LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills,
-    RefusedBillName, SaidBy, TakenUpToTry, WhyJudged,
+    CorrectedPayment, ItemBills, LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable,
+    ReadableBills, RefusedBillName, SaidBy, TakenByBank, TakenUpToTry, WhyJudged,
     lowered::LoweredBill,
     whole::{OpenedBills, WholeBill},
 };
