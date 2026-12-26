@@ -717,12 +717,12 @@ fn cases() -> u32 {
     asked.map_or(10, |cases| cases.parse().unwrap())
 }
 
-/// A case that fails is made shorter for 8 s at most, unless `PROPTEST_MAX_SHRINK_TIME` asks for
+/// A case that fails is made shorter for 5 s at most, unless `PROPTEST_MAX_SHRINK_TIME` asks for
 /// another time: nextest ends a test after 30 s, and what it ends never prints its case and seed.
 fn config() -> Config {
     let config = Config::with_cases(cases());
     let max_shrink_time = match config.max_shrink_time {
-        0 => 8_000,
+        0 => 5_000,
         asked => asked,
     };
     Config {
