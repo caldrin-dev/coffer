@@ -43,11 +43,11 @@ pub use assignee::AssigneeChoice;
 use assignee::edit_assignee;
 pub(super) use orders::as_read as orders_as_read;
 pub use orders::{MAX_OTHERS, OrderLink, OrderView, OtherWithOrder, OthersWithOrders, SentOrder};
-pub(super) use view::check_revision;
 pub(crate) use view::revisions_for_a_person;
 pub use view::{
     AttributionView, Revision, SourceView, SplitView, TransactionView, TransferLinkRef,
 };
+pub(super) use view::{check_revision, is_as_read};
 
 const PAYEE_INVALID: &str = "payee must be 1 to 200 characters without control characters";
 const DESCRIPTION_INVALID: &str =

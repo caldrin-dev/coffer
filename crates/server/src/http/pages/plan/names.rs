@@ -434,7 +434,7 @@ pub(super) async fn save(
         Err(LedgerError::Operation { source, .. }) => *source,
         Err(error) => error,
     };
-    if matches!(error, LedgerError::Conflict(ProblemCode::Conflict, _)) {
+    if matches!(error, LedgerError::ChangedSince(_)) {
         let problem = Problem::new(
             StatusCode::CONFLICT,
             ProblemCode::Conflict,

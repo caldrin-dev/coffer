@@ -127,6 +127,11 @@ async fn a_merge_decided_on_an_older_version_of_either_is_refused() {
         let named = format!("transaction {changed} has changed since");
         let said = refused["detail"].as_str().unwrap();
         assert!(said.starts_with(&named), "{case}: names the other");
+        let stale = json!([{"kind": "transaction", "id": changed}]);
+        assert!(
+            refused["stale"] == stale,
+            "{case}: lists more, or the other"
+        );
         let after = (read(&world, pending).await, read(&world, posted).await);
         assert!(before == after, "{case}: something changed");
         assert_eq!(transaction_audit(&world).await.len(), audited, "{case}");

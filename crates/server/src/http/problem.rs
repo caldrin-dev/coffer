@@ -131,6 +131,39 @@ pub struct ProblemBody {
     /// from an ordinary refusal, such as a 404 or a 422, and from the failure of a read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    /// What has changed since the revision you sent for it: read each again and decide again.
+    /// Only the 409 `conflict` of an operation that takes a revision has it, when that was why,
+    /// and it is never empty. A batch lists the first that changed, and there may be others; a
+    /// merge lists both transactions if both did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<Vec<StaleThing>>,
+}
+
+/// One thing that has changed since the revision sent for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StaleThing {
+    pub kind: StaleKind,
+    /// Its id, written as every answer writes it.
+    pub id: String,
+}
+
+impl StaleThing {
+    pub(crate) fn new(kind: StaleKind, id: &impl std::fmt::Display) -> Self {
+        Self {
+            kind,
+            id: id.to_string(),
+        }
+    }
+}
+
+/// What kind of thing changed. More may be added: read one you don't know as something to
+/// read again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StaleKind {
+    Transaction,
+    /// A planned item's bills, what was said of them, or whom they pay.
+    PlanItem,
 }
 
 /// The errors any authenticated operation may answer, for its OpenAPI
@@ -225,6 +258,8 @@ pub struct Problem {
     pub retry_after: Option<u32>,
     /// What became of the change asked for, when that is known to be said.
     pub outcome: Option<Outcome>,
+    /// What has changed since the revisions sent, for API clients: a page doesn't show it.
+    pub stale: Option<Vec<StaleThing>>,
 }
 
 impl Problem {
@@ -239,7 +274,15 @@ impl Problem {
             help: None,
             retry_after: None,
             outcome: None,
+            stale: None,
         }
+    }
+
+    /// This problem as the refusal of a change decided on older revisions of `things`.
+    #[must_use]
+    pub(crate) fn with_stale(mut self, things: Vec<StaleThing>) -> Self {
+        self.stale = Some(things);
+        self
     }
 
     /// This problem saying what became of the change asked for. [`Outcome::NotStarted`] only
@@ -332,6 +375,7 @@ impl Problem {
             help: self.help.map(str::to_owned),
             retry_after: self.retry_after,
             outcome: self.outcome,
+            stale: self.stale.clone(),
         }
     }
 }

@@ -49,7 +49,13 @@ pub(super) fn without_places(answer: Answer) -> Answer {
             strip(&mut value);
             Answer::Value(value)
         }
-        refused @ Answer::Problem(_) => refused,
+        // Each side is refused for an item of its own, so only the kind of what is stale is shared.
+        Answer::Problem(mut refused) => {
+            for one in refused["stale"].as_array_mut().into_iter().flatten() {
+                assert!(one["id"].take().is_string(), "doesn't say which is stale");
+            }
+            Answer::Problem(refused)
+        }
     }
 }
 

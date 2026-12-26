@@ -61,11 +61,11 @@ pub(crate) use self::said::MERGE_CUTS_SAID;
 use self::shown::shown_record;
 pub use self::unmerging::Unmerged;
 use super::transactions::{
-    Revision, TransactionView, attribution, check_revision, current_splits, splits_value,
+    Revision, TransactionView, attribution, current_splits, is_as_read, splits_value,
 };
 use super::transfer_links::discard_in_merge;
-use super::unseen::{carry_unseen_links, view_in_tx};
-use super::{Ledger, LedgerError, audit};
+use super::unseen::{Reader, carry_unseen_links, view_in_tx};
+use super::{Ledger, LedgerError, Stale, audit};
 use crate::bills::{Matched, SaidOfBills};
 use crate::canonical::by_hand::{ask_about_entered, hold_records};
 use crate::canonical::orders::{MergedOrders, attach_source};
@@ -391,6 +391,29 @@ pub struct MergedRevisions {
     pub duplicate: Option<Revision>,
 }
 
+impl MergedRevisions {
+    /// Refuses a merge decided on another version of either, saying which, or both.
+    async fn check(
+        &self,
+        tx: &mut StoreTx,
+        access: &Reader,
+        target: &TransactionRecord,
+        duplicate: &TransactionRecord,
+    ) -> Result<(), LedgerError> {
+        let target_stands = is_as_read(tx, access, target, self.target.as_ref()).await?;
+        let duplicate_stands = is_as_read(tx, access, duplicate, self.duplicate.as_ref()).await?;
+        let (target, duplicate) = (target.id, duplicate.id);
+        Err(LedgerError::ChangedSince(
+            match (target_stands, duplicate_stands) {
+                (true, true) => return Ok(()),
+                (false, true) => Stale::Transaction(target),
+                (true, false) => Stale::Transaction(duplicate),
+                (false, false) => Stale::BothMerged { target, duplicate },
+            },
+        ))
+    }
+}
+
 impl Ledger {
     /// Merges `duplicate` into `target`: the duplicate's source records
     /// move to the target and the duplicate is deleted (see the module
@@ -432,8 +455,7 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`LedgerError::ChangedSince`] naming the first that is another; those of
-    /// [`Ledger::merge`].
+    /// [`LedgerError::ChangedSince`] with each that is another; those of [`Ledger::merge`].
     pub async fn merge_as_read(
         &self,
         actor: &Actor,
@@ -452,8 +474,9 @@ impl Ledger {
         }
         let duplicate = tx.get_transaction(duplicate).await?;
         authorize_account_change(actor, &access, duplicate.account, WriteArea::Review)?;
-        check_revision(&mut tx, &access, &target, expected.target.as_ref()).await?;
-        check_revision(&mut tx, &access, &duplicate, expected.duplicate.as_ref()).await?;
+        expected
+            .check(&mut tx, &access, &target, &duplicate)
+            .await?;
         if target.account != duplicate.account {
             return Err(LedgerError::Invalid(MERGE_ACROSS_ACCOUNTS));
         }

@@ -10,9 +10,9 @@ use axum::http::StatusCode;
 use coffer_domain::identity::{Actor, Scope, TokenName, Via};
 use coffer_domain::ids::TransactionId;
 use coffer_server::auth::{Check, NewToken};
-use coffer_server::ledger::LedgerError;
 use coffer_server::ledger::duplicates::MergedRevisions;
 use coffer_server::ledger::transactions::TransactionView;
+use coffer_server::ledger::{LedgerError, Stale};
 use coffer_server::testkit::unlimited_areas;
 use coffer_store::SaidBy;
 use jiff::SignedDuration;
@@ -647,7 +647,10 @@ async fn a_persons_list_is_discarded_only_at_both_revisions_as_they_are() {
             assert!(matches!(refused, Err(LedgerError::Invalid(_))), "unread");
         }
         let refused = two.merge_as_read(true, &read(&target, &Some(old))).await;
-        let stale = matches!(refused, Err(LedgerError::ChangedSince(id)) if id == two.gone);
+        let stale = matches!(
+            refused,
+            Err(LedgerError::ChangedSince(Stale::Transaction(id))) if id == two.gone
+        );
         assert!(stale, "changed since");
         assert_eq!(two.list(two.gone).await, of("person", gone));
         let merged = two.merge_as_read(true, &read(&target, &duplicate)).await;
