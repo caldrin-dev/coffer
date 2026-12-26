@@ -238,6 +238,25 @@ impl StoreTx {
         Ok(())
     }
 
+    /// Forgets what banks took off every link to `bill`, as when somebody says what it costs, and
+    /// says whether there was anything.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn forget_taken_by_banks(&mut self, bill: BillId) -> Result<bool, StoreError> {
+        let result = sqlx::query(
+            "UPDATE bill_payments SET bank_took_minor = 0, corrected_source = NULL \
+             WHERE item_id = ? AND due_on = ? AND corrected_source IS NOT NULL",
+        )
+        .bind(bill.item.to_string())
+        .bind(bill.on.to_string())
+        .execute(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// What banks took off each link of `transaction` by their corrections, but for the links they
     /// took nothing off.
     ///
