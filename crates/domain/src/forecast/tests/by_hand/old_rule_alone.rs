@@ -27,7 +27,9 @@ use crate::forecast::{
 };
 use crate::ids::{CategoryId, CoverId, TransactionId};
 use crate::money::Money;
-use crate::plan::{CalendarMonth, CoverSource, IntervalUnit, PlanDirection, SettlementKind};
+use crate::plan::{
+    CalendarMonth, CoverSource, IntervalUnit, PlanDirection, PlanTier, SettlementKind,
+};
 
 const OCT_31: Date = date(2026, 10, 31);
 
@@ -353,12 +355,22 @@ fn a_bill_handed_in_open_is_not_settled_and_takes_nothing_off_a_budget() {
     assert_eq!(open.figures("Groceries"), [500, 1_150, 0, 650]);
 }
 
-/// A roof of 100 lent 30. By the old rule 100 paid it, so it is over by the 30 it no longer had.
-/// Open, the 30 come out of what is left to pay.
+/// A flexible roof of 100 lent 30 to fun, which plans 500 and spent nothing. Only the plan decides
+/// that, so either way the roof plans 100 - 30 = 70 and fun has 500 + 30 = 530 left.
+///
+/// By the old rule 100 paid the roof: nothing is left of it to pay, and it is over by the 30 that it
+/// spent and no longer had. Still needed: fun's 530. Open, nothing was spent and 70 are left to pay,
+/// so 70 + 530 = 600 are still needed, the two plans' 100 + 500.
+///
+/// The same roof as a must pay, which never lends: the cover moves nothing.
 #[test]
 fn covers_read_the_bills_handed_in() {
     let home = CategoryId::new();
-    let roof = one_off("Roof", usd(100), NOV_10, home);
+    let must_pay = one_off("Roof", usd(100), NOV_10, home);
+    let roof = ItemInput {
+        tier: Some(PlanTier::Flexible),
+        ..must_pay.clone()
+    };
     let fun = budget(monthly(
         "Fun",
         usd(500),
@@ -378,8 +390,20 @@ fn covers_read_the_bills_handed_in() {
         }],
         ..planning(&[&roof, &fun])
     };
-    let figures = by_both(&input).map(|one| one.figures("Roof"));
-    assert_eq!(figures, [[70, 100, 0, 30], [70, 0, 70, 0]]);
+    let answers = by_both(&input);
+    let roofs = answers.each_ref().map(|one| one.figures("Roof"));
+    assert_eq!(roofs, [[70, 100, 0, 30], [70, 0, 70, 0]]);
+    let funs = answers.each_ref().map(|one| one.figures("Fun"));
+    assert_eq!(funs, [[530, 0, 530, 0]; 2]);
+    assert_eq!(answers.each_ref().map(Answers::still_need), [530, 600]);
+
+    let never_lends = ForecastInput {
+        items: vec![must_pay, fun],
+        ..input
+    };
+    let figures = by_both(&never_lends).map(|one| [one.figures("Roof"), one.figures("Fun")]);
+    let fun = [500, 0, 500, 0];
+    assert_eq!(figures, [[[100, 100, 0, 0], fun], [[100, 0, 100, 0], fun]]);
 }
 
 /// October's buckets, asked for in November, where the record of the month says 950 paid it.
