@@ -29,6 +29,8 @@ const TOO_FAR: &str = "`from` is a day from the first of last month to the last 
 const NO_BILL_THEN: &str = "the item is no bill in the month of `from`, so nobody pays it then: \
      change its plan, or say a day of a month when it is one";
 const NO_ACCOUNT: &str = "`paid_from` names no open account";
+const IS_AN_ACCOUNT: &str = "`other` is the name of an open account: send `account` with its `id` \
+     instead. For a card outside coffer that only shares the name, add its last digits to the text";
 const TOO_MANY: &str = "so much was said of how this item is paid that an agent can't add to it: \
      tell the member, who can";
 
@@ -157,6 +159,14 @@ pub(super) async fn write(
     let mut accounts = said.iter().filter_map(BillWay::account);
     if accounts.any(|account| !ways.is_open(account)) {
         return Err(LedgerError::Invalid(NO_ACCOUNT));
+    }
+    let mut texts = said.iter().filter_map(|way| match way {
+        BillWay::PaidFrom(Some(PaidFrom::Other(label))) => Some(label.as_str()),
+        BillWay::PaidFrom(_) | BillWay::Autopay(_) => None,
+    });
+    // Whoever gets here reads every account, so nobody learns of one.
+    if texts.any(|text| ways.is_name_of_open(text)) {
+        return Err(LedgerError::Invalid(IS_AN_ACCOUNT));
     }
     if ways.is_unreadable(item.id) {
         return Err(conflict(UNREADABLE));

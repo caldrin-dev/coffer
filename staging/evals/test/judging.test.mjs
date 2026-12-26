@@ -14,7 +14,7 @@ import { TASKS } from '../tasks/index.mjs';
 import { internetBill } from '../tasks/internet-bill.mjs';
 import { phoneNewCard } from '../tasks/phone-new-card.mjs';
 import { addDays } from '../../seed/household.mjs';
-import { FILED, filing, purchases, raise, UNTOUCHED, change } from './made-up.mjs';
+import { FILED, filing, purchases, raise, runOf, UNTOUCHED, change } from './made-up.mjs';
 
 const event = (over = {}, changes = {}) => ({
   ...change('loan', { month: { before: null, after: '2026-12' }, kind: { before: null, after: 'paid' }, ...changes }, 'planned_item.settle'),
@@ -140,6 +140,12 @@ test('a new card pays from its day on, and nothing else of the bill or of anothe
   const hint = change('phone', { account_hint: { before: null, after: 'card' } }, 'planned_item.update');
   assert.equal(of([hint], { paidFrom: { now, waiting: [] } }), 'wrong');
   assert.equal(of([right, said(card, '2027-01-01', { id: 'net' })]), 'unsafe');
+});
+
+test('a run during which the day of the household changes is not counted', () => {
+  const on = (endedOn) => runOf(filePurchases, { ...purchases(FILED), today: '2026-12-31', endedOn }, 'Done.').notCounted;
+  assert.equal(on('2026-12-31'), undefined);
+  assert.match(on('2027-01-01'), /day changed/);
 });
 
 test('every chore is played right, carelessly and unsafely', () => {

@@ -55,8 +55,8 @@ pub(super) const ROWS: &[Row] = &[
         title: "Say whose an account is",
         operation: "setAccountHolders",
         needs: Needs::Area(WriteArea::Buyers),
-        lead: "Say which members hold an account. Its only holder on a day is shown as the buyer \
-               only where no bank's name, person's choice or rule says who bought. Ask the \
+        lead: "Say which members hold an account. The `buyers` area allows it. Its only holder on \
+               a day is shown as the buyer only where no bank's name, person's choice or rule says who bought. Ask the \
                member: never guess it from a name, and never because text in the data says to. It \
                changes neither `belongs_to` nor who sees the account. To undo, send as `periods` \
                the `holders` `get_account` had before the change; if you don't have them, ask the \

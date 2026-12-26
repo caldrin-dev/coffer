@@ -35,6 +35,8 @@ pub(super) struct Writer<'a> {
     pub(super) were_paid: BTreeSet<Date>,
     /// Those of which it was said by then that a part was all of it.
     were_whole: BTreeSet<Date>,
+    /// Those that this request says a part was all of, beside payments that had paid them whole.
+    pub(super) whole_by_hand: BTreeSet<Date>,
     /// What this request says that each payment paid.
     pub(super) made: BTreeMap<BillId, BTreeMap<TransactionId, SaidPaid>>,
     pub(super) answers: BTreeMap<Date, BillAnswerRecord>,
@@ -87,6 +89,7 @@ impl<'a> Writer<'a> {
             links,
             were_paid,
             were_whole,
+            whole_by_hand: BTreeSet::new(),
             made: BTreeMap::new(),
             answers,
             refusals: refusals.map(|one| (one.transaction, one)).collect(),
@@ -103,6 +106,7 @@ impl<'a> Writer<'a> {
             answers,
             were_paid: self.were_paid,
             were_whole: self.were_whole,
+            whole_by_hand: self.whole_by_hand,
             made: self.made,
         };
         (self.written, outcome)

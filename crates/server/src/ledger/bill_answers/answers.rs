@@ -204,9 +204,13 @@ impl Writer<'_> {
                     });
                 }
             }
-            // The payments it is said beside pay all of it, so there is nothing to keep.
+            // The payments it is said beside pay all of it, so it is true already. An agent's isn't
+            // kept. A member's is, so that no agent opens the bill through those payments.
             BillSaid::PaidInFull if self.links_payment(on) && is_paid_by_hand(bill) => {
-                return Ok(());
+                self.whole_by_hand.insert(on);
+                if !self.speaker.is_member() {
+                    return Ok(());
+                }
             }
             // The links that were all of it are taken over once the payments are matched.
             BillSaid::PaidInFull | BillSaid::Skipped => {}

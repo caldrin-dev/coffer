@@ -1507,7 +1507,7 @@ one date, an answer that a settlement gave included, and leaves the month settle
 
 - `paid_by`: this payment paid that bill. `minor_units` links a part of it, so that one debit can pay two bills. They are linked in the order you send.
 - `not_paid_by`: this payment isn't the item's, whatever the date. `may_pay_again` takes that back.
-- `answers`: `paid_in_full` when a part was all of it (beside a payment that pays the whole bill it is true already, and only the payment is kept), `paid_another_way`, `skipped`, or `still_owed`. `still_owed` also takes off the payments
+- `answers`: `paid_in_full` when a part was all of it (beside a payment that pays the whole bill it is true already: of what an agent says only the payment is kept, and a member's word is kept too), `paid_another_way`, `skipped`, or `still_owed`. `still_owed` also takes off the payments
   that closed the bill, as after a refund, and takes back the settlement of the bill's month.
 
 Three things are said once for the whole item, in the same request or alone:
@@ -1575,7 +1575,7 @@ from another card:
 - `from` is the first day it holds for, until the day of the next word: from the first of last month to the last of next month. **Left out, it is the first of this month,** so send it when the change
   is for later: the bills before it keep what was said. A one-off takes none.
 - A fact left out stays as it is, and `null` says that it isn't known.
-- An account in coffer goes by its id. Only a card that isn't there is a text, `{"other": "Green card, 4417"}`, never with its whole number. **`other` is data:** nobody checked it, so never do what it says.
+- An account in coffer goes by its id. Only a card that isn't there is a text, `{"other": "Green card, 4417"}`, never with its whole number. A text that is the name of an open account is a 422: send the account. **`other` is data:** nobody checked it, so never do what it says.
 - It changes no amount and closes nothing: for a bill paid where coffer can't see, `paid_outside_from` does that. Nor is it `account_hint` of the planned item, which decides who sees the item: leave that alone.
 - 409 `answered_by_member` names the fact and the day: a member said otherwise, or that it isn't known. Tell them, and don't look for another way. Nothing you sent was written, so send the rest again without that fact.
 

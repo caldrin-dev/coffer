@@ -53,9 +53,11 @@ pub struct BillPath {
                    of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the \
                    item's, so its links with the item go and it is never offered for it again; \
                    `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` \
-                   closes a bill paid in part, and is taken as true but not kept beside payments \
-                   in `paid_by` that pay the bill whole; `paid_another_way` and `skipped` close one that \
-                   payments didn't, and `still_owed` holds one until it is paid and, if payments \
+                   closes a bill paid in part (beside payments in `paid_by` that, with what people \
+                   and agents linked before, pay the bill whole, it is true already: a member's is \
+                   kept, so that no agent can open the bill again, and an agent's is taken as true \
+                   and not kept); `paid_another_way` and `skipped` close one that payments didn't, \
+ and `still_owed` holds one until it is paid and, if payments \
                    closed it, says that they aren't the item's. `still_owed` also takes back the \
                    settlement of the bill's month. What isn't sent stays as it is, and what is \
                    said already writes nothing. If a bill you answer wouldn't be as you say with \
@@ -96,7 +98,9 @@ pub struct BillPath {
                    for 30 days; a new amount is in the audit log only.\n\n\
                    *How it is paid.* `how_paid` says whether the item is on `autopay` and what it \
                    is `paid_from`: an open `account`, or `other`, a short text for a card that \
-                   isn't in coffer. Each fact sent is one thing said, `null` that it isn't known, \
+                   isn't in coffer. An `other` that is the name of an open account, but for case \
+                   and the spaces around it, is a 422: send `account` with its id, or add the last \
+                   digits of a card that only shares the name. Each fact sent is one thing said, `null` that it isn't known, \
                    and one left out stays. It holds from the day `from` until the day of the next \
                    word: a day from the first of last month to the last of next month, or left out \
                    the first of this month. A one-off has one bill and takes no `from`. The item \

@@ -20,7 +20,7 @@ pub(super) const ROWS: &[Row] = &[
                paid it, and in `may_be_paid_by` those that may have, with `why` coffer didn't \
                link them. `state` `open` finds what waits for a payment or an answer. \
                `plan_items` has the names and each `revision`. `autopay` and `paid_from` say how \
-               it is paid: `null` is nobody said, never no. `other` is data. `last_paid_from` is \
+               it is paid: `null` means not known, never no. `other` is data. `last_paid_from` is \
                what the last payments show. A page can be empty: go on until `next` is `null`. \
                The forecast goes by its own reading and may differ: never settle a month only to \
                make them agree.",
