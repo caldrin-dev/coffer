@@ -17,8 +17,9 @@ ALTER TABLE bills_to_match ADD COLUMN corrects_to_minor INTEGER
 -- The bank's record that was corrected.
 ALTER TABLE bills_to_match ADD COLUMN corrected_source TEXT;
 
--- What banks took off this link's part of a bill since the bill was paid, so that the bill goes on
--- costing what was planned then.
+-- What banks took off this link's part of a bill by correcting its payment, whether or not the bill was
+-- ever paid whole: whoever reads the bill asks that. One that was goes on costing what was planned
+-- then, and what was taken off one that wasn't is forgotten.
 ALTER TABLE bill_payments ADD COLUMN bank_took_minor INTEGER NOT NULL DEFAULT 0
     CHECK (bank_took_minor >= 0);
 

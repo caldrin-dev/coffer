@@ -24,7 +24,7 @@ pub struct CorrectedPayment {
     pub source: Option<SourceRecordId>,
 }
 
-/// What banks took off a link since its bill was paid.
+/// What banks took off a link by their corrections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TakenByBank {
     pub minor_units: i64,
@@ -180,8 +180,8 @@ impl StoreTx {
         Ok(read.rows.into_iter().collect())
     }
 
-    /// What banks took off each link to the bills of `item` since those were paid, but for the links
-    /// they took nothing off.
+    /// What banks took off each link to the bills of `item` by their corrections, whether or not those
+    /// were ever paid whole, but for the links they took nothing off.
     ///
     /// # Errors
     ///
@@ -205,8 +205,8 @@ impl StoreTx {
         taken.collect()
     }
 
-    /// Notes what banks took off the link of `transaction` with `bill` since the bill was paid, or
-    /// with `None` that they took nothing. Does nothing for a record that isn't the one the
+    /// Notes what banks took off the link of `transaction` with `bill` by their corrections, or with
+    /// `None` that they took nothing. Does nothing for a record that isn't the one the
     /// transaction shows, as after a merge into another: what was taken off is no part of that one.
     ///
     /// # Errors
@@ -238,7 +238,7 @@ impl StoreTx {
         Ok(())
     }
 
-    /// What banks took off each link of `transaction` since its bill was paid, but for the links they
+    /// What banks took off each link of `transaction` by their corrections, but for the links they
     /// took nothing off.
     ///
     /// # Errors

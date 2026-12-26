@@ -9,6 +9,7 @@ use super::*;
 
 mod apart;
 mod held;
+mod parts;
 
 const PAID: &str = "paid-1";
 

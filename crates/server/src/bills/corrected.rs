@@ -7,14 +7,20 @@
 //!
 //! What was taken off a link is worked out from the payment and its links alone. So it is kept for a
 //! bill that has no date for now or whose item can't be read. Whether the bill was paid is asked where
-//! that is read (`kept`), which forgets what was taken off one that wasn't.
+//! that is read (`kept`), which forgets what was taken off one that wasn't. It is asked here only of a
+//! bill with two payments corrected at once, one to less and one to more, as nobody can say later.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
 use coffer_domain::bills::{BillId, BillLink, shares};
-use coffer_store::{CorrectedPayment, StoreError, StoreTx, TakenByBank};
+use coffer_domain::ids::PlannedItemId;
+use coffer_domain::plan::CalendarMonth;
+use coffer_store::{BillPaymentRecord, CorrectedPayment, StoreError, StoreTx, TakenByBank};
 use jiff::Timestamp;
+use jiff::civil::Date;
 
-use super::kept::is_coffers;
+use super::kept::{is_coffers, open_before};
 
 /// Has the links of the payments that banks corrected since bills were last matched follow them, and
 /// notes on each what that took off it.
@@ -26,15 +32,20 @@ use super::kept::is_coffers;
 /// # Errors
 ///
 /// Storage failures.
-pub(super) async fn follow(tx: &mut StoreTx, now: Timestamp) -> Result<(), StoreError> {
+pub(super) async fn follow(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    today: (Date, CalendarMonth),
+) -> Result<(), StoreError> {
     let corrected = tx.corrected_payments().await?;
     for payment in &corrected.unreadable {
         tracing::error!(%payment, "a correction can't be read: its links are judged again");
         tx.judge_corrected_again(payment).await?;
     }
+    let mut followed = Vec::new();
     for one in corrected.rows {
         match worked_out(tx, &one).await {
-            Ok(links) => write(tx, now, &one, links).await?,
+            Ok(links) => followed.push((one, links)),
             Err(error) if error.is_database_fault() => return Err(error),
             Err(error) => {
                 let payment = one.payment.to_string();
@@ -43,7 +54,47 @@ pub(super) async fn follow(tx: &mut StoreTx, now: Timestamp) -> Result<(), Store
             }
         }
     }
+    let never_paid = never_paid(tx, &followed, today).await?;
+    for (one, mut links) in followed {
+        for (link, taken) in &mut links {
+            if never_paid.contains(&link.bill) {
+                *taken = 0;
+            }
+        }
+        write(tx, now, &one, links).await?;
+    }
     Ok(())
+}
+
+/// The bills of which one payment is made less as another is made more, and that they hadn't paid
+/// before. What was taken off the one, beside what the other is of now, would say that they had. Any
+/// other bill is asked that later (`kept::reprice_open_bills`). One that can't be read isn't among
+/// them.
+async fn never_paid(
+    tx: &mut StoreTx,
+    followed: &[(CorrectedPayment, Vec<(BillLink, i64)>)],
+    today: (Date, CalendarMonth),
+) -> Result<BTreeSet<BillId>, StoreError> {
+    let (mut less, mut more) = (BTreeSet::new(), BTreeSet::new());
+    for (one, links) in followed {
+        let is_less = one.is_minor < one.was_minor;
+        let bills = if is_less { &mut less } else { &mut more };
+        bills.extend(links.iter().map(|(link, _)| link.bill));
+    }
+    let both: BTreeSet<PlannedItemId> = less.intersection(&more).map(|bill| bill.item).collect();
+    let were = followed.iter().map(|(one, _)| (one.payment, one.was_minor));
+    let were: BTreeMap<_, _> = were.collect();
+    let mut never_paid = BTreeSet::new();
+    for item in both {
+        match open_before(tx, item, today, &were).await {
+            Ok(open) => never_paid.extend(open),
+            Err(error) if error.is_database_fault() => return Err(error),
+            Err(error) => {
+                tracing::error!(%item, ?error, "nobody can say whether an item's bills were paid");
+            }
+        }
+    }
+    Ok(never_paid)
 }
 
 /// Each link of the payment, with what banks took off it by now.
@@ -52,7 +103,7 @@ async fn worked_out(
     one: &CorrectedPayment,
 ) -> Result<Vec<(BillLink, i64)>, StoreError> {
     let links = tx.bill_payments_of(&[one.payment]).await?;
-    let links: Vec<BillLink> = links.iter().map(|link| link.link()).collect();
+    let links: Vec<BillLink> = links.iter().map(BillPaymentRecord::link).collect();
     let taken = tx.taken_by_banks_of(one.payment).await?;
     let follow = links.iter().map(|link| BillLink {
         amount_minor: if is_coffers(link) {
@@ -65,9 +116,7 @@ async fn worked_out(
     let follow: Vec<BillLink> = follow.collect();
     let paid = shares(one.was_minor, &links);
     let pays = shares(one.is_minor, &follow);
-    let of = |shares: &std::collections::BTreeMap<BillId, i64>, bill| {
-        shares.get(&bill).copied().unwrap_or(0)
-    };
+    let of = |shares: &BTreeMap<BillId, i64>, bill| shares.get(&bill).copied().unwrap_or(0);
     let links = links.into_iter().map(|link| {
         let before = taken.get(&link.bill).map_or(0, |taken| taken.minor_units);
         // A share is never below 0, so only the sum can be too much.

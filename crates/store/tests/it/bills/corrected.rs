@@ -41,6 +41,13 @@ async fn judged(tx: &mut StoreTx) -> Option<WhyJudged> {
     judged.into_values().next()
 }
 
+/// The corrections noted, all of which can be read.
+async fn corrections(tx: &mut StoreTx) -> Vec<CorrectedPayment> {
+    let noted = tx.corrected_payments().await.unwrap();
+    assert!(noted.unreadable.is_empty());
+    noted.rows
+}
+
 #[tokio::test]
 async fn an_amount_that_nobody_noted_has_the_link_judged_again() {
     let world = world().await;
@@ -51,7 +58,7 @@ async fn an_amount_that_nobody_noted_has_the_link_judged_again() {
     becomes(&mut tx, paid, -3_900).await;
 
     assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself));
-    assert!(tx.corrected_payments().await.unwrap().is_empty());
+    assert_eq!(corrections(&mut tx).await, []);
 }
 
 /// It allows the one change it was noted for, and what the payment was of at first is kept until its
@@ -69,17 +76,18 @@ async fn a_noted_correction_judges_nothing_and_allows_one_change() {
         becomes(&mut tx, paid, amount_minor).await;
         assert_eq!(judged(&mut tx).await, None);
         let corrected = CorrectedPayment {
+            payment: paid,
             was_minor: 4_000,
+            is_minor: -amount_minor,
             source: Some(source),
         };
-        let noted = tx.corrected_payments().await.unwrap();
-        assert_eq!(noted.into_iter().collect::<Vec<_>>(), [(paid, corrected)]);
+        assert_eq!(corrections(&mut tx).await, [corrected]);
     }
 
     becomes(&mut tx, paid, -3_700).await;
 
     assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself));
-    assert!(tx.corrected_payments().await.unwrap().is_empty());
+    assert_eq!(corrections(&mut tx).await, []);
 }
 
 /// The most money there is has no counterpart above 0, so no correction to it or from it is noted.
@@ -94,7 +102,7 @@ async fn an_amount_that_cannot_be_held_is_no_correction() {
                 .await
                 .unwrap();
             becomes(&mut tx, paid, -3_900).await;
-            assert_eq!(tx.corrected_payments().await.unwrap().len(), 1);
+            assert_eq!(corrections(&mut tx).await.len(), 1);
         }
         tx.note_correction(paid, amount_minor, SourceRecordId::new())
             .await
@@ -102,7 +110,7 @@ async fn an_amount_that_cannot_be_held_is_no_correction() {
         becomes(&mut tx, paid, amount_minor).await;
 
         assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself));
-        assert!(tx.corrected_payments().await.unwrap().is_empty());
+        assert_eq!(corrections(&mut tx).await, []);
     }
 }
 
@@ -120,7 +128,7 @@ async fn a_note_of_something_else_allows_nothing() {
         becomes(&mut tx, paid, amount_minor).await;
 
         assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself), "{noted}");
-        assert!(tx.corrected_payments().await.unwrap().is_empty());
+        assert_eq!(corrections(&mut tx).await, []);
     }
 }
 
@@ -145,7 +153,7 @@ async fn another_currency_always_has_the_link_judged_again() {
 
         let mut tx = world.store.begin().await.unwrap();
         assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself), "{is_noted}");
-        assert!(tx.corrected_payments().await.unwrap().is_empty());
+        assert_eq!(corrections(&mut tx).await, []);
     }
 }
 
@@ -161,7 +169,7 @@ async fn a_correction_that_is_not_committed_leaves_nothing_behind() {
     drop(tx);
 
     let mut tx = world.store.begin().await.unwrap();
-    assert!(tx.corrected_payments().await.unwrap().is_empty());
+    assert_eq!(corrections(&mut tx).await, []);
     becomes(&mut tx, paid, -3_900).await;
     assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself));
 }

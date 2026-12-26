@@ -199,7 +199,7 @@ impl Matcher {
         touched: &BillsTouched,
     ) -> Result<(), StoreError> {
         let (day, month) = self.today(tx, now).await?;
-        corrected::follow(tx, now).await?;
+        corrected::follow(tx, now, (day, month)).await?;
         // A bill that is open again costs what is planned, and all is read again with that before
         // any payment is offered to it. Each round but the last takes off an amount that was kept.
         let (household, mut unreadable) = loop {

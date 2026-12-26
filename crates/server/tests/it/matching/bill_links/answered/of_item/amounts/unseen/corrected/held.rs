@@ -35,6 +35,14 @@ async fn says_the_most(rent: &Rent, bank: &Bank) {
     fetches(rent, bank, vec![listed], &[]).await;
 }
 
+/// The payment of the water, which no biller's name fits: only its amount says what it pays.
+fn pays_water() -> NormalizedTransaction {
+    NormalizedTransaction {
+        description: "City Works".into(),
+        ..record("water-1", date(2026, 11, 8), 3_000)
+    }
+}
+
 fn water_is_paid(links: &[(String, i64, &'static str)]) -> bool {
     links.contains(&("2026-11-07".to_owned(), 3_000, "exact"))
 }
@@ -228,11 +236,11 @@ async fn an_amount_that_cannot_be_held_stops_nothing() {
 
             says_the_most(&rent, &bank).await;
 
-            assert_eq!(rent.links().await, [], "{case}");
             let other = another_bank(&rent).await;
-            let water = record("water-1", date(2026, 11, 8), 3_000);
-            fetches(&rent, &other, vec![water], &[]).await;
-            assert!(water_is_paid(&rent.links().await), "{case}");
+            fetches(&rent, &other, vec![pays_water()], &[]).await;
+            let links = rent.links().await;
+            assert!(water_is_paid(&links), "{case}: the water isn't paid");
+            assert_eq!(links.len(), 1, "{case}: the rent is paid by nothing");
 
             says(&rent, &bank, PAID, 1_000).await;
 
@@ -258,9 +266,14 @@ async fn a_correction_that_cannot_be_worked_out_stops_no_other_payment() {
     let made = rent.stored().await.payments[0].created_at;
     rent.alter("UPDATE bill_payments SET created_at = 9223372036854775807 WHERE ? = ''")
         .await;
-    let water = record("water-1", date(2026, 11, 8), 3_000);
 
-    fetches(&rent, &bank, vec![record(PAID, on(), 998), water], &[]).await;
+    fetches(
+        &rent,
+        &bank,
+        vec![record(PAID, on(), 998), pays_water()],
+        &[],
+    )
+    .await;
 
     let mended = "UPDATE bill_payments SET created_at = CAST(? AS INTEGER) \
                   WHERE created_at = 9223372036854775807";
@@ -344,6 +357,16 @@ async fn all_of_it_stands_over_any_correction() {
             } else {
                 assert_eq!(rent.agent_tells(said).await.0, 200, "{case}");
             }
+            // A member's answer makes the link theirs, at the 500 they said it of, and so it stays. An
+            // agent's leaves it coffer's, which follows its payment.
+            let link = |now| {
+                if by_member {
+                    one(NOVEMBER, 500, "member")
+                } else {
+                    one(NOVEMBER, now, "name")
+                }
+            };
+            assert_eq!(rent.links().await, link(500), "{case}");
             if is_approximate {
                 rent.is_approximate(true).await;
             }
@@ -354,7 +377,7 @@ async fn all_of_it_stands_over_any_correction() {
 
                 let paid = json!(["paid", 1_000, 0]);
                 assert_eq!(rent.stands(NOVEMBER).await, paid, "{case}, {now}");
-                assert_eq!(rent.links().await, one(NOVEMBER, now, "name"), "{case}");
+                assert_eq!(rent.links().await, link(now), "{case}, {now}");
             }
         }
     }
