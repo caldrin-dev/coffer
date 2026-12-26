@@ -6,9 +6,28 @@ use coffer_server::testkit::{Statements, count_statements};
 use super::*;
 
 /// What an agent's write asked of the database beyond the same write of a member's.
-fn more_than(member: Statements, agent: Statements) -> (i128, i128) {
+struct More {
+    statements_and_rows: (i128, i128),
+    /// Which statements only one of the two ran, for a failure to say.
+    which: String,
+}
+
+fn more_than(member: &Statements, agent: &Statements) -> More {
     let more = |agent: u64, member: u64| i128::from(agent) - i128::from(member);
-    (more(agent.ran, member.ran), more(agent.rows, member.rows))
+    let (agents, members) = (agent.beyond(member), member.beyond(agent));
+    More {
+        statements_and_rows: (more(agent.ran, member.ran), more(agent.rows, member.rows)),
+        which: format!("\nonly the agent's:{agents}\nonly the member's:{members}"),
+    }
+}
+
+/// Fails unless an agent's write asks as much more beside more items as beside fewer.
+fn assert_same(write: &str, [fewer, more]: &[More; 2]) {
+    assert_eq!(
+        fewer.statements_and_rows, more.statements_and_rows,
+        "{write} reads more beside more items\nbeside fewer:{}\nbeside more:{}",
+        fewer.which, more.which
+    );
 }
 
 /// Whoever says how a bill is paid says nothing of what is owed: an agent's word leaves no line, and
@@ -119,9 +138,10 @@ async fn a_write_that_reached_no_bill_reads_nothing_of_what_stood_before() {
         rent.has_more_items(others).await;
         let member = rent.files(&alice, shoes, clothes).await;
         let agents = rent.files(&agent, shoes, gifts).await;
-        let more = more_than(member, agents);
+        let more = more_than(&member, &agents);
+        let (asked, which) = (more.statements_and_rows, more.which);
         // Whether a member closed any bill, and whether the purchase is linked: neither finds a row.
-        assert_eq!(more, (2, 0), "beside {others} more items");
+        assert_eq!(asked, (2, 0), "beside {others} more items{which}");
     }
 }
 
@@ -129,17 +149,19 @@ async fn a_write_that_reached_no_bill_reads_nothing_of_what_stood_before() {
 async fn a_write_reads_only_the_bills_it_reached() {
     let rent = rent().await;
     let (alice, agent) = (rent.world.alice, rent.agent().await);
-    let (mut cuts, mut deletions) = (Vec::new(), Vec::new());
     // A member's write reads more once a line may end by it, so there is one from the start.
     rent.agent_plans(400).await;
-    // A few items the matching reads one by one, so the agent's own would cost it more.
-    for others in [20, 40] {
+    let beside_more = async |others: usize| {
         rent.has_more_items(others).await;
         let member = rent.cuts(&alice).await;
-        cuts.push(more_than(member, rent.cuts(&agent).await));
+        let cut = more_than(&member, &rent.cuts(&agent).await);
         let member = rent.deletes(&alice).await;
-        deletions.push(more_than(member, rent.deletes(&agent).await));
-    }
-    assert_eq!(cuts[0], cuts[1], "a cut reads more beside more items");
-    assert_eq!(deletions[0], deletions[1], "a deletion does");
+        let deletion = more_than(&member, &rent.deletes(&agent).await);
+        (cut, deletion)
+    };
+    // A few items the matching reads one by one, so the agent's own would cost it more.
+    let (few_cut, few_deletion) = beside_more(20).await;
+    let (more_cut, more_deletion) = beside_more(40).await;
+    assert_same("a cut", &[few_cut, more_cut]);
+    assert_same("a deletion", &[few_deletion, more_deletion]);
 }
