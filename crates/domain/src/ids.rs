@@ -216,6 +216,10 @@ id_type!(
     /// Identifies a report an agent left the household.
     AgentReportId
 );
+id_type!(
+    /// Identifies a question an agent asked the household.
+    AgentQuestionId
+);
 
 #[cfg(test)]
 mod tests {

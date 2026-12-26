@@ -21,7 +21,8 @@ const OPERATIONS: &[(&str, &str)] = &[
          listAccounts getAccount listBalances listCategories listRules getRule listTransactions
          countReviewQueue getTransaction getTransferLink listTransferCandidates listPlanItems
          getPlanItem listCovers getFxCoverage getFxRates listManualRates listConnections
-         listSyncRuns listProviderAccounts previewUnbindProviderAccount listAgentReports",
+         listSyncRuns listProviderAccounts previewUnbindProviderAccount listAgentReports
+         listAgentQuestions",
     ),
     (
         "report",
@@ -31,7 +32,7 @@ const OPERATIONS: &[(&str, &str)] = &[
     ),
     (
         "write",
-        "createAgentReport setAccountHolders updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
+        "createAgentQuestion answerAgentQuestion createAgentReport setAccountHolders updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
          createAccount updateAccount setBalance removeBalance createCategory updateCategory
          createCategoryGroup updateCategoryGroup createRule updateRule deleteRule
          createTransaction batchUpdateTransactions mergeTransactions unmergeTransaction

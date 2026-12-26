@@ -142,7 +142,20 @@ async fn every_write_moves_the_state() {
     for row in rows {
         let ends = row.operation == "endAppSession";
         let before = state_of(&world, &phone).await;
-        let by = if ends { &ending } else { full };
+        let is_for_people = row.needs == Needs::Person;
+        if is_for_people {
+            let (method, body) = (row.method.clone(), row.body.as_ref());
+            let refused = ask(&world, method, &row.uri, full, &[], body).await;
+            let stands = state_of(&world, &phone).await == before;
+            if refused.status != StatusCode::FORBIDDEN || !stands {
+                wrong.push(format!("{}: an agent did it", row.operation));
+            }
+        }
+        let by: &str = match (ends, is_for_people) {
+            (true, _) => &ending,
+            (_, true) => &phone,
+            _ => full,
+        };
         let answer = ask(&world, row.method, &row.uri, by, &[], row.body.as_ref()).await;
         let moved = state_of(&world, &phone).await != before;
         let stores = row.needs != Needs::PersistsNothing;

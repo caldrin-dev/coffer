@@ -2,7 +2,9 @@
 
 pub mod accounts;
 pub mod agent_activity;
+pub mod agent_questions;
 pub mod agent_reports;
+pub mod agent_words;
 pub mod audit;
 pub mod bills;
 pub mod buyers;

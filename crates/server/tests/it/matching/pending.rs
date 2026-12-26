@@ -10,8 +10,10 @@ use super::{
     account, actions_for, advance, apply, bound_link, categorize, category, ignoring_last_seen,
     only_transaction, record, transaction_audit, transactions, window, world,
 };
+use coffer_domain::agent_questions::QuestionSubject;
 use coffer_domain::audit::{AuditActor, AuditValue};
 use coffer_domain::transactions::TransactionFlag;
+use coffer_server::ledger::agent_questions::{AgentQuestionInput, AgentQuestionView};
 use coffer_server::ledger::transactions::{Patch, TransactionPatch};
 use coffer_server::sync::apply::{ApplyReport, Coverage};
 use coffer_store::TransactionRecord;
@@ -78,6 +80,49 @@ async fn pending_to_posted_keeps_transaction_id_without_user_state() {
         AuditValue::Text(pending.sources[0].id.to_string())
     );
     assert_eq!(change.after, AuditValue::Null);
+}
+
+/// The bank drops a hold that an agent asked about: the sync still removes it, and the question
+/// stays, about nothing, to be answered.
+#[tokio::test]
+async fn a_dropped_hold_leaves_the_question_about_it() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let link = bound_link(&world, &checking).await;
+    let hold = record("pending-1", 10, -1_250, "CORNER SHOP", true);
+    apply(&world, &link, vec![hold], &[], window()).await;
+    let hold = only_transaction(&world, checking.id).await.id;
+    let agent = super::bill_links::agent_of(&world.server, &world.alice).await;
+    let input = AgentQuestionInput {
+        question: "Is this yours?".into(),
+        answers: vec!["Yes".into(), "No".into()],
+        if_unanswered: "Nothing".into(),
+        last_day: date(2027, 1, 20),
+        about: Some(QuestionSubject::Transaction(hold)),
+    };
+    let asked = world.ledger.create_agent_question(&agent, input, None);
+    let asked = asked.await.unwrap();
+    assert!(asked.about.is_some());
+    advance(&world);
+
+    let report = apply(&world, &link, Vec::new(), &[], window()).await;
+    assert_eq!(report.deleted, 1);
+    assert_eq!(transactions(&world, checking.id).await.len(), 0);
+
+    let left = async || {
+        let listed = world.ledger.list_agent_questions(&agent, None, None, 50);
+        listed.await.unwrap().0
+    };
+    let about_nothing = AgentQuestionView {
+        about: None,
+        ..asked.clone()
+    };
+    assert!(left().await == [about_nothing], "the question changed");
+    let answered = world
+        .ledger
+        .answer_agent_question(&world.alice, asked.id, 1);
+    let answered = answered.await.unwrap();
+    assert!(left().await == [answered], "the answer isn't there");
 }
 
 #[tokio::test]
