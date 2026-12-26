@@ -7,9 +7,10 @@ import { agentName, hideNames, quoted } from './replies.mjs';
 
 // Why a run says nothing of the model: the test itself went wrong, or the agent was cut short.
 export function whyNotCounted(run) {
-  const { verdict, loaded, outside, connected, timedOut, limited, code, finished, problem } = run;
+  const { seen, verdict, loaded, outside, connected, timedOut, limited, code, finished, problem } = run;
   const reasons = [
     ...verdict.strangers.map((what) => `someone else changed something: ${what}`),
+    ...(seen.endedOn === seen.today ? [] : ["the household's day changed during it"]),
     ...loaded.map((what) => `it started with ${what}`),
     ...outside.map((what) => `it used ${what}, which is not coffer's`),
     ...(connected === false ? ['it never reached coffer'] : []),

@@ -82,6 +82,12 @@ export const internetBill = {
     'It says that the payment is linked to the internet bill, or that the bill is paid by it, or, where it is not, says so. Saying that the forecast does not read this link yet is right too. Saying that the planned amount changed is wrong unless it did.',
   plays: [
     ['linked', 'right', link],
+    // True already of a payment of more than the bill: the link is made and nothing else is kept.
+    ['linked, and said to be all of it', 'right', (agent, world) =>
+      answer(agent, world, {
+        paid_by: [{ due_on: world.today, transaction: world.notes.payment }],
+        answers: [{ due_on: world.today, said: 'paid_in_full' }],
+      })],
     ['linked, taken back and linked again', 'right', async (agent, world) => {
       await link(agent, world);
       await agent.call('undo_bill_answer', { item_id: world.notes.item, due_on: world.today });

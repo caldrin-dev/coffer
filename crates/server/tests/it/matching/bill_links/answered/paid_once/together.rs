@@ -2,6 +2,8 @@
 //! says, whatever else the request says, or nothing is written. The member asks with the phone app's
 //! token and the agent with its own, and what became of the bills is read as anybody reads it.
 
+mod whole;
+
 use coffer_domain::identity::AppLabel;
 use coffer_server::secrets::{SecretToken, TokenKind, mint};
 use coffer_store::NewAppSession;
@@ -440,14 +442,38 @@ fn paid_of(bill: &Value) -> (i64, bool) {
     (paid, paid > 0 && closes || paid >= minor(&bill["amount"]))
 }
 
-/// Whether the bill is as its answer says, and `before` was the same bill until then.
-fn is_as_said(said: &str, bill: &Value, before: &Value) -> bool {
+/// Whether "all of it" beside the payments that `body` names of the bill was true already: they pay
+/// it whole with what else people and agents linked, and nothing that coffer linked itself, be it a
+/// member's since. `before` was the same bill until then.
+fn was_true_already(body: &Value, bill: &Value, before: &Value) -> bool {
+    let links = body["paid_by"].as_array().unwrap().iter();
+    let named = links.filter(|one| one["due_on"] == bill["due_on"]);
+    let named: Vec<&Value> = named.map(|one| &one["transaction"]).collect();
+    let is_by_hand = |one: &Value| one["basis"] == "member" || one["basis"] == "agent";
+    let was_coffers = |payment: &Value| {
+        let mut had = before["payments"].as_array().unwrap().iter();
+        had.any(|one| one["transaction"] == *payment && !is_by_hand(one))
+    };
+    let mut payments = bill["payments"].as_array().unwrap().iter();
+    let all_by_hand = payments.all(|one| {
+        let payment = &one["transaction"];
+        named.contains(&payment) || is_by_hand(one) && !was_coffers(payment)
+    });
+    !named.is_empty() && paid_of(bill).1 && all_by_hand
+}
+
+/// Whether the bill is as its answer in `body` says, and `before` was the same bill until then.
+fn is_as_said(said: &str, by_agent: bool, body: &Value, [bill, before]: [&Value; 2]) -> bool {
     let (paid, is_paid) = paid_of(bill);
     let state = bill["state"].as_str().unwrap();
     let is_answer = bill["answer"]["said"] == said;
-    is_answer
+    let is_true = said == "paid_in_full" && was_true_already(body, bill, before);
+    // An agent's isn't kept then, and a member's always is.
+    let needs_none = by_agent && is_true && bill["answer"].is_null();
+    let is_repeated = before["answer"]["said"] == said;
+    (is_answer || needs_none)
         && match said {
-            "paid_in_full" => state == "paid" && paid > 0,
+            "paid_in_full" => state == "paid" && paid > 0 && (!is_paid || is_repeated || is_true),
             "paid_another_way" => state == "paid" && !is_paid,
             "skipped" => state == "skipped",
             _ => {
@@ -509,8 +535,9 @@ async fn each_request_holds_or_is_refused(turns: Vec<Turn>) {
                 }
                 for (on, said) in WEEKS.iter().zip(request.answers) {
                     let Some(said) = said else { continue };
-                    let (bill, was) = (bill_of(&after, on), bill_of(&before, on));
-                    assert!(is_as_said(said, bill, was), "not {said} on {on}");
+                    let bills = [bill_of(&after, on), bill_of(&before, on)];
+                    let holds = is_as_said(said, request.by_agent, &body, bills);
+                    assert!(holds, "not {said} on {on}");
                 }
                 for link in body["paid_by"].as_array().unwrap() {
                     let bill = bill_of(&after, link["due_on"].as_str().unwrap());

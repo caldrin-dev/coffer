@@ -71,7 +71,7 @@ async fn a_token_that_cant_see_an_account_learns_nothing_of_what_pays() {
     assert!(plans.all(|one| one.1 == 200), "one account shows the plan");
 
     let by_hidden = json!({"account": hidden});
-    for paid_from in [by_hidden, other("Hidden card"), Value::Null] {
+    for paid_from in [by_hidden, other("Hidden card, 4417"), Value::Null] {
         let said = json!({"autopay": true, "paid_from": paid_from, "from": THIS_MONTH});
         rent.alice_tells(how(said)).await;
         for (before, token) in &tokens {
@@ -114,6 +114,40 @@ async fn a_token_that_reads_all_is_told_and_says_nothing() {
         let sent = rent.world.send(Method::PUT, &uri, token, Some(&body));
         assert_eq!(sent.await.0, status);
     }
+}
+
+/// A text that is the name of an open account is that account, unseen: whoever sends it, an agent or
+/// a member, is told to send the account, and hears neither the text nor a name. A card that only
+/// shares the name has its last digits in the text, and the name of a closed account is free.
+#[tokio::test]
+async fn the_name_of_an_open_account_is_no_text() {
+    let rent = Rent::weekly().await;
+    let green = rent.world.funded("Grüne Card", 0).await;
+    let phone = json!({"paid_from": other("Grüne Card, 4417"), "from": THIS_MONTH});
+    assert_eq!(rent.agent_tells(how(phone)).await.0, 200);
+    let before = rent.everything().await;
+    for label in ["Grüne Card", "  grüne card ", "GRÜNE CARD"] {
+        let said = how(json!({"autopay": true, "paid_from": other(label)}));
+
+        let (status, problem) = rent.agent_tells(said.clone()).await;
+
+        assert_eq!(status, 422);
+        assert_eq!(problem["code"], "invalid");
+        let detail = problem["detail"].as_str().unwrap();
+        for word in ["`account`", "`id`", "last digits"] {
+            assert!(detail.contains(word), "{word}");
+        }
+        assert!(!detail.to_lowercase().contains("grüne"), "it says a name");
+        let hers = rent.says(&rent.world.alice, said).await;
+        assert!(hers.is_err(), "a member's too");
+        assert!(rent.everything().await == before, "it wrote");
+    }
+
+    let uri = format!("/api/v1/accounts/{green}");
+    let closed = json!({"closed": true});
+    rent.world.admin_send(Method::PATCH, &uri, &closed).await;
+    let said = how(json!({"paid_from": other("Grüne Card"), "from": THIS_MONTH}));
+    assert_eq!(rent.agent_tells(said).await.0, 200, "closed");
 }
 
 /// Of 200 words an agent adds no more, and still changes one, repeats one and is told so. A member

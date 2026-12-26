@@ -284,8 +284,8 @@ impl Ledger {
         let mut before = None;
         // Which payments may be a bill's own rests on every bill, so they are worked out again. For
         // any other answer the writer goes by the bill as this request found it.
-        let mut said = new.iter().map(|one| one.said);
-        if said.any(|said| said == BillSaid::PaidAnotherWay) && !writer.written.is_empty() {
+        let mut said = new.iter();
+        if said.any(|one| writer.rests_on_payments(one)) && !writer.written.is_empty() {
             let (first, now) = stored.again(writer.tx, month).await?;
             before = Some(first);
             stored = now;

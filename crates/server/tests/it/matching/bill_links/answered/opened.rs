@@ -3,6 +3,7 @@
 //! link rests on, the bill she closed stays closed. The same writes open a bill that only an agent
 //! closed, so each of them is a way to open one.
 
+mod her_own;
 mod taken_up;
 
 use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};

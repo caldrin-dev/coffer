@@ -21,6 +21,13 @@ pub(super) fn is_closed_by_payments(bill: &Bill, said: Option<BillSaid>) -> bool
     bill.is_closed_by_payments(said)
 }
 
+/// Whether what somebody linked to `bill` pays it whole, with nobody's word and none of coffer's own
+/// links. That it was all of the bill is then true already, and needs no answer to stand.
+pub(super) fn is_paid_by_hand(bill: &Bill) -> bool {
+    let mut links = bill.payments.iter();
+    links.all(|link| link.basis.weight() > Weight::Coffer) && is_closed_by_payments(bill, None)
+}
+
 /// Refuses an agent what closes a bill of `item` by a lower amount alone: payments that were a part
 /// of what it cost `before` are all of what it costs `now`, and nobody said that they were all.
 /// It is on no list of what agents closed, so nobody would hear of the rest. A bill of which nothing
@@ -65,6 +72,9 @@ pub(super) struct Outcome<'a> {
     pub(super) were_paid: BTreeSet<Date>,
     /// Those of which it was said before that a part was all of it.
     pub(super) were_whole: BTreeSet<Date>,
+    /// Those that the request says a part was all of, beside payments that [paid them whole by
+    /// hand](is_paid_by_hand) before a member made any link of coffer's theirs.
+    pub(super) whole_by_hand: BTreeSet<Date>,
     /// What it says that each payment paid.
     pub(super) made: BTreeMap<BillId, BTreeMap<TransactionId, SaidPaid>>,
 }
@@ -105,6 +115,8 @@ impl Outcome<'_> {
             BillSaid::PaidInFull if bill.payments.is_empty() => return Err(nothing_paid(on)),
             // Said before, it was so until the rest was paid too.
             BillSaid::PaidInFull if self.were_whole.contains(&on) => is_so == BillState::Paid,
+            // The payments it is said beside made it true already.
+            BillSaid::PaidInFull if self.whole_by_hand.contains(&on) => is_so == BillState::Paid,
             _ if is_paid => return Err(paid_already(on)),
             BillSaid::PaidInFull | BillSaid::PaidAnotherWay => is_so == BillState::Paid,
             BillSaid::Skipped => is_so == BillState::Skipped,

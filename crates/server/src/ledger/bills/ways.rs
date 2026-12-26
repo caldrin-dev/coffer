@@ -177,6 +177,14 @@ impl Ways {
         account.is_some_and(|account| account.closed_at.is_none())
     }
 
+    /// Whether `text` is the name of an open account, but for case and the spaces around it.
+    pub(in crate::ledger) fn is_name_of_open(&self, text: &str) -> bool {
+        let text = text.trim().to_lowercase();
+        let accounts = self.accounts.values();
+        let mut open = accounts.filter(|one| one.closed_at.is_none());
+        open.any(|one| one.name.as_str().trim().to_lowercase() == text)
+    }
+
     pub(super) fn has_account(&self, account: AccountId) -> bool {
         self.accounts.contains_key(&account)
     }
