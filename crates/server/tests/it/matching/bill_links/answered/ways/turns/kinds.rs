@@ -5,6 +5,8 @@ use super::*;
 
 /// The kind of turn that says what paid a bill was all of it.
 pub(super) const ALL_OF_IT: usize = 3;
+/// The kind that has a rent of every month end after its bill of November.
+pub(super) const ENDS_IN_NOVEMBER: usize = 17;
 /// The kinds that pause the item and take it up again.
 pub(super) const PAUSES: usize = 18;
 pub(super) const RESUMES: usize = 19;
@@ -66,7 +68,7 @@ impl Move {
             14 => costs(400, "USD", "next_month"),
             15 => json!({"schedule": monthly("2026-11-08")}),
             16 => json!({"schedule": monthly(NOVEMBER)}),
-            17 => json!({"schedule": ends}),
+            ENDS_IN_NOVEMBER => json!({"schedule": ends}),
             PAUSES => json!({"active": false}),
             RESUMES => json!({"active": true}),
             20 => json!({"schedule": weekly(NOVEMBER)}),
