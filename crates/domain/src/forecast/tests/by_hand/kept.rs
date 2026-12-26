@@ -12,7 +12,7 @@ use super::{Answers, BY_HAND, DEC_10, NOV_10, bill, id, planning, rent};
 use crate::bills::{Bill, BillItem, Bills, BillsInput, ClosedBy, DueDate};
 use crate::forecast::{
     Buckets, BucketsInput, Caution, CoverInput, ForecastInput, ForecastStatus, ItemInput,
-    MonthsInput, RefundsUndo, SpentTransaction, compute_buckets, record_months,
+    LookEntry, MonthsInput, RefundsUndo, SpentTransaction, compute_buckets, record_months,
 };
 use crate::ids::{AccountId, CategoryId, CoverId};
 use crate::money::Money;
@@ -163,7 +163,8 @@ fn a_cover_reaches_the_bill_of_its_own_currency() {
             in_euros(bill(&cleaner, date(2026, 11, 9), 80, &[80], paid)),
         ]
     };
-    let euros = [eur(400), eur(80), eur(320), eur(0)];
+    // Four of November's five Mondays are in euros: the 2nd is the dollar bill's.
+    let euros = [eur(320), eur(80), eur(240), eur(0)];
     let input = in_two_currencies(&[&cleaner, &fun]);
 
     let uncovered = Answers::of(&input, bills());
@@ -211,6 +212,35 @@ fn a_cover_reaches_the_bill_of_its_own_currency() {
         unused: usd(20),
     };
     assert_eq!(of_covers, [&said]);
+}
+
+/// The cleaner went 5 dollars over and 10 euros over, and the dollars run short. Fun has euros left,
+/// which may cover the 10 euros and never the 5 dollars.
+#[test]
+fn an_overspend_in_dollars_is_offered_no_euros() {
+    let cleaner = cleaner();
+    let fun = monthly("Fun", eur(500), date(2026, 1, 1), CategoryId::new());
+    let fun = budget(fun);
+    let repair = one_off("Repair", usd(100), date(2026, 11, 20), CategoryId::new());
+    let mut input = in_two_currencies(&[&cleaner, &fun, &repair]);
+    input.accounts[0] = cash("Checking", usd(0));
+    let paid = Some(ClosedBy::FullPayment);
+    let bills = vec![
+        bill(&cleaner, date(2026, 11, 2), 100, &[105], paid),
+        in_euros(bill(&cleaner, date(2026, 11, 9), 80, &[90], paid)),
+    ];
+    let answers = Answers::of(&input, bills);
+
+    let over: Vec<_> = rows(&answers, "Cleaner").iter().map(|row| row[3]).collect();
+    assert_eq!(over, [eur(10), usd(5)]);
+    let entries = answers.look.entries.iter();
+    let asked: Vec<_> = entries
+        .filter_map(|entry| match entry {
+            LookEntry::NeedsASource { rest, sources, .. } => Some((*rest, sources.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [(usd(5), 0)]);
 }
 
 /// A one-off that somebody settled in dollars overlaps no goal, though it is planned in euros now.

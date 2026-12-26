@@ -457,6 +457,8 @@ fn sources(
     lenders
         .chain(goals)
         .chain([fund])
+        // `to` may have a bucket in another currency too, which isn't the one that asks.
+        .filter(|(_, _, available, _)| available.currency == asked.rest.currency)
         .filter_map(|(from, name, available, goal_catches_up_by)| {
             let most = match from {
                 CoverSource::EmergencyFund => asked.rest,
