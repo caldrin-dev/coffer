@@ -360,6 +360,14 @@ impl Household {
         let shown = listed.shown(self).await;
         self.open_bills_cost_what_is_planned(&shown).await;
         let bills = shown["bills"].as_array().unwrap();
+        // Whoever says that the rent is paid outside closes its bills as long as they say so (§7). An
+        // answer that what was paid is all of it closes none that no payment pays.
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        let of_item = tx.bill_item_answers(id(&self.rent.item)).await.unwrap();
+        drop(tx);
+        let is_agents = of_item
+            .iter()
+            .any(|one| one.said == BillItemSaid::PaidOutside && one.by.agent.is_some());
         let answers = members_words(self.rent.stored().await).answers;
         let answers = answers.iter().filter_map(|one| {
             let on = one.answer.bill.on;
@@ -367,11 +375,14 @@ impl Household {
                 .iter()
                 .find(|bill| bill["due_on"] == json!(on.to_string()))?;
             let state = bill["state"].as_str().unwrap();
-            let payments = bill["payments"].as_array().unwrap().iter();
+            let payments = bill["payments"].as_array().unwrap();
+            let is_by_payments = one.answer.said == BillSaid::PaidInFull;
+            let is_only_agents = is_by_payments && payments.is_empty() && is_agents;
             let given = Given {
                 said: one.answer.said,
-                is_closed: ["paid", "skipped"].contains(&state),
+                is_closed: ["paid", "skipped"].contains(&state) && !is_only_agents,
                 payments: payments
+                    .iter()
                     .map(|paid| json!([paid["transaction"], paid["minor_units"]]).to_string())
                     .collect(),
             };
@@ -720,6 +731,33 @@ async fn an_answer_never_stands_for_the_bill_that_comes_to_its_day() {
         turn(begins_a_week_later, 0, true),
     ];
     members_words_stand(true, false, turns).await;
+}
+
+/// Alice says that what paid the rent was all of it, and leaves the account out, so nothing that
+/// counts pays it. An agent says that it is paid outside, before or after that, and takes it back:
+/// the bill may open again, as only the agent had closed it.
+#[tokio::test]
+async fn a_bill_held_closed_by_an_agents_paid_outside_opens_as_it_goes() {
+    // Of the first bill, from its own day on.
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 2,
+        by_agent,
+    };
+    let of_each = [
+        turn(PAID_OUTSIDE, true),
+        turn(LEAVES_THE_ACCOUNT_OUT, false),
+    ];
+    for is_said_first in [true, false] {
+        let mut turns = of_each.to_vec();
+        if !is_said_first {
+            turns.reverse();
+        }
+        turns.insert(0, turn(ALL_OF_IT, false));
+        turns.push(turn(SEEN_AGAIN, true));
+        members_words_stand(false, true, turns).await;
+    }
 }
 
 /// How many cases each test below draws: few, as each takes long, or what `PROPTEST_CASES` asks for.
