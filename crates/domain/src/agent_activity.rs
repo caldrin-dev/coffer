@@ -48,7 +48,7 @@ pub enum Counted {
     /// One change, or none when its changes have this field, which says that it only goes with
     /// another change.
     OneWithout(ActivityKind, &'static str),
-    /// One change for each bill that its changes name: see [`bills_named`].
+    /// One change for each bill that its changes name, or one when they name none.
     EachBill,
     /// None: another entry of the same change counts, or it changed nothing of the household's.
     Not,
