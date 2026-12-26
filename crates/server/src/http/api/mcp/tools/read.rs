@@ -187,10 +187,10 @@ pub(super) const ROWS: &[Row] = &[
         lead: "What nobody has reviewed, newest first: `list_transactions`, with its filters and \
                short answer. File it with `review_transactions`, and leave what you aren't sure \
                of for a member. \
-               For more, send `next` as `after`, and end a pass by reading the first page again, \
-               since a sync can move a transaction between pages.\n\n\
-               Before you file one, check `categorized_by`, with `view` `full` or in \
-               `get_transaction`: empty `splits` may be a category a person cleared, and a \
+               For more, send `next` as `after`, and end by reading the first page again, since a \
+               sync can move a transaction between pages.\n\n\
+               Before you file one, check `categorized_by` (`view` `full` or `get_transaction`): \
+               empty `splits` may be a category a person cleared, and a \
                category there a person's choice or a rule's guess. Ask before you change what a \
                person chose or cleared.\n\n\
                A `possible_duplicate` may be the same purchase as its `duplicate_candidates`: \
@@ -508,14 +508,13 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getSpending",
         needs: Needs::ReadEvery(AccountLevel::Transactions),
         lead: "Where the money went, with income beside it, by category, group, payee or \
-               assignee. `from` and `to` are required and both included, unlike in \
-               `list_transactions`: October is 2026-10-01 to 2026-10-31. `monthly` makes a long \
-               answer: ask for it with a small `limit` or a short period. Give each currency on \
-               its own, never added together.\n\n\
+               assignee. `from` and `to` are both included, unlike in `list_transactions`: October is 2026-10-01 to 2026-10-31. `monthly` makes a long \
+               answer: send a small `limit` or a short period. Give each currency on its own, \
+               never added.\n\n\
                What surprises: `uncategorized` outflows are in no line: say how much. \
                `uncategorized_inflows` are deposits nobody has filed: unless 0, never say there \
                was no income, nor give `income` as all of it. Pending transactions and `transfer` \
-               categories are only in `list_transactions`. A possible duplicate counts, by the \
+               categories are excluded: see `list_transactions`. A possible duplicate counts, by the \
                amount in `possible_duplicate`. `cautions` name a transfer to check, whose money \
                may be missing here, and `partial_months` a month not over or partly covered: say \
                so.",
@@ -626,8 +625,8 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "The bank connections and how their syncs stand, whose ids `request_sync` and \
                `list_sync_runs` take. `last_error` is `null` for a token limited to some \
-               accounts: go by `status`. No tool connects a bank, or joins a bank's account to \
-               one of coffer's: ask a member to, on the Connections page.",
+               accounts: go by `status`. No tool connects a bank, or joins its account to one \
+               of coffer's: ask a member to, on the Connections page.",
         input: as_operation,
         call: |call| {
             Box::pin(async move {
