@@ -15,39 +15,39 @@ use std::path::Path;
 const SERVER: &str = "src";
 const STORE: &str = "../store/src";
 
-/// How often each source file under `sources` calls `needle`, the testkit and `tests.rs`
-/// files left out.
-pub(crate) fn calls_of(sources: &str, needle: &str) -> Vec<(String, usize)> {
-    fn walk(dir: &Path, root: &Path, needle: &str, found: &mut Vec<(String, usize)>) {
+/// Each source file under `sources` with its text, in the order of their names, the testkit and
+/// `tests.rs` files left out.
+pub(crate) fn sources_of(sources: &str) -> Vec<(String, String)> {
+    fn walk(dir: &Path, root: &Path, found: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 if !path.ends_with("testkit") {
-                    walk(&path, root, needle, found);
+                    walk(&path, root, found);
                 }
-                continue;
-            }
-            if path.ends_with("tests.rs") {
-                continue;
-            }
-            let source = std::fs::read_to_string(&path).unwrap();
-            // Calls broken over lines are found too.
-            let count = source
-                .split_whitespace()
-                .collect::<String>()
-                .matches(needle)
-                .count();
-            if count > 0 {
+            } else if !path.ends_with("tests.rs") {
                 let name = path.strip_prefix(root).unwrap().display().to_string();
-                found.push((name, count));
+                found.push((name, std::fs::read_to_string(&path).unwrap()));
             }
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(sources);
     let mut found = Vec::new();
-    walk(&root, &root, needle, &mut found);
+    walk(&root, &root, &mut found);
     found.sort();
     found
+}
+
+/// How often each source file under `sources` calls `needle`, those left out that
+/// [`sources_of`] leaves out.
+pub(crate) fn calls_of(sources: &str, needle: &str) -> Vec<(String, usize)> {
+    let files = sources_of(sources).into_iter();
+    let counted = files.map(|(name, source)| {
+        // Calls broken over lines are found too.
+        let whole: String = source.split_whitespace().collect();
+        (name, whole.matches(needle).count())
+    });
+    counted.filter(|(_, count)| *count > 0).collect()
 }
 
 fn known(files: &[(&str, usize)]) -> Vec<(String, usize)> {

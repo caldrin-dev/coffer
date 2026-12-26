@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use coffer_domain::agent_activity::named;
 use coffer_server::testkit::SoftAuthenticator;
 use coffer_server::testkit::phone::app_code;
 use jiff::SignedDuration;
@@ -151,6 +152,25 @@ async fn every_write_moves_the_state() {
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
+
+    // Every operation was just done by an agent, so these are the entries agents can cause.
+    let mut uri = "/api/v1/audit?limit=200".to_owned();
+    let mut unnamed = BTreeSet::new();
+    loop {
+        let page = ask(&world, Method::GET, &uri, full, &[], None).await.json();
+        for entry in page["items"].as_array().unwrap() {
+            let action = entry["action"].as_str().unwrap();
+            if entry["actor"]["agent"].is_string() && named(action).is_none() {
+                unnamed.insert(action.to_owned());
+            }
+        }
+        let Some(next) = page["next"].as_str() else {
+            break;
+        };
+        uri = format!("/api/v1/audit?limit=200&after={next}");
+    }
+    let none = BTreeSet::new();
+    assert_eq!(unnamed, none, "say what each counts as in agent_activity");
 }
 
 /// Where each `GET` of the document is asked, on what the household holds.
@@ -212,6 +232,7 @@ async fn reads(world: &World, full: &str) -> Vec<(String, String)> {
             uri = uri.replace(name, &id);
         }
         let asked = match operation {
+            "getAgentActivity" => format!("{uri}?from={month}&to={day}"),
             "getFxRates" => format!("{uri}?currency=USD&from={month}&to={day}"),
             "getPlanVsActual" => format!("{uri}?from={}", &month[..7]),
             "getSpending" => format!("{uri}?from={year}&to={day}"),

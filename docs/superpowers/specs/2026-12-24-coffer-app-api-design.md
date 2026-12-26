@@ -446,6 +446,11 @@ separate investments product, or entry by hand, and a design of their own.
 agent and kind of change: purchases filed, bills settled, transfers linked. coffer counts, so an agent can't overstate
 its work. It needs the audit log's own access.
 
+As built: at most 92 days of the household's, in the zone it has now. One table, `coffer_domain::agent_activity`, says
+what each of the log's actions counts as, and tests fail for one it doesn't name. A batch counts each thing it changed,
+and an answer each bill it names. What goes with a change (the other side of a merge, a question it settles) counts
+nothing, nor does what coffer or a person did.
+
 **The weekly report is new.** `createAgentReport`: the period, up to 600 characters of plain text and up to 5 findings
 of 200. `listAgentReports` reads them.
 

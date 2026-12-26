@@ -3,6 +3,7 @@
 //! document describes exactly what is routed.
 
 mod accounts;
+mod agent_activity;
 mod app_sessions;
 mod audit;
 mod bill_answers;
@@ -83,13 +84,18 @@ fn with_net_worth(router: ApiRouter) -> ApiRouter {
         .op(Class::Report, routes!(reports::net_worth_change))
 }
 
+/// `router` with what the agents did.
+fn with_agents(router: ApiRouter) -> ApiRouter {
+    router.op(Class::Report, routes!(agent_activity::get))
+}
+
 /// Every API operation, routed and documented.
 fn routes() -> ApiRouter {
     use Class::{Long, Open, Read, Report, ReportingWrite, Write};
     // Asks a provider and changes a connection, so it takes one of the provider's places.
     let provider = Class::Provider(Place::Taken);
 
-    with_net_worth(ApiRouter::new())
+    with_agents(with_net_worth(ApiRouter::new()))
         .op(Class::HeldRead, routes!(changes::get))
         .op(Open, routes!(app_sessions::create))
         .op_untagged(Read, routes!(app_sessions::get))

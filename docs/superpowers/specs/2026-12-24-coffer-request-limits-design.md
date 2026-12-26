@@ -191,7 +191,7 @@ A **GET is Read and anything else Write**, but for these:
 
 | Class | API operations | Pages |
 |---|---|---|
-| Report | `getBuckets`, `getCashProjection`, `getComing`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `listBillNames` (it counts the words of a year's payments), `listBills` (it compares the open bills with the payments since), `listBuyers` (it groups every purchase that names a buyer), `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
+| Report | `getAgentActivity` (it counts the audit log's entries of up to 92 days), `getBuckets`, `getCashProjection`, `getComing`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `listBillNames` (it counts the words of a year's payments), `listBills` (it compares the open bills with the payments since), `listBuyers` (it groups every purchase that names a buyer), `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
 | Write with a report | `createCover`: it works out the month's buckets under the write lock. `answerBills` and `undoBillAnswer`: they work out the bills under it. `setBuyer`: it looks for the name among those of every purchase that names a buyer, under it | none |
 | Long | `applyRule`, `undoRule` | POST `/rules/{id}/apply`, `/rules/{id}/undo` |
 | Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |

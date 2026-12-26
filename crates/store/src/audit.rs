@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use crate::convert::corrupt;
+use crate::convert::{corrupt, int, text};
 use crate::{Page, PageRequest, Store, StoreError, StoreTx};
 
 /// A stored audit record.
@@ -230,7 +230,7 @@ impl Store {
 
 /// The first whole millisecond at or after `bound`. Events are stored in whole milliseconds, so
 /// one is at or after `bound` exactly when it is at or after this, and before it otherwise.
-fn first_millisecond_from(bound: Timestamp) -> i64 {
+pub(crate) fn first_millisecond_from(bound: Timestamp) -> i64 {
     // `as_millisecond` drops what is left over towards 1970, so after 1970 it falls short.
     let whole = bound.as_millisecond();
     match Timestamp::from_millisecond(whole) {
@@ -279,26 +279,26 @@ fn audit_event_from_row(row: &SqliteRow) -> Result<AuditEvent, StoreError> {
         .map_err(StoreError::backend)?;
     let at = Timestamp::from_millisecond(row.try_get("at").map_err(StoreError::from_sqlx)?)
         .map_err(StoreError::backend)?;
-    let action = get("action")?;
-    let json = get("changes_json")?;
-    let changes = match row
-        .try_get::<i64, _>("changes_version")
-        .map_err(StoreError::from_sqlx)?
-    {
-        1 => legacy_changes(&action, &json)?,
-        CHANGES_VERSION => serde_json::from_str(&json).map_err(StoreError::backend)?,
-        _ => return Err(corrupt("unknown audit changes version")),
-    };
     Ok(AuditEvent {
         id: get("id")?.parse().map_err(StoreError::backend)?,
         at,
         actor,
         app_label,
-        action,
+        action: get("action")?,
         entity_type: get("entity_type")?,
         entity_id: get("entity_id")?,
-        changes,
+        changes: stored_changes(row)?,
     })
+}
+
+/// The changes of a row with its `action`, `changes_json` and `changes_version`.
+pub(crate) fn stored_changes(row: &SqliteRow) -> Result<AuditChanges, StoreError> {
+    let json = text(row, "changes_json")?;
+    match int(row, "changes_version")? {
+        1 => legacy_changes(&text(row, "action")?, &json),
+        CHANGES_VERSION => serde_json::from_str(&json).map_err(StoreError::backend),
+        _ => Err(corrupt("unknown audit changes version")),
+    }
 }
 
 /// Reads a version-1 `changes_json`, written before changes were typed.
