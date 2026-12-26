@@ -24114,7 +24114,7 @@
         "properties": {
           "after": {
             "$ref": "#/components/schemas/Money",
-            "description": "What it comes to since. The rest is owed no more, though nobody paid it."
+            "description": "What it came to once the agent had done that. The rest was owed no more, though nobody paid\nit."
           },
           "before": {
             "$ref": "#/components/schemas/Money",
@@ -24122,7 +24122,8 @@
           },
           "due_on": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "The day the bill had before."
           },
           "item": {
             "$ref": "#/components/schemas/PlannedItemId",
@@ -24130,7 +24131,7 @@
           },
           "lowered_by": {
             "$ref": "#/components/schemas/BillSaidBy",
-            "description": "Who did that last."
+            "description": "Who did that."
           },
           "name": {
             "type": "string",

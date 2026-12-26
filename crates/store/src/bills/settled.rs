@@ -144,7 +144,6 @@ impl StoreTx {
             "DELETE FROM bill_answers WHERE item_id = ?1 AND substr(due_on, 1, 7) = ?2 \
              AND said_by_agent NOTNULL",
         ];
-        self.remember_bills(item).await?;
         for statement in BY_AGENTS {
             sqlx::query(statement)
                 .bind(item.to_string())

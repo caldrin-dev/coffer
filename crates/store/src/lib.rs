@@ -89,7 +89,7 @@ pub use bills::{
     BillPaymentScope, BillRecords, BillRefusalRecord, BillsTouched, BriefPayment, ItemBills,
     LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName,
     SaidBy, TakenUpToTry, WhyJudged,
-    lowered::{BillsThen, LoweredBill, ReachedBills},
+    lowered::LoweredBill,
     whole::{OpenedBills, WholeBill},
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};

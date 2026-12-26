@@ -113,7 +113,6 @@ async fn the_bills_beside_200_that_agents_lowered() {
                     agent,
                 },
                 at: world.server.clock.now(),
-                item_said_at: None,
             };
             tx.add_lowered_bill(&entry).await.unwrap();
         }

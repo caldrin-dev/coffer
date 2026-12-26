@@ -17,7 +17,6 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
 
-use super::lowered::ReachedBills;
 use super::naming::{BillMarkRecord, BillMarkState};
 use super::whole::WholeBill;
 use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
@@ -78,20 +77,24 @@ pub trait BillMatcher: Debug + Send + Sync {
         before: &'t [WholeBill],
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
 
-    /// Asked once what `agent` wrote is matched, on `day`, with the bills that the write `reached`:
-    /// writes down each that it left owed for less, or closed, beyond what payments paid
-    /// ([`StoreTx::add_lowered_bill`]).
+    /// Asked once what was written is matched, with what stood `before` the write: writes down each
+    /// bill of `items` that an agent left owed for less, beyond what payments paid
+    /// ([`StoreTx::add_lowered_bill`]), and ends what is written of those it is over for. `asked`
+    /// says whose write it is and when they asked for it, unless it is the server's own. A matcher
+    /// that doesn't know what a bill comes to writes none.
     ///
     /// # Errors
     ///
     /// Backend failures: nothing may then be committed.
     fn note_lowered<'t>(
         &'t self,
-        tx: &'t mut StoreTx,
-        agent: &'t Actor,
-        day: Date,
-        reached: ReachedBills,
-    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
+        _tx: &'t mut StoreTx,
+        _before: &'t mut StoreTx,
+        _items: &'t BTreeSet<PlannedItemId>,
+        _asked: Option<(super::SaidBy, jiff::Timestamp)>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// Which payments to read.

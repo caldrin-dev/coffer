@@ -579,7 +579,7 @@ pub(super) fn dates_as_of(
 }
 
 /// Where a change of plan took the bill of each day.
-pub(super) struct Places {
+struct Places {
     /// `None` for a bill that has no day any more.
     went: BTreeMap<Date, Option<Date>>,
     /// The days that a bill of another day has now, each with the day that one had.
@@ -589,7 +589,7 @@ pub(super) struct Places {
 impl Places {
     /// The first bill of a month is its first afterwards, and a one-off's only one is the other. An
     /// item comes with its dates before the change, and after it.
-    pub(super) fn between(
+    fn between(
         (before, dates_before): (&ItemBills, &[DueDate]),
         (after, dates_after): (&ItemBills, &[DueDate]),
         day: Date,
@@ -611,7 +611,7 @@ impl Places {
         Self { went, taken }
     }
 
-    pub(super) fn of(&self, on: Date) -> Option<Date> {
+    fn of(&self, on: Date) -> Option<Date> {
         self.went.get(&on).copied().flatten()
     }
 

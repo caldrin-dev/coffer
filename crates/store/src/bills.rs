@@ -368,7 +368,6 @@ impl StoreTx {
     /// Backend failures, including a transaction or an item that does not exist, an amount that
     /// isn't above 0, and links of the transaction that would add up to more than it.
     pub async fn put_bill_payment(&mut self, record: &BillPaymentRecord) -> Result<(), StoreError> {
-        self.remember_bills(record.bill.item).await?;
         let person = record.made_by.person();
         sqlx::query(
             "INSERT INTO bill_payments (transaction_id, item_id, due_on, minor_units, basis, \
@@ -414,7 +413,6 @@ impl StoreTx {
         bill: BillId,
         to: Date,
     ) -> Result<(), StoreError> {
-        self.remember_bills(bill.item).await?;
         let result = sqlx::query(
             "UPDATE bill_payments SET due_on = ? \
              WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
@@ -439,7 +437,6 @@ impl StoreTx {
         transaction: TransactionId,
         bill: BillId,
     ) -> Result<(), StoreError> {
-        self.remember_bills(bill.item).await?;
         let result = sqlx::query(
             "DELETE FROM bill_payments WHERE transaction_id = ? AND item_id = ? AND due_on = ?",
         )
@@ -458,7 +455,6 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist.
     pub async fn put_bill_answer(&mut self, record: &BillAnswerRecord) -> Result<(), StoreError> {
-        self.remember_bills(record.answer.bill.item).await?;
         put_answer(&mut self.tx, record, false).await
     }
 
@@ -468,7 +464,6 @@ impl StoreTx {
     ///
     /// `NotFound` if nothing was.
     pub async fn delete_bill_answer(&mut self, bill: BillId) -> Result<(), StoreError> {
-        self.remember_bills(bill.item).await?;
         let result = sqlx::query("DELETE FROM bill_answers WHERE item_id = ? AND due_on = ?")
             .bind(bill.item.to_string())
             .bind(bill.on.to_string())
@@ -601,7 +596,6 @@ impl StoreTx {
     ///
     /// Backend failures, including an item that does not exist and an amount no plan can hold.
     pub async fn put_bill_amount(&mut self, record: &BillAmountRecord) -> Result<(), StoreError> {
-        self.remember_bills(record.bill.item).await?;
         sqlx::query(
             "INSERT INTO bill_amounts (item_id, due_on, amount_minor, currency) \
              VALUES (?, ?, ?, ?) \
@@ -624,7 +618,6 @@ impl StoreTx {
     ///
     /// `NotFound` if no amount is kept of it.
     pub async fn delete_bill_amount(&mut self, bill: BillId) -> Result<(), StoreError> {
-        self.remember_bills(bill.item).await?;
         let result = sqlx::query("DELETE FROM bill_amounts WHERE item_id = ? AND due_on = ?")
             .bind(bill.item.to_string())
             .bind(bill.on.to_string())

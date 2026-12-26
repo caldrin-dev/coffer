@@ -188,7 +188,6 @@ impl StoreTx {
         month: CalendarMonth,
         act: BillPauseAct,
     ) -> Result<Option<BillPauseRecord>, StoreError> {
-        self.remember_bills(item).await?;
         let left_open = sqlx::query(
             "UPDATE planned_item_pauses SET resumed_in = paused_in \
              WHERE item_id = ? AND resumed_in IS NULL AND paused_in <> ? RETURNING *",
@@ -219,7 +218,6 @@ impl StoreTx {
         month: CalendarMonth,
         act: Option<BillPauseAct>,
     ) -> Result<Option<BillPauseRecord>, StoreError> {
-        self.remember_bills(item).await?;
         let agent = act.and_then(|act| act.by.agent);
         let row = sqlx::query(
             "UPDATE planned_item_pauses SET resumed_in = ?, resumed_by_member = ?, \

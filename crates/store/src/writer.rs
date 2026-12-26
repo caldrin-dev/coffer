@@ -59,6 +59,7 @@ impl Store {
             // Boxed, as every write's future holds this one.
             Box::pin(tx.note_whole_bills(*actor, self.whole_bills.clone())).await?;
         }
+        tx.asked_by(actor, now);
         Ok(tx)
     }
 

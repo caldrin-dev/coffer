@@ -35,7 +35,7 @@ use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::{Clock, IanaZone};
 use coffer_store::{
     BillMatcher, BillPaymentRecord, BillPaymentScope, BillsTouched, ItemBills, LinkMadeBy,
-    PaymentRow, ReachedBills, Store, StoreError, StoreTx, WholeBill, WhyJudged,
+    PaymentRow, Store, StoreError, StoreTx, WholeBill, WhyJudged,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -108,11 +108,11 @@ impl BillMatcher for Matcher {
     fn note_lowered<'t>(
         &'t self,
         tx: &'t mut StoreTx,
-        agent: &'t Actor,
-        day: Date,
-        reached: ReachedBills,
+        before: &'t mut StoreTx,
+        items: &'t BTreeSet<PlannedItemId>,
+        asked: Option<(coffer_store::SaidBy, Timestamp)>,
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
-        Box::pin(self.write_lowered(tx, agent, day, reached))
+        Box::pin(self.write_lowered(tx, before, items, asked))
     }
 }
 
@@ -379,19 +379,10 @@ impl Household {
             kept: &kept,
             unread: &unread,
         };
-        let as_linked = judged.clone();
         let (stand, mut judged) = self.those_that_stand(judged, &beside);
         for JudgedLink { link, name } in stand {
-            let is_it =
-                |old: &&BillLink| (old.transaction, old.bill) == (link.transaction, link.bill);
-            let old = as_linked.iter().find(is_it).copied();
-            if let Some(old) = old.filter(|old| *old != link) {
-                // The bank corrected its payment, which goes on paying the bill.
-                Self::write(tx, now, vec![old], vec![JudgedLink { link, name }]).await?;
-            } else {
-                tx.judge_link_again(&link, None).await?;
-                tx.rest_link_on_name(&link, name.as_ref()).await?;
-            }
+            tx.judge_link_again(&link, None).await?;
+            tx.rest_link_on_name(&link, name.as_ref()).await?;
             let is_gone = self.is_gone(&link);
             if is_gone { &mut gone } else { &mut kept }.push(link);
         }

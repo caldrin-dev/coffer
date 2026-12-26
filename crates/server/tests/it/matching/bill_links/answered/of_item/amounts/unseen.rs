@@ -3,6 +3,7 @@
 //! 15 November.
 
 mod days;
+mod history;
 
 use super::super::super::reached::{bank, lists};
 use super::*;

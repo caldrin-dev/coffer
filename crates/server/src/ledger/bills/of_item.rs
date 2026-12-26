@@ -14,7 +14,7 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{BillFilter, IsRecent, cut};
+use super::{BillFilter, IsRecent};
 use crate::bills::stored::{PausedByAgent, StoredBills};
 use crate::ledger::bill_names::BillSaidBy;
 
@@ -98,10 +98,8 @@ impl ItemsByAgents {
             shown.extend(pauses);
         }
         shown.sort_by_key(|one| Reverse(one.said_by.at));
-        Self {
-            others: cut(&mut shown, filter.limit()),
-            shown,
-        }
+        // Whoever has the other lists cuts it.
+        Self { others: 0, shown }
     }
 }
 

@@ -25,7 +25,6 @@ use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::time::IanaZone;
 use jiff::civil::Date;
 
-use super::lowered::Reaching;
 use crate::changes::{read_changes, rows_changed};
 use crate::convert::parsed_opt;
 use crate::{Store, StoreError, StoreTx};
@@ -209,7 +208,6 @@ impl StoreTx {
         actor: Actor,
         last: LastKnown,
     ) -> Result<(), StoreError> {
-        self.reaching = Some(Reaching::of(actor));
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
@@ -236,8 +234,6 @@ impl StoreTx {
                 known
             }
         };
-        // Nor did this agent do what was matched so far, or tried out.
-        self.reaching = Some(Reaching::of(actor));
         self.before_agent = Some(BeforeAgent {
             actor,
             zone: changes.timezone,
@@ -305,11 +301,9 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Writes down the bills that an agent's write left owed for less, unseen, and refuses the write
-    /// if it opens a bill a member closed. Asked once nothing more is
+    /// Refuses an agent's write that opens a bill a member closed. Asked once nothing more is
     /// written but the number of changes.
     pub(crate) async fn check_whole_bills(&mut self) -> Result<Option<Unmoved>, StoreError> {
-        self.note_lowered_bills().await?;
         let Some(mut before) = self.before_agent.take() else {
             return Ok(None);
         };

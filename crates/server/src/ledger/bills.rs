@@ -668,8 +668,9 @@ impl<'a> Shown<'a> {
         });
         let mut closed: Vec<_> = of_agents.filter_map(|one| self.closed_by(one)).collect();
         closed.sort_by_key(|one| Reverse(one.said_by.at));
+        // Whoever has the other lists cuts it.
         ClosedByAgents {
-            others: cut(&mut closed, filter.limit()),
+            others: 0,
             shown: closed,
         }
     }
@@ -685,7 +686,8 @@ impl<'a> Shown<'a> {
         let mut places: BTreeSet<BillId> = bills.collect();
         let listed: BTreeSet<PlannedItemId> = places.iter().map(|bill| bill.item).collect();
         let others = self.idle.keys().copied().chain(self.stored.unreadable());
-        let others = others.filter(|item| filter.is_of(*item)).chain(filter.item);
+        let asked = filter.item.filter(|item| self.items.contains_key(item));
+        let others = others.filter(|item| filter.is_of(*item)).chain(asked);
         places.extend(others.filter(|item| !listed.contains(item)).map(place_of));
 
         let left = places.into_iter();
@@ -733,26 +735,31 @@ impl Ledger {
         let zone = self.time.applying(tx.household_zone().await?.as_ref());
         let today = self.time.today_in(&zone);
         let month = month_of(today)?;
-        // By its id alone, as an item that can't be read is answered for too.
-        if let Some(item) = filter.item
-            && !tx.bill_item_ids().await?.rows.contains(&item)
-        {
-            return Err(LedgerError::NotFound);
-        }
-        let stored = StoredBills::read(&mut tx, today, month).await?;
         let is_first = after.is_none();
         let lowered = if is_first {
             tx.lowered_bills(listed_from(today, &zone)?).await?
         } else {
             Vec::new()
         };
+        // By its id alone, as an item that can't be read is answered for too, and one that is gone as
+        // long as something is listed of it.
+        if let Some(item) = filter.item
+            && !tx.bill_item_ids().await?.rows.contains(&item)
+            && !lowered.iter().any(|(_, one)| one.bill.item == item)
+        {
+            return Err(LedgerError::NotFound);
+        }
+        let stored = StoredBills::read(&mut tx, today, month).await?;
         drop(tx);
         let is_recent = is_listed_since(today, zone.clone());
         let mut page = Shown::new(&stored).page(filter, after, &is_recent)?;
         if is_first {
-            page.items_by_agents = ItemsByAgents::of(&stored, &zone, filter, &is_recent);
-            page.lowered_by_agents =
-                LoweredByAgents::of(&lowered, &stored, month, filter, &is_recent);
+            let (closed, said) = (&mut page.closed_by_agents, &mut page.items_by_agents);
+            *said = ItemsByAgents::of(&stored, &zone, filter, &is_recent);
+            let others = (&closed.shown[..], &said.shown[..]);
+            page.lowered_by_agents = LoweredByAgents::of(lowered, &stored, filter, others);
+            closed.others = cut(&mut closed.shown, filter.limit());
+            said.others = cut(&mut said.shown, filter.limit());
         }
         Ok(page)
     }

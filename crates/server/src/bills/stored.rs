@@ -7,7 +7,6 @@ mod lowered;
 mod paused;
 mod whole;
 
-pub(crate) use self::lowered::{LetGoBy, Side};
 pub(crate) use self::paused::PausedByAgent;
 
 use std::collections::{BTreeMap, BTreeSet};

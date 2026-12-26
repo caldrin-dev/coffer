@@ -79,7 +79,7 @@ impl StoreTx {
             writer,
             matcher: Arc::clone(&store.matcher),
             before_agent: None,
-            reaching: None,
+            reaching: Some(crate::bills::lowered::Reaching::default()),
             must_match_bills: false,
             bells: store.bells.clone(),
             changed_before,
@@ -133,6 +133,7 @@ impl StoreTx {
         }
         // Before the count, which so holds the links it makes. Nothing may be written after it.
         self.match_bills().await?;
+        Box::pin(self.note_lowered_bills()).await?;
         let unmoved = Box::pin(self.check_whole_bills()).await?;
         // Without its row nothing would ever say that something changed: the number is then
         // NULL, which the table refuses, and the commit fails.
