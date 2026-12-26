@@ -153,13 +153,24 @@ impl OfItem<'_> {
         let mut month = of_bill.max(self.month);
         let is_paid = is_closed_by_payments(bill, self.said(one.due_on));
         let item = self.billed(month).await?;
+        // What a bank left of the payment is all the bill costs then, as of one of which nothing else
+        // was ever paid. The matching that follows gives it the planned amount, even one that was
+        // planned before.
+        let bill_id = BillId {
+            item: self.item,
+            on: one.due_on,
+        };
+        let forgot = of_bill >= self.month && self.tx.forget_taken_by_banks(bill_id).await?;
+        if forgot {
+            self.written.corrections.push(one.due_on.to_string());
+        }
         // A one-off has one bill, so no other changes with it, and one amount for every month. It
         // keeps that once its own is over, which the change of the plan refuses.
         if item.schedule.item_type() == PlanItemType::OneOff {
             month = self.month;
         } else if month > self.month.next() {
             if item.values_in(month).amount == amount {
-                return Ok(false);
+                return Ok(forgot);
             }
             return Err(LedgerError::Invalid(TOO_FAR));
         }
@@ -172,7 +183,7 @@ impl OfItem<'_> {
             effective_from: Some(EffectiveFrom::Month(month)),
             ..PlannedItemPatch::default()
         });
-        Ok(changed.await?.is_new)
+        Ok(changed.await?.is_new || forgot)
     }
 
     async fn paid_outside(&mut self, asked: &Patch<Date>) -> Result<bool, LedgerError> {
@@ -308,7 +319,8 @@ impl OfItem<'_> {
     /// `day` on, as the plan is now. A change of plan only looks at the months from this one on, and
     /// this one can be about a day long past.
     async fn keep_settled_months(&mut self, day: Date) -> Result<PlanBefore, LedgerError> {
-        let bills = PlanBefore::read(self.tx, self.item, self.today, self.month).await?;
+        let when = (self.today, self.month);
+        let bills = PlanBefore::read(self.tx, self.now, self.item, when).await?;
         let settled = self.tx.settlements_of_item(self.item).await?;
         let months = bills.with_bills_since(day, settled.iter().map(|one| one.month));
         for one in settled.iter().filter(|one| months.contains(&one.month)) {

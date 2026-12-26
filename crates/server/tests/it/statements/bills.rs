@@ -1,6 +1,7 @@
 //! A card statement beside a plan (bill matching design §2 and §7): a line pays a bill in the
-//! import that adds it, a correction does to a link what a bank's correction does, and a merge is
-//! refused or agreed to for the amount it will show.
+//! import that adds it, a corrected line merged into its purchase is another record, for which a
+//! link is judged again where a bank's correction would keep it, and a merge is refused or agreed
+//! to for the amount it will show.
 
 use std::time::{Duration, Instant};
 
@@ -354,14 +355,17 @@ async fn a_banks_correction_does_this_to_a_link() {
 
         assert_eq!(report(corrected).await, paid);
 
+        // The bank says it of the same payment, whose link stays where a merge has it judged again.
+        let left = left.or(Some((1_440, "exact")));
         let left = left.map(|(minor, basis)| (paid, minor, basis));
         assert_eq!(world.links().await, Vec::from_iter(left), "{case}");
     }
 }
 
-/// The same after an import adds the corrected line and a person merges the two.
+/// What a merge does after an import adds the corrected line. The purchase shows another record,
+/// which is no bank's correction, so a link by the amount is judged again.
 #[tokio::test]
-async fn a_statements_correction_does_the_same_once_it_is_merged() {
+async fn a_statements_corrected_line_has_the_link_judged_again_once_it_is_merged() {
     for (case, by, corrected, left) in CORRECTIONS {
         let world = world().await;
         let card = world.card(&[RENT]).await;
@@ -513,6 +517,26 @@ async fn a_line_taken_out_again_is_matched_again() {
     let parted = ledger.unmerge(&world.alice, old, was.unwrap().id, None);
     let parted = parted.await.unwrap().id;
     assert_eq!(world.links().await, [(parted, 1_200, "exact")]);
+}
+
+/// Alice merged a line of 12.00, which pays the bill, into what she had entered for 10.00. As the file
+/// is undone the purchase shows her 10.00 again. No bank corrected it, so it pays the bill no more.
+#[tokio::test]
+async fn an_undone_line_that_gives_back_another_amount_is_no_correction() {
+    let world = world().await;
+    let card = world.card(&[COFFEE]).await;
+    let coffee = world.purchases(card).await[0].id;
+    let entered = world.enter(card, DUE, -1_000).await;
+    let file = world.import(&file(&[RENT]), &Target::Account(card)).await;
+    let held = world.purchases(card).await;
+    let line = held.iter().find(|one| one.id != coffee).unwrap().id;
+    world.merge(entered, line).await;
+    world.paid(entered, By::Amount).await;
+
+    world.undo(file.receipt.id).await;
+
+    assert_eq!(world.one(entered).await.amount_minor, -1_000);
+    assert_eq!(world.links().await, []);
 }
 
 /// How the most bills of a test are named.

@@ -17,6 +17,7 @@ use crate::convert::{corrupt, int, parsed, parsed_opt, text, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+mod corrected;
 mod first;
 mod left_out;
 pub(crate) mod lowered;
@@ -29,6 +30,7 @@ pub(crate) mod settled;
 mod ways;
 pub(crate) mod whole;
 
+pub use corrected::{CorrectedPayment, TakenByBank};
 pub use first::AwaitsFirstMatching;
 pub use left_out::LinkLeftOut;
 pub use matching::{

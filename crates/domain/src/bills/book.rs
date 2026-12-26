@@ -20,6 +20,27 @@ pub(super) fn days_from(on: Date, later: Date) -> i64 {
     on.duration_until(later).as_hours() / 24
 }
 
+/// The order in which the links of a payment take their part of it: the heaviest word first.
+fn by_weight(link: &BillLink) -> impl Ord + use<> {
+    let weight = Reverse(link.basis.weight());
+    (weight, link.bill, link.transaction, link.amount_minor)
+}
+
+/// What each of `links`, all of one payment, takes of it when it is of `paid_minor`: together no more
+/// than that. It says nothing of whether its bill has a date or can be read.
+#[must_use]
+pub fn shares(paid_minor: i64, links: &[BillLink]) -> BTreeMap<BillId, i64> {
+    let mut links: Vec<&BillLink> = links.iter().collect();
+    links.sort_by_key(|link| by_weight(link));
+    let mut rest = paid_minor.max(0);
+    let shares = links.into_iter().map(|link| {
+        let share = link.amount_minor.clamp(0, rest);
+        rest -= share;
+        (link.bill, share)
+    });
+    shares.collect()
+}
+
 /// How a bill was closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Closed {
@@ -199,10 +220,7 @@ impl<'a> Book<'a> {
     /// The links of a payment count for no more than it, the heaviest word first (rule 6).
     fn read_links(&mut self, input: &BillsInput) {
         let mut links = input.links.clone();
-        links.sort_by_key(|link| {
-            let weight = Reverse(link.basis.weight());
-            (weight, link.bill, link.transaction, link.amount_minor)
-        });
+        links.sort_by_key(by_weight);
         for link in links {
             let why = match self.places.get(&link.transaction) {
                 None => Some(WhyNotCounted::NoPayment),

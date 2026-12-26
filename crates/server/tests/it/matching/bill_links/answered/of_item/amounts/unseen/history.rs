@@ -56,7 +56,8 @@ async fn a_payment_that_two_bills_share_hides_nothing() {
     let storage = outflow("Storage", 400, rent.category, &monthly(NOVEMBER));
     let storage = world.item(&storage).await;
     let storage = storage.as_str().unwrap();
-    let paid = rent.pay("2026-11-06", 1_000).await;
+    let payment = rent.pays_at_a_bank("2026-11-06", 1_000, "Purchase").await;
+    let paid = payment.paid;
     let mut body = paid_by(NOVEMBER, paid);
     body["paid_by"][0]["minor_units"] = json!(600);
     assert_eq!(rent.agent_tells(body).await.0, 200);
@@ -66,7 +67,7 @@ async fn a_payment_that_two_bills_share_hides_nothing() {
     let uri = format!("/api/v1/plan-items/{storage}/bills");
     let sent = world.send(Method::PUT, &uri, admin, Some(&body)).await;
     assert_eq!(sent.0, 200, "{}", sent.1);
-    rent.becomes(paid, -600).await;
+    rent.bank_corrects(&payment, 600).await;
     rent.a_second_goes_by();
 
     let page = read(&rent, "/api/v1/bills").await;
@@ -238,6 +239,30 @@ async fn a_change_of_the_zone_lists_nothing() {
         moved.unwrap();
         assert_eq!(rent.lowered().await, november(1_000, 900), "{zone}");
     }
+}
+
+/// By the move west alone the bill comes to 1,000 again. That is nobody's write, so the line stays, and
+/// one that is refused is none either. It ends with the next write that reaches the bill.
+#[tokio::test]
+async fn a_line_ends_with_a_write_and_not_with_one_that_is_refused() {
+    let rent = rent().await;
+    let east = json!({"timezone": "Pacific/Kiritimati"});
+    rent.world.settings(&east).await;
+    rent.alice_tells(answer(DECEMBER, "skipped")).await;
+    let paid = rent.pay("2026-11-16", 900).await;
+    let said = all_of_it(paid_by(NOVEMBER, paid), NOVEMBER);
+    assert_eq!(rent.agent_tells(said).await.0, 200);
+    rent.world.settings(&json!({"timezone": "UTC"})).await;
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 1_000, 1_000]));
+
+    let refused = rent.agent_tells(answer(DECEMBER, "still_owed")).await;
+    assert_eq!(refused.0, 409);
+    assert_eq!(rent.lowered().await, november(1_000, 900));
+
+    rent.agent_plans(1_100).await;
+    assert_eq!(rent.lowered().await, []);
+    rent.world.settings(&east).await;
+    assert_eq!(rent.lowered().await, [], "it ended for good");
 }
 
 /// One agent takes 300 off and another 300 more: each has a line of its own.

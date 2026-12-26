@@ -82,7 +82,7 @@ pub(in crate::ledger) async fn change_in(
         || changes.active.is_some()
         || versions.iter().any(changes_a_bill);
     let before = if changes_bills {
-        Some(PlanBefore::read(tx, id, today, this_month).await?)
+        Some(PlanBefore::read(tx, now, id, (today, this_month)).await?)
     } else {
         None
     };

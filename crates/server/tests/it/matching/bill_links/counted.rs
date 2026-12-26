@@ -22,7 +22,7 @@ impl Rent {
         assert_eq!(self.links().await, []);
     }
 
-    async fn look_again(&self) {
+    pub(super) async fn look_again(&self) {
         coffer_server::bills::look_again(self.store())
             .await
             .unwrap();
@@ -37,7 +37,7 @@ impl Rent {
         .await;
     }
 
-    async fn alter(&self, sql: &'static str) {
+    pub(super) async fn alter(&self, sql: &'static str) {
         self.store()
             .execute_unchecked_for_tests(sql, "")
             .await
