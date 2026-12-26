@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_activity;
+mod agent_reports;
 mod app_sessions;
 mod audit;
 mod bill_answers;
@@ -84,9 +85,12 @@ fn with_net_worth(router: ApiRouter) -> ApiRouter {
         .op(Class::Report, routes!(reports::net_worth_change))
 }
 
-/// `router` with what the agents did.
+/// `router` with what the agents did, and what they say of it.
 fn with_agents(router: ApiRouter) -> ApiRouter {
-    router.op(Class::Report, routes!(agent_activity::get))
+    router
+        .op(Class::Report, routes!(agent_activity::get))
+        .op(Class::Read, routes!(agent_reports::list))
+        .op(Class::Write, routes!(agent_reports::create))
 }
 
 /// Every API operation, routed and documented.

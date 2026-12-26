@@ -45,6 +45,10 @@
 //! | Change the display currency              | `Balances`                    |
 //! | Settle a planned item for a month        | `Write`                       |
 //! | Change or run a rule for every account   | `Write`                       |
+//! | Leave a report, or read a token's own    | `Transactions`                |
+//!
+//! A report may speak of any account but changes none. A token without that access is
+//! answered an empty list of reports, not a refusal, as it is of anyone's but its own.
 //!
 //! The emergency funds are not refused without it: the settings answer with
 //! `emergency_funds: null`.
@@ -353,12 +357,17 @@ pub enum Action {
     ReleaseHeldCursor {
         owner: MemberId,
     },
+    /// Leave the household a report. It is an agent's word, shown as one, so only an agent
+    /// token writes it: never a person, signed in or from the app.
+    WriteAgentReport,
 }
 
 /// Why an action was denied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenyReason {
     SessionRequired,
+    /// What only an agent token does, asked by a person.
+    AgentRequired,
     InsufficientScope {
         needed: Scope,
     },
@@ -418,19 +427,28 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), Denied> {
 }
 
 /// [`authorize`] for a change belonging to `area`. An area opens only
-/// [`Action::WriteHousehold`] and [`Action::ManageConnections`]: any other
+/// [`Action::WriteHousehold`] and [`Action::ManageConnections`], and
+/// [`WriteArea::Reports`] alone opens [`Action::WriteAgentReport`]: any other
 /// action still needs a token holding everything.
 ///
 /// # Errors
 /// As [`authorize`].
 pub fn authorize_change(actor: &Actor, action: Action, area: WriteArea) -> Result<(), Denied> {
-    let opens = matches!(action, Action::WriteHousehold | Action::ManageConnections);
+    let opens = match action {
+        Action::WriteHousehold | Action::ManageConnections => true,
+        Action::WriteAgentReport => area == WriteArea::Reports,
+        _ => false,
+    };
     decide(actor, action, opens.then_some(area))
 }
 
 fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), Denied> {
     let requirement = match action {
         Action::ReadHousehold => Requirement::Scope(Scope::Read),
+        Action::WriteAgentReport if actor.is_person() => {
+            Requirement::Never(DenyReason::AgentRequired)
+        }
+        Action::WriteAgentReport => Requirement::Scope(Scope::Write),
         Action::ManageOwnPreferences | Action::WriteHousehold | Action::ManageConnections => {
             Requirement::Scope(Scope::Write)
         }

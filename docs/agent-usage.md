@@ -104,11 +104,12 @@ A `write` or `admin` token names what it may change: one or more areas, or
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 | `buyers` | Say who bought, and who holds each account | `PUT /api/v1/buyers` and `PUT /api/v1/accounts/{account_id}/holders` |
+| `reports` | Leave reports | `POST /api/v1/agent-reports`. It needs every account at `transactions`, and none at `write`. |
 
-`everything` covers those, saying who bought included, and every other change the token's scope allows:
+`everything` covers those, saying who bought and leaving reports included, and every other change the token's scope allows:
 accounts, bank connections, rules, transactions entered or deleted by hand, deleted planned items, exchange rates,
 emergency funds and household settings. It is chosen alone. **A change that no
-area above names needs `everything`**, even from a token holding all six areas.
+area above names needs `everything`**, even from a token holding all seven areas.
 
 Over MCP, `review` shows `review_transactions`, `merge_transactions`, `unmerge_transaction`,
 `dismiss_duplicate`, `create_transfer_link` and `remove_transfer_link`, `categories` shows `create_category`,
@@ -141,6 +142,7 @@ are:
 | `balances` | "this token isn't allowed to record balances" |
 | `sync` | "this token isn't allowed to ask for a sync" |
 | `buyers` | "this token isn't allowed to say who bought" |
+| `reports` | "this token isn't allowed to leave reports" |
 | `everything` | "this token isn't allowed to do this" |
 
 An account the token can't see answers 404 `not_found` whatever its scope and
@@ -311,6 +313,14 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   `transactions`, `entries` (entered or deleted), `transfers`, `duplicates`, `bills`, `plan`,
   `categories`, `rules`, `balances`, `buyers`, `accounts` or `other`. A batch counts each thing it
   changed. What a person or coffer itself did isn't in it.
+- `POST /api/v1/agent-reports` leaves the household a short report, which its members read in the app as this
+  agent's own words. Send `from` and `to` (days of the household's, both included, at most 92 and not after today),
+  `text` of up to 600 characters and up to 5 `findings` of up to 200 each. Plain text on one line: control and format
+  characters are a 422, line breaks and joined emoji among them. It needs the `reports` area and every account at
+  `transactions`. A token leaves at most 4 in a household day, then gets a 429 `busy` with `Retry-After`. Send an
+  `Idempotency-Key`: a report can't be changed or deleted.
+- `GET /api/v1/agent-reports` lists the token's own reports, newest first, with `limit` and `after` as above. It never
+  shows another agent's, and is empty for a token that doesn't see every account at `transactions`.
 
 ### Accounts
 

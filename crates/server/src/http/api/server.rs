@@ -17,7 +17,7 @@ use crate::http::problem::{CommonProblems, Problem};
 /// until something does (`getChanges` with `since` and `wait`), says why net worth moved,
 /// with what was paid into investments against what they earned (`getNetWorthChange`), lists
 /// each bill, income and one-off to come by date (`getComing`), counts what each agent changed
-/// (`getAgentActivity`), and says what changed since the revision a refused change was decided on (`stale` of a problem).
+/// (`getAgentActivity`), lists the reports they left (`listAgentReports`), and says what changed since the revision a refused change was decided on (`stale` of a problem).
 const LEVEL: u32 = 3;
 
 /// The least level an app has to be written for. It goes up only when something an older app

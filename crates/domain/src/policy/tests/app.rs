@@ -42,7 +42,40 @@ fn expected(actor: &Actor, action: Action) -> Result<(), DenyReason> {
         | Action::ForgetConnection { .. }
         | Action::ReleaseHeldCursor { .. } => Err(DenyReason::SessionRequired),
         Action::AccessAccount { .. } => Err(DenyReason::AccountHidden),
+        // An agent's word, so no person's, by whatever way.
+        Action::WriteAgentReport => Err(DenyReason::AgentRequired),
     }
+}
+
+/// Only an agent leaves a report, with the scope and the one area for it, or everything.
+#[test]
+fn only_an_agent_with_the_area_leaves_a_report() {
+    let action = Action::WriteAgentReport;
+    let by = |actor: &Actor| {
+        let allowed = authorize_change(actor, action, WriteArea::Reports);
+        allowed.map_err(|denied| denied.reason)
+    };
+    for role in [Role::Member, Role::Admin] {
+        for person in [session(role), app(role)] {
+            assert_eq!(by(&person), Err(DenyReason::AgentRequired), "{role:?}");
+        }
+    }
+    let holding = |areas| super::agent_with(Role::Admin, Scope::Write, areas);
+    assert_eq!(by(&holding(TokenAreas::Everything)), Ok(()));
+    let reports = holding(TokenAreas::only([WriteArea::Reports]));
+    assert_eq!(by(&reports), Ok(()));
+    let others = WriteArea::ALL.into_iter();
+    let others = others.filter(|area| *area != WriteArea::Reports);
+    let refused = DenyReason::Area {
+        needed: Some(WriteArea::Reports),
+    };
+    assert_eq!(by(&holding(TokenAreas::only(others))), Err(refused));
+    let needed = Scope::Write;
+    let reader = super::agent_with(Role::Admin, Scope::Read, TokenAreas::NONE);
+    assert_eq!(by(&reader), Err(DenyReason::InsufficientScope { needed }));
+    // Naming another area doesn't open it, even to a token that holds that one too.
+    let both = holding(TokenAreas::only([WriteArea::Reports, WriteArea::Plan]));
+    assert!(authorize_change(&both, action, WriteArea::Plan).is_err());
 }
 
 #[test]
@@ -51,6 +84,7 @@ fn an_app_session_does_what_its_member_may_less_credentials_and_members() {
         let actor = app(role);
         let other = MemberId::new();
         for action in [
+            Action::WriteAgentReport,
             Action::ReadHousehold,
             Action::ManageOwnCredentials,
             Action::ManageMembers,

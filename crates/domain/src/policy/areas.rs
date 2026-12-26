@@ -24,17 +24,21 @@ pub enum WriteArea {
     Sync,
     /// Say which member a bank's name for a buyer is, and whose an account is.
     Buyers,
+    /// Leave the household a report. It changes nothing else, so it needs no account at
+    /// `write`, only every one at `transactions`.
+    Reports,
 }
 
 impl WriteArea {
     /// Every area, in the order they are shown and written.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Review,
         Self::Categories,
         Self::Plan,
         Self::Balances,
         Self::Sync,
         Self::Buyers,
+        Self::Reports,
     ];
 
     #[must_use]
@@ -46,6 +50,7 @@ impl WriteArea {
             Self::Balances => "balances",
             Self::Sync => "sync",
             Self::Buyers => "buyers",
+            Self::Reports => "reports",
         }
     }
 
@@ -57,6 +62,7 @@ impl WriteArea {
             Self::Balances => 1 << 3,
             Self::Sync => 1 << 4,
             Self::Buyers => 1 << 5,
+            Self::Reports => 1 << 6,
         }
     }
 }
@@ -186,7 +192,9 @@ impl FromStr for TokenAreas {
 #[non_exhaustive]
 pub enum AreaError {
     /// A name is no area.
-    #[error("an area must be review, categories, plan, balances, sync, buyers or everything")]
+    #[error(
+        "an area must be review, categories, plan, balances, sync, buyers, reports or everything"
+    )]
     Unknown,
     /// `everything` was given with other areas.
     #[error("everything already includes the other areas; choose it alone or leave it out")]

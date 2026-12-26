@@ -454,6 +454,22 @@ nothing, nor does what coffer or a person did.
 **The weekly report is new.** `createAgentReport`: the period, up to 600 characters of plain text and up to 5 findings
 of 200. `listAgentReports` reads them.
 
+As built:
+
+- **Only an agent's token writes one; a person is refused,** signed in or from the app. A report is an agent's word and
+  is shown as one, so nobody can put words in an agent's mouth. The token needs `write`, the area `reports` and every
+  account at `transactions`, but no account at `write`. No token had the area before; `everything` covers it.
+- The period is at most 92 days and ends today at the latest, the household's today. Limits count characters. Line
+  breaks and joined emoji are refused with the control and format characters.
+- 4 for each token in a household day, counted in the transaction that stores the report. The fifth is a 429 until the
+  household's midnight, with nothing done. The same `Idempotency-Key` answers the same report and counts once.
+- **A token that doesn't see every account at `transactions` lists nothing,** its own earlier reports included, since
+  they may speak of accounts it no longer sees. It gets the empty list of a token that left none, not a refusal, and a
+  cursor is only compared, never looked up: no answer says that there are others.
+- They are kept without an expiry, never changed or deleted. A revoked token's stay, under its name. The audit entry
+  holds the report's id alone, and the counts above leave it out: saying something isn't changing something.
+- A stored report that can't be read is left out of the list and logged by its id.
+
 **A question is new.** `createQuestion`:
 
 - At most 3 open per agent. The question in up to 300 characters, 2 to 4 answers of up to 60, what happens if nobody

@@ -11,6 +11,7 @@
 
 mod access;
 mod agent_activity;
+mod agent_reports;
 mod areas;
 mod bucket_channels;
 mod buyers;
