@@ -9,8 +9,10 @@ use jiff::Timestamp;
 use super::*;
 
 mod corrected;
+mod payments;
 
 use corrected::Corrected;
+use payments::Payments;
 
 /// No turn says anything of a bill after this day.
 const LAST_DAY: &str = "2026-12-31";
@@ -58,8 +60,9 @@ struct Line {
     before: Amount,
     after: Amount,
     at: Timestamp,
-    /// The calendar alone brought its bill back, and the last turn changed nothing that the API shows
-    /// of the item: no answer says whether that write reached the bill, which would end the line.
+    /// The calendar alone brought its bill back, and the last turn changed neither what the API shows of
+    /// the item nor a payment linked to it. Whether its write reached the bill all the same, which
+    /// would end the line, nobody can know from outside. It is asked anew after each turn.
     may_be_over: bool,
 }
 
@@ -399,6 +402,7 @@ pub(super) struct Listed {
     /// The rent and the storage, which shares payments with it.
     items: [PlannedItemId; 2],
     states: [State; 2],
+    payments: Payments,
     /// Every bill as the API shows it after the last turn.
     page: Value,
     lines: Vec<Line>,
@@ -416,10 +420,11 @@ impl Listed {
             agent: agent.agent(),
             this_month: this_month.parse::<Date>().unwrap().first_of_month(),
             items,
+            corrected: Corrected::new(items, &states),
             states,
+            payments: Payments::read(home).await,
             page,
             lines: Vec::new(),
-            corrected: Corrected::default(),
             paused: None,
         }
     }
@@ -437,9 +442,12 @@ impl Listed {
     /// Whether the rent's bill of `on` was paid until banks corrected its payments, so that it goes on
     /// costing what was planned then.
     pub(super) fn is_open_for_a_bank_alone(&self, on: Date) -> bool {
-        let [rent, _] = self.items;
+        let of = BillId {
+            item: self.items[0],
+            on,
+        };
         let bill = self.states[0].bills.get(&on);
-        bill.is_some_and(|bill| self.corrected.was_paid((rent, on), bill, &self.states[0]))
+        bill.is_some_and(|bill| self.corrected.was_paid(of, bill, &self.payments))
     }
 
     /// The rent as the list of bills showed it after the last turn, paused or not.
@@ -455,6 +463,7 @@ impl Listed {
         let at = home.rent.world.server.clock.now();
         let (page, now) = Self::read(home, self.items).await;
         let was = std::mem::replace(&mut self.states, now);
+        let had = std::mem::replace(&mut self.payments, Payments::read(home).await);
         // A member who settles a month speaks of every bill the rent had in it, gone ones too.
         if is_done && !one.by_agent && SETTLES.contains(&one.kind) {
             let (rent, month) = (self.items[0], home.day(one).first_of_month());
@@ -465,9 +474,10 @@ impl Listed {
             // A refused turn wrote nothing, so it ends no line, not even one whose bill the calendar
             // alone had brought back.
             if is_done {
-                self.goes_by(one, item, was, at);
+                self.goes_by(one, item, (was, &had), at);
                 let is = &self.states[usize::from(item != self.items[0])];
-                self.corrected.follows(one, item, (was, is));
+                let payments = (&had, &self.payments);
+                self.corrected.follows(one, item, (was, is), payments);
             }
         }
         self.check(&page);
@@ -480,7 +490,13 @@ impl Listed {
     }
 
     /// Ends the lines of `item` that the turn ends, and adds those that it makes.
-    fn goes_by(&mut self, one: &Move, item: PlannedItemId, was: &State, at: Timestamp) {
+    fn goes_by(
+        &mut self,
+        one: &Move,
+        item: PlannedItemId,
+        (was, had): (&State, &Payments),
+        at: Timestamp,
+    ) {
         // What a bill comes to by the calendar alone is nobody's write: a change of the zone lists
         // nothing, and the bills as they are then are what the next turn is held against.
         if [MOVES_WEST, MOVES_EAST].contains(&one.kind) {
@@ -489,7 +505,9 @@ impl Listed {
         let is_a_members = !one.by_agent && !one.is_a_banks();
         let mut lines = std::mem::take(&mut self.lines);
         let is = self.is(item);
-        let is_touched = !was.is_shown_as(is);
+        let is_touched = !was.is_shown_as(is) || had.is_reached(&self.payments, item);
+        // A bank that says again what it said has nothing written.
+        let is_nothing = !is_touched && one.is_a_banks() && had.are_as(&self.payments);
         let (mut back, mut may_be_back) = (Vec::new(), Vec::new());
         lines.retain_mut(|line| {
             if line.item != item {
@@ -498,7 +516,7 @@ impl Listed {
             let on = in_month(&is.days, line.on).get(line.place).copied();
             let now = on.and_then(|on| is.bills.get(&on));
             let is_back = now.is_some_and(|now| now.comes_to.is_at_least(&line.before));
-            if is_back {
+            if is_back && !is_nothing {
                 let to = if is_touched {
                     &mut back
                 } else {

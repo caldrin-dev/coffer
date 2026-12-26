@@ -1,0 +1,165 @@
+//! The payments and what links them to bills, as stored before and after a turn, and what a bank's turn
+//! has to make of the links: worked out from what it did to the payments, never from the links after it.
+
+use std::cmp::Reverse;
+
+use coffer_store::StoreError;
+
+use super::*;
+
+#[derive(Clone, PartialEq, Eq)]
+struct Payment {
+    minor: i64,
+    /// Whether its bank still reports it, posted. One that only doesn't count for now is there.
+    is_there: bool,
+    /// The banks' records that it holds, with the amount of each. It shows one of them.
+    records: BTreeMap<String, i64>,
+}
+
+impl Payment {
+    fn of(stored: &coffer_store::TransactionRecord) -> Self {
+        let records = stored.sources.iter();
+        let records = records.map(|one| (one.provider_txn_id.clone(), -one.fields.amount_minor));
+        Self {
+            minor: -stored.amount_minor,
+            is_there: !stored.pending && !stored.flags.contains(&TransactionFlag::SourceRemoved),
+            records: records.collect(),
+        }
+    }
+
+    /// Whether the record that it showed is the one it shows `now`, at another amount.
+    fn is_corrected(&self, now: &Self) -> bool {
+        let mut records = self.records.iter();
+        self.is_there
+            && now.is_there
+            && self.minor != now.minor
+            && records.any(|(name, minor)| {
+                *minor == self.minor && now.records.get(name) == Some(&now.minor)
+            })
+    }
+}
+
+pub(super) struct Payments {
+    all: BTreeMap<TransactionId, Payment>,
+    pub(super) links: Vec<BillPaymentRecord>,
+}
+
+/// The heaviest word first.
+fn weight(link: &BillPaymentRecord) -> u8 {
+    match link.made_by {
+        LinkMadeBy::Person(by) if by.agent.is_none() => 2,
+        LinkMadeBy::Person(_) => 1,
+        LinkMadeBy::Name | LinkMadeBy::Exact => 0,
+    }
+}
+
+pub(super) fn is_coffers(link: &BillPaymentRecord) -> bool {
+    weight(link) == 0
+}
+
+impl Payments {
+    pub(super) async fn read(home: &Household) -> Self {
+        let links = home.rent.stored().await.payments;
+        let mut tx = home.rent.world.server.store.begin().await.unwrap();
+        let listed = tx.transactions_fed_by(home.bank.fed).await.unwrap();
+        let mut all: BTreeMap<TransactionId, Payment> = listed
+            .iter()
+            .map(|one| (one.id, Payment::of(one)))
+            .collect();
+        for id in links.iter().map(|one| one.transaction).chain(home.payments) {
+            if all.contains_key(&id) {
+                continue;
+            }
+            match tx.get_transaction(id).await {
+                Ok(stored) => {
+                    all.insert(id, Payment::of(&stored));
+                }
+                // Deleted or merged into another.
+                Err(StoreError::NotFound) => {}
+                Err(error) => panic!("a payment can't be read: {error:?}"),
+            }
+        }
+        Self { all, links }
+    }
+
+    /// Whether a turn left every payment as it was.
+    pub(super) fn are_as(&self, now: &Self) -> bool {
+        self.all == now.all
+    }
+
+    /// Whether the turn after which they are as they are `now` changed one that is linked to `item`.
+    pub(super) fn is_reached(&self, now: &Self, item: PlannedItemId) -> bool {
+        let mut links = self.links.iter().chain(&now.links);
+        links.any(|link| {
+            let of = |payments: &Self| payments.all.get(&link.transaction).cloned();
+            link.bill.item == item && of(self) != of(now)
+        })
+    }
+
+    pub(super) fn of(&self, bill: BillId) -> impl Iterator<Item = &BillPaymentRecord> {
+        self.links.iter().filter(move |link| link.bill == bill)
+    }
+
+    /// What each payment that is there pays of `bill`, whether or not it counts for now: together no
+    /// more of it than it is, the heaviest word first.
+    pub(super) fn paid_of(&self, bill: BillId) -> BTreeMap<TransactionId, i64> {
+        let there = self.of(bill).filter_map(|link| {
+            let payment = self.all.get(&link.transaction)?;
+            payment.is_there.then_some((link.transaction, payment))
+        });
+        let shares = there.map(|(id, payment)| {
+            let of_it = self.links.iter().filter(|link| link.transaction == id);
+            let mut of_it: Vec<_> = of_it.collect();
+            of_it.sort_by_key(|link| (Reverse(weight(link)), link.bill));
+            let before = of_it.iter().take_while(|link| link.bill != bill);
+            let before: i64 = before.map(|link| link.amount_minor).sum();
+            let own = of_it.iter().find(|link| link.bill == bill).unwrap();
+            let rest = (payment.minor - before).max(0);
+            (id, own.amount_minor.min(rest))
+        });
+        shares.collect()
+    }
+
+    /// The payments whose bank only corrected them.
+    pub(super) fn corrected(&self, now: &Self) -> BTreeSet<TransactionId> {
+        let both = self.all.iter().filter_map(|(id, had)| {
+            let has = now.all.get(id)?;
+            had.is_corrected(has).then_some(*id)
+        });
+        both.collect()
+    }
+
+    /// Those that are another payment since, or none: gone, taken back, given back, or showing another
+    /// record at another amount.
+    pub(super) fn others(&self, now: &Self) -> BTreeSet<TransactionId> {
+        let others = self.all.iter().filter(|(id, had)| {
+            let is_same = now.all.get(id).is_some_and(|has| {
+                let is_as_it_was = had.is_there == has.is_there && had.minor == has.minor;
+                is_as_it_was || had.is_corrected(has)
+            });
+            !is_same
+        });
+        others.map(|(id, _)| *id).collect()
+    }
+
+    pub(super) fn gone(&self, now: &Self) -> BTreeSet<TransactionId> {
+        let gone = self.all.keys().filter(|id| !now.all.contains_key(id));
+        gone.copied().collect()
+    }
+
+    /// The links there were, with the payments as they are `now`: coffer's follow those that were
+    /// corrected, and what somebody gave stays.
+    pub(super) fn followed(&self, now: &Self) -> Self {
+        let corrected = self.corrected(now);
+        let mut links = self.links.clone();
+        for link in &mut links {
+            if is_coffers(link) && corrected.contains(&link.transaction) {
+                link.amount_minor = now.all[&link.transaction].minor;
+            }
+        }
+        Self {
+            all: now.all.clone(),
+            links,
+        }
+    }
+}

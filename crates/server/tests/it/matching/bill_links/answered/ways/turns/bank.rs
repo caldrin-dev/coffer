@@ -4,11 +4,11 @@
 use super::super::super::reached::{Bank, fetches, lists, record};
 use super::*;
 
-/// The bank reports a payment of its own, says that it is of 2 cents more, or takes it back.
+/// The bank reports a payment of its own, says that it is of another amount, or takes it back.
 const REPORTS: usize = 40;
 const CORRECTS_ITS_OWN: usize = 41;
 const TAKES_BACK: usize = 42;
-/// It corrects one of the payments of the beginning, by 2 cents up or down.
+/// It corrects one of the payments of the beginning, up or down.
 pub(super) const CORRECTS: usize = 43;
 
 /// The payments of the beginning that are the bank's: the name, day and amount of each.
@@ -38,6 +38,12 @@ impl Move {
     pub(super) fn is_a_banks(&self) -> bool {
         (REPORTS..=CORRECTS).contains(&self.kind)
     }
+
+    /// What a bank that corrects a payment adds to it: a trifle, or enough to matter to a bill that is
+    /// nearly paid.
+    fn more(&self) -> i64 {
+        [2, -2, 100, -100, -2][self.on]
+    }
 }
 
 impl Household {
@@ -50,14 +56,17 @@ impl Household {
         match one.kind {
             REPORTS => fetches(rent, bank, vec![record(&name, on, amount)], &[]).await,
             CORRECTS_ITS_OWN => {
-                fetches(rent, bank, vec![record(&name, on, amount + 2)], &[]).await;
+                let corrected = record(&name, on, amount + one.more());
+                fetches(rent, bank, vec![corrected], &[]).await;
             }
             TAKES_BACK => fetches(rent, bank, Vec::new(), &[&name]).await,
             _ => {
                 // The last of the three is no bank's.
                 let (name, on, _) = OF_THE_BEGINNING[one.payment % 2];
-                let more = [2, -2][one.on % 2];
-                let corrected = record(name, on, self.amount_of(name).await + more);
+                let (had, more) = (self.amount_of(name).await, one.more());
+                // Something is left of it always.
+                let more = if had + more > 0 { more } else { -more };
+                let corrected = record(name, on, had + more);
                 fetches(rent, bank, vec![corrected], &[]).await;
             }
         }
