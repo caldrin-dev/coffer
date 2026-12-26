@@ -920,8 +920,11 @@
   tell a true report from a false one. What stands against it: only a token given that area, or `everything`, writes one,
   and no token had the area before the upgrade that brought it; a report always names its agent and whose it is, and no
   person can write one; it is short plain text, stored and answered as sent, that the app must show as text and never as
-  links or markup; characters that hide words or turn their order are refused; it carries no action, and changes no
-  figure or permission; a token leaves at most 4 a day; and what agents really changed is counted by coffer apart
+  links or markup; characters that hide words or turn their order are refused, as are piles of
+  marks that would draw over other lines (letters of a right-to-left script still turn the order around them, so the app
+  isolates the text's direction and clips each report to its box); it carries no action, and changes no
+  figure or permission; a token leaves at most 4 a day (an `admin` token
+  with `everything` can move the household's zone to begin a new day: accepted, each change is audited); and what agents really changed is counted by coffer apart
   (`getAgentActivity`). It can't be deleted, so a false one stays, with its agent's name on it. No other agent reads it:
   a token lists its own alone, a cursor is never looked up, a token that doesn't see every account at `transactions`
   gets an empty list whatever there is, and the audit log holds a report's id without its words. A token with the audit

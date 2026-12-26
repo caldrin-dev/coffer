@@ -60,6 +60,18 @@ pub fn is_visible(c: char) -> bool {
     ) && !is_blank_looking(c)
 }
 
+/// Whether `text` could take more room than its words. A page draws every space but the
+/// ordinary one as it is, so between two words there may be one of those and no other space.
+/// Marks pile up on their letter: four are more than any writing system in use needs.
+#[must_use]
+pub fn spreads(text: &str) -> bool {
+    text.split(is_visible).any(|between| {
+        let (spaces, marks): (Vec<char>, Vec<char>) =
+            between.chars().partition(|c| c.is_whitespace());
+        marks.len() > 4 || (spaces.len() > 1 && spaces.iter().any(|c| *c != ' '))
+    })
+}
+
 /// Whether `c` is a Unicode format character (general category Cf, as of
 /// Unicode 15.1): invisible, it can hide text or make it read in another order.
 #[must_use]

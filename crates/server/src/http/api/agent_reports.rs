@@ -4,10 +4,12 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{Method, Uri};
 use axum::response::Response;
+use coffer_domain::agent_reports::{MAX_FINDING, MAX_FINDINGS};
 use coffer_domain::plan::strict_date;
 use coffer_store::PageRequest;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
+use utoipa::openapi::schema::{Array, ArrayBuilder, ObjectBuilder, Type};
 use utoipa::{IntoParams, ToSchema};
 
 use super::extract::{TypedJsonBytes, TypedQuery};
@@ -22,23 +24,37 @@ use crate::ledger::agent_reports::{AgentReportInput, AgentReportView};
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewAgentReport {
-    /// The first day it is about, written exactly `YYYY-MM-DD`.
+    /// The first day it is about, written exactly `YYYY-MM-DD`, in the years 1970 to 2200.
     #[serde(deserialize_with = "strict_date::deserialize")]
     #[schema(value_type = String, format = Date)]
     pub from: Date,
-    /// The last day it is about, included, written exactly `YYYY-MM-DD`: at most 92 days with
-    /// `from`, and not after the household's today.
+    /// The last day it is about, included, written exactly `YYYY-MM-DD`: not before `from`, at
+    /// most 92 days with it, and not after the household's today.
     #[serde(deserialize_with = "strict_date::deserialize")]
     #[schema(value_type = String, format = Date)]
     pub to: Date,
-    /// Plain text of 1 to 600 characters, on one line.
+    /// Plain text of 1 to 600 characters on one line, at least one of them visible.
     #[schema(min_length = 1, max_length = 600)]
     pub text: String,
-    /// Up to 5 findings that each stand alone, plain text of 1 to 200 characters on one line. By
-    /// default none.
     #[serde(default)]
-    #[schema(max_items = 5)]
+    #[schema(schema_with = findings)]
     pub findings: Vec<String>,
+}
+
+/// The schema of a report's findings, whose items have a length of their own.
+fn findings() -> Array {
+    let finding = ObjectBuilder::new()
+        .schema_type(Type::String)
+        .min_length(Some(1))
+        .max_length(Some(MAX_FINDING));
+    ArrayBuilder::new()
+        .items(finding)
+        .max_items(Some(MAX_FINDINGS))
+        .description(Some(
+            "Up to 5 findings that each stand alone, plain text of 1 to 200 characters on one \
+             line, at least one of them visible. By default none.",
+        ))
+        .build()
 }
 
 /// Which page of reports.
@@ -104,16 +120,21 @@ pub(super) async fn list(
     description = "Leaves the household a short report on some of its days, which every member \
                    reads as this agent's own words. It changes nothing else, and it stays: no \
                    report is changed or deleted.\n\n\
-                   `text` and `findings` are plain text, counted in Unicode characters. Control \
-                   and format characters are refused with a 422, so line breaks, tabs and emoji \
-                   joined into one, such as a family, are too: put what needs its own line in \
-                   `findings`.\n\n\
+                   `text` and `findings` are plain text, counted in Unicode characters, and each \
+                   needs one that shows. What could hide words is a 422, never taken out: control, \
+                   format, blank, private and unassigned characters, spaces but the ordinary and \
+                   the no-break ones (U+00A0 and U+202F, neither beside another space), variation \
+                   selectors but one U+FE0F right after a visible character, and more than 4 \
+                   combining marks in a row. So line breaks, tabs and emoji joined into one, such \
+                   as a family, are refused: put what needs its own line in `findings`.\n\n\
                    Only an agent's token leaves one, never a person. It needs `write` and the \
                    `reports` area, and with account grants also `all` at `transactions`, but no \
                    account at `write`. A token leaves at most 4 in a day of the household's; the \
-                   next is a 429 until its midnight. With an `Idempotency-Key`, a retry of the \
-                   same request within 24 hours returns the first response instead of leaving \
-                   another.",
+                   next is a 429 until its midnight.\n\n\
+                   With an `Idempotency-Key`, a retry of the same request within 24 hours of a \
+                   report that was left returns that report instead of leaving another. A refusal \
+                   isn't kept: it frees the key, so the same request is judged anew. Another body \
+                   with the key of a report that was left is a 422 `idempotency_key_reuse`.",
     security(("bearer" = [])),
     params(
         ("Idempotency-Key" = Option<String>, Header,

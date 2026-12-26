@@ -124,6 +124,9 @@ impl Store {
     /// A row that can't be read is left out and its id logged. It takes its place in the page all
     /// the same, so a page may hold fewer than `limit`, or none, and still have a `next`.
     ///
+    /// `next` is always an id that `after` can be: a page ends at its last row that has one, and
+    /// only when none of its rows has does it go on to as many again.
+    ///
     /// # Errors
     ///
     /// Backend failures.
@@ -134,6 +137,44 @@ impl Store {
         limit: u32,
     ) -> Result<Page<AgentReportRecord>, StoreError> {
         let limit = PageRequest { after: None, limit }.effective_limit();
+        let mut before = after.map(|id| id.to_string());
+        loop {
+            // One extra row tells whether another page exists.
+            let mut rows = self
+                .agent_report_rows(agent, before.as_deref(), i64::from(limit) + 1)
+                .await?;
+            let more = rows.len() > limit as usize;
+            rows.truncate(limit as usize);
+            let mut items = Vec::with_capacity(rows.len());
+            let mut last = None;
+            for row in &rows {
+                let id = text(row, "id")?;
+                if let Ok(report) = from_row(row) {
+                    items.push(report);
+                } else {
+                    // The error could hold the words, so only the id is logged.
+                    tracing::error!(report = %id, "an agent's report can't be read");
+                }
+                if id.parse::<AgentReportId>().is_ok() {
+                    last = Some(id.clone());
+                }
+                before = Some(id);
+            }
+            if !more || last.is_some() {
+                let next = last.filter(|_| more);
+                return Ok(Page { items, next });
+            }
+        }
+    }
+
+    /// At most `limit` rows of `agent`'s reports, or of everyone's, newest first by id, those
+    /// before the id `before`, whatever it is.
+    async fn agent_report_rows(
+        &self,
+        agent: Option<AgentTokenId>,
+        before: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SqliteRow>, StoreError> {
         let mut query = QueryBuilder::<Sqlite>::new(SELECT);
         query.push(" WHERE 1 = 1");
         if let Some(agent) = agent {
@@ -141,34 +182,13 @@ impl Store {
                 .push(" AND agent_reports.agent_id = ")
                 .push_bind(agent.to_string());
         }
-        if let Some(after) = after {
-            query
-                .push(" AND agent_reports.id < ")
-                .push_bind(after.to_string());
+        if let Some(before) = before {
+            query.push(" AND agent_reports.id < ").push_bind(before);
         }
-        // One extra row tells whether another page exists.
         query
             .push(" ORDER BY agent_reports.id DESC LIMIT ")
-            .push_bind(i64::from(limit) + 1);
-        let mut rows = query
-            .build()
-            .fetch_all(&self.pool)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        let more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let last = rows.last().filter(|_| more);
-        let next = last.map(|row| text(row, "id")).transpose()?;
-        let mut items = Vec::with_capacity(rows.len());
-        for row in &rows {
-            if let Ok(report) = from_row(row) {
-                items.push(report);
-            } else {
-                // The error could hold the words, so only the id is logged.
-                let id = text(row, "id")?;
-                tracing::error!(report = %id, "an agent's report can't be read");
-            }
-        }
-        Ok(Page { items, next })
+            .push_bind(limit);
+        let rows = query.build().fetch_all(&self.pool).await;
+        rows.map_err(StoreError::from_sqlx)
     }
 }

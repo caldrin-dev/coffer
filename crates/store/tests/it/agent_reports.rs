@@ -115,15 +115,60 @@ async fn a_report_that_cant_be_read_hides_no_other() {
         ids.push(id);
     }
     pool.close().await;
-
     for limit in [1, 2, 5] {
-        let (mut read, mut after) = (Vec::new(), None);
-        loop {
-            let page = store.list_agent_reports(None, after, limit).await.unwrap();
-            read.extend(page.items.iter().map(|report| report.id));
-            let Some(next) = page.next else { break };
-            after = Some(next.parse().unwrap());
-        }
-        assert_eq!(read, [ids[3], ids[0]], "pages of {limit}");
+        assert_eq!(listed(&store, limit).await, [ids[3], ids[0]], "{limit}");
+    }
+}
+
+/// Every report, read in pages of `limit` by following each `next`, which must be an id.
+async fn listed(store: &Store, limit: u32) -> Vec<AgentReportId> {
+    let (mut read, mut after) = (Vec::new(), None);
+    loop {
+        let page = store.list_agent_reports(None, after, limit).await.unwrap();
+        assert!(page.items.len() <= limit as usize, "pages of {limit}");
+        read.extend(page.items.iter().map(|report| report.id));
+        let Some(next) = page.next else { return read };
+        after = Some(next.parse().expect("a next that is refused"));
+    }
+}
+
+#[tokio::test]
+async fn a_report_whose_id_isnt_one_ends_no_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let store = Store::open(&path).await.unwrap();
+    let pool = pool_at(&path).await;
+    let tokens = tokens_of(&pool, &[TokenAreas::Everything]).await;
+    // Newest first: three that aren't ids, a report, one that sorts just after it, two reports
+    // and two that aren't ids.
+    let good = [
+        "01900000-0000-7000-8000-0000000000c0",
+        "01900000-0000-7000-8000-0000000000b0",
+        "01900000-0000-7000-8000-0000000000a0",
+    ];
+    let bad = [
+        "z".repeat(36),
+        "y".repeat(36),
+        "x".repeat(36),
+        "01900000-0000-7000-8000-0000000000bz".to_owned(),
+        // Written in capitals, which no id is.
+        "01900000-0000-7000-8000-0000000000A0".to_owned(),
+        "-".repeat(36),
+    ];
+    for id in bad.iter().map(String::as_str).chain(good) {
+        sqlx::query(
+            "INSERT INTO agent_reports (id, agent_id, from_day, to_day, words, findings_json, \
+             created_at) VALUES (?, ?, '2026-10-01', '2026-10-07', 'fine', '[]', 0)",
+        )
+        .bind(id)
+        .bind(tokens[0].to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+    let good = good.map(|id| id.parse::<AgentReportId>().unwrap());
+    for limit in 1..=10 {
+        assert_eq!(listed(&store, limit).await, good, "pages of {limit}");
     }
 }

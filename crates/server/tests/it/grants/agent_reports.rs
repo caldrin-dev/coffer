@@ -2,6 +2,7 @@
 
 use coffer_domain::ids::AgentReportId;
 use coffer_domain::policy::{DenyReason, TokenAreas, WriteArea};
+use coffer_domain::time::IanaZone;
 use coffer_server::auth::{Check, NewToken};
 use coffer_server::ledger::LedgerError;
 use coffer_server::ledger::agent_reports::{AgentReportError, AgentReportInput};
@@ -9,6 +10,7 @@ use coffer_server::testkit::phone::app_token;
 
 use super::state::{Asked, ask, world_with_passkey};
 use super::*;
+use crate::write_line::writers_in_line;
 
 const REPORTS: &str = "/api/v1/agent-reports";
 const NONE: &str = r#"{"items":[],"next":null}"#;
@@ -281,6 +283,83 @@ async fn a_token_leaves_four_in_a_household_day() {
     leaves(&world, &weekly, "five").await;
 }
 
+/// Sends `body` while another write holds the lock, which ends at `then`, in `zone` if it chose
+/// one.
+async fn sends_waiting(
+    world: &World,
+    by: &str,
+    body: &Value,
+    then: &str,
+    zone: Option<&str>,
+) -> Asked {
+    let then: jiff::Timestamp = then.parse().unwrap();
+    // Records the token's use, so that only the report waits below.
+    listed(world, by, "").await;
+    let store = &world.server.store;
+    let mut other = store.begin().await.unwrap();
+    let ends = async {
+        writers_in_line(store, 1).await;
+        world.server.clock.set(then);
+        if let Some(zone) = zone {
+            let zone = IanaZone::parse(zone).unwrap();
+            let today = then.to_zoned_datetime(zone.zone().clone()).date();
+            other.set_household_zone(Some(&zone), today).await.unwrap();
+        }
+        other.commit().await.unwrap();
+    };
+    tokio::join!(sends(world, by, body), ends).0
+}
+
+#[tokio::test]
+async fn a_report_that_waited_is_of_the_day_its_turn_came() {
+    let world = world().await;
+    let at = |instant: &str| world.server.clock.set(instant.parse().unwrap());
+    let (_, weekly) = reporter(&world, "Weekly").await;
+    at("2027-01-18T10:00:00Z");
+    for text in ["one", "two", "three", "four"] {
+        leaves(&world, &weekly, text).await;
+    }
+    // Still the same day: how long to wait counts from the answer.
+    let fifth = saying("five");
+    let full = sends_waiting(&world, &weekly, &fifth, "2027-01-18T23:00:00Z", None).await;
+    assert_full(&full, "3600");
+
+    let mut fifth = fifth;
+    fifth["to"] = json!("2027-01-19");
+    fifth["from"] = json!("2027-01-19");
+    let midnight = "2027-01-19T00:00:01Z";
+    let made = sends_waiting(&world, &weekly, &fifth, midnight, None).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.json()["created_at"], midnight);
+    let uri = "/api/v1/audit?entity_type=agent_report";
+    let log = ask(&world, Method::GET, uri, &weekly, &[], None).await;
+    assert_eq!(log.json()["items"][0]["at"], midnight);
+    // It took a place of the new day.
+    for text in ["six", "seven", "eight"] {
+        leaves(&world, &weekly, text).await;
+    }
+    assert_full(&sends(&world, &weekly, &saying("nine")).await, "86399");
+}
+
+/// The household's day is the 19th before the change of zone and after it: a second earlier it
+/// would have been the 18th in the new one.
+#[tokio::test]
+async fn a_zone_changed_while_a_report_waits_gives_it_no_day_that_never_was() {
+    let world = world().await;
+    let (_, weekly) = reporter(&world, "Weekly").await;
+    let start = "2027-01-19T00:59:59Z".parse().unwrap();
+    world.server.clock.set(start);
+    for text in ["one", "two", "three"] {
+        leaves(&world, &weekly, text).await;
+    }
+    let mut today = saying("today");
+    today["to"] = json!("2027-01-19");
+    today["from"] = json!("2027-01-19");
+    let (after, west) = ("2027-01-19T01:00:01Z", Some("Atlantic/Cape_Verde"));
+    let made = sends_waiting(&world, &weekly, &today, after, west).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+}
+
 #[tokio::test]
 async fn two_at_once_dont_both_take_the_last_place() {
     let world = world().await;
@@ -323,10 +402,16 @@ async fn a_retry_is_the_same_report_and_counts_once() {
     }
     // The first answer comes back past the limit too, and a refused key stays free.
     let again = keyed("a", "one").await;
-    assert_eq!((again.status, again.body), (first.status, first.body));
+    assert_eq!((again.status, &again.body), (first.status, &first.body));
     assert_full(&keyed("b", "five").await, "3600");
     at("2027-01-19T00:00:00Z");
     assert_eq!(keyed("b", "five").await.status, StatusCode::CREATED);
+    // Nor does midnight end the first one's 24 hours, and its key is for that request alone.
+    let again = keyed("a", "one").await;
+    assert_eq!((again.status, again.body), (first.status, first.body));
+    let other = keyed("a", "another").await;
+    assert_eq!(other.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(other.json()["code"], "idempotency_key_reuse");
     assert_eq!(texts(&listed(&world, &weekly, "").await).len(), 5);
 }
 
@@ -357,7 +442,18 @@ async fn words_are_kept_as_plain_text_within_their_limits() {
             "text",
             json!("\u{1f469}\u{200d}\u{1f467}"),
         ),
+        (
+            "words hidden in selectors",
+            "text",
+            json!("All fine\u{e0101}\u{e0102}"),
+        ),
+        (
+            "a pile of marks",
+            "findings",
+            json!([format!("Quokka{}", "\u{301}".repeat(190))]),
+        ),
         ("no text", "text", json!("")),
+        ("a blank text", "text", json!(" ")),
         (
             "six findings",
             "findings",
@@ -374,6 +470,9 @@ async fn words_are_kept_as_plain_text_within_their_limits() {
         assert!(!refused.body.contains("Quokka"), "{case}: echoed");
     }
     // The refused ones took no place of the day's four.
-    leaves(&world, &weekly, "three").await;
+    let french = "Loyer\u{a0}: 1\u{202f}250\u{a0}€ \u{2714}\u{fe0f}";
+    leaves(&world, &weekly, french).await;
+    let list = listed(&world, &weekly, "?limit=1").await;
+    assert_eq!(texts(&list), [french]);
     leaves(&world, &weekly, "four").await;
 }

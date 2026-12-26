@@ -315,10 +315,14 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   changed. What a person or coffer itself did isn't in it.
 - `POST /api/v1/agent-reports` leaves the household a short report, which its members read in the app as this
   agent's own words. Send `from` and `to` (days of the household's, both included, at most 92 and not after today),
-  `text` of up to 600 characters and up to 5 `findings` of up to 200 each. Plain text on one line: control and format
-  characters are a 422, line breaks and joined emoji among them. It needs the `reports` area and every account at
+  `text` of up to 600 characters and up to 5 `findings` of up to 200 each, every one with a character that shows. The
+  days are in the years 1970 to 2200. Plain text on one line: what could hide words is a 422, never taken out, such as
+  line breaks, joined emoji, blank characters and more than 4 combining marks in a row. Accents, simple emoji and single
+  no-break spaces are fine. It needs the `reports` area and every account at
   `transactions`. A token leaves at most 4 in a household day, then gets a 429 `busy` with `Retry-After`. Send an
-  `Idempotency-Key`: a report can't be changed or deleted.
+  `Idempotency-Key`, since a report can't be changed or deleted: for 24 hours the same request then answers the report it
+  left. A refusal isn't kept and frees the key; another body with the key of a report that was left is a 422
+  `idempotency_key_reuse`.
 - `GET /api/v1/agent-reports` lists the token's own reports, newest first, with `limit` and `after` as above. It never
   shows another agent's, and is empty for a token that doesn't see every account at `transactions`.
 

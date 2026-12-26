@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentTokenId, AppSessionId, MemberId, SessionId};
 use crate::policy::TokenAreas;
-use crate::text::{is_blank_looking, is_format_char, is_visible};
+use crate::text::{is_blank_looking, is_format_char, is_visible, spreads};
 
 /// Why an identity value was rejected. Messages never echo the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -326,17 +326,6 @@ fn parse_app_label(input: &str, max: usize) -> Option<String> {
     });
     parse_label(input, max)
         .filter(|label| !hides && label.chars().any(is_visible) && !spreads(label))
-}
-
-/// Whether `label` could take more room than its words. A page draws every space but the
-/// ordinary one as it is, so between two words there may be one of those and no other space.
-/// Marks pile up on their letter: four are more than any writing system in use needs.
-fn spreads(label: &str) -> bool {
-    label.split(is_visible).any(|between| {
-        let (spaces, marks): (Vec<char>, Vec<char>) =
-            between.chars().partition(|c| c.is_whitespace());
-        marks.len() > 4 || (spaces.len() > 1 && spaces.iter().any(|c| *c != ' '))
-    })
 }
 
 label_type!(

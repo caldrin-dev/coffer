@@ -459,16 +459,26 @@ As built:
 - **Only an agent's token writes one; a person is refused,** signed in or from the app. A report is an agent's word and
   is shown as one, so nobody can put words in an agent's mouth. The token needs `write`, the area `reports` and every
   account at `transactions`, but no account at `write`. No token had the area before; `everything` covers it.
-- The period is at most 92 days and ends today at the latest, the household's today. Limits count characters. Line
-  breaks and joined emoji are refused with the control and format characters.
+- The period is at most 92 days and ends today at the latest, the household's today. Its days are in the
+  years 1970 to 2200. Limits count characters, and the text and each finding need one that shows.
+- **What could hide words is refused with a 422, never taken out,** by the rules names already have
+  (`text::hides_or_misleads`, `text::spreads`): control, format, blank, private and unassigned characters, other
+  spaces, variation selectors, and more than 4 marks in a row. So line breaks and joined emoji are too. Allowed: one
+  U+FE0F right after a visible character (emoji), and the no-break spaces of French, U+00A0 and U+202F, neither beside
+  another space. Accents, combining or not, and scripts that need marks stay possible.
 - 4 for each token in a household day, counted in the transaction that stores the report. The fifth is a 429 until the
-  household's midnight, with nothing done. The same `Idempotency-Key` answers the same report and counts once.
+  household's midnight, with nothing done. The clock and the zone are read together once the write's turn came, so one
+  that waited over midnight is of the new day.
+- For 24 hours the same request with the same `Idempotency-Key` answers the report it left, and counts once. A refusal
+  frees the key, and another body with the key of a report that was left is a 422.
 - **A token that doesn't see every account at `transactions` lists nothing,** its own earlier reports included, since
   they may speak of accounts it no longer sees. It gets the empty list of a token that left none, not a refusal, and a
   cursor is only compared, never looked up: no answer says that there are others.
 - They are kept without an expiry, never changed or deleted. A revoked token's stay, under its name. The audit entry
   holds the report's id alone, and the counts above leave it out: saying something isn't changing something.
-- A stored report that can't be read is left out of the list and logged by its id.
+- A stored report that can't be read is left out of the list and logged by its id. A `next` is always an id that
+  `after` takes: a page never ends at a row whose id isn't one.
+- For the app: isolate the direction of a report's text, and clip each report to its own box.
 
 **A question is new.** `createQuestion`:
 
@@ -488,8 +498,7 @@ on them, would reach an agent with wider rights as an approval. The audit log na
 never holds its text or the answer's, since other tokens read it. The tools' descriptions say that an answer is a
 choice, not new authority.
 
-**An agent's words are untrusted.** They may repeat what a stranger wrote in a payment's description. Text with a
-control or Unicode format character is refused (§3.2). The rest is stored and shown as plain text with the agent's
+**An agent's words are untrusted.** They may repeat what a stranger wrote in a payment's description. Text with a character that hides or misleads is refused (as built above). The rest is stored and shown as plain text with the agent's
 name, never made into links, and no answer carries an action coffer would run.
 
 ## 8. Two programs released apart

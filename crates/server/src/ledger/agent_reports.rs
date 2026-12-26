@@ -165,16 +165,14 @@ impl Ledger {
         let words =
             ReportWords::new(input.text, input.findings).map_err(AgentReportError::Words)?;
 
-        let now = self.clock.now();
-        let mut tx = self.store.begin_for(actor, now).await?;
-        // The day of `now`, in the zone this transaction sees: the report is stored as of then,
-        // however long it waited for its turn, so it is counted in that day too.
-        let zone = self.time.applying(tx.household_zone().await?.as_ref());
-        let today = now.to_zoned_datetime(zone.clone()).date();
+        let mut tx = self.store.begin_for(actor, self.clock.now()).await?;
+        // Read once its turn came, however long it waited: everything below is of this instant.
+        let here = self.time.now_seen_by(&mut tx).await?;
+        let (now, today, zone) = (here.timestamp(), here.date(), here.time_zone());
         if to > today {
             return Err(LedgerError::Invalid(NOT_OVER).into());
         }
-        let (start, end) = (start_of(today, &zone)?, end_of(today, &zone)?);
+        let (start, end) = (start_of(today, zone)?, end_of(today, zone)?);
         // Under the write lock, so two at once can't both take the last place.
         if tx.count_agent_reports(agent, start, end).await? >= MAX_A_DAY {
             let retry_after = end.duration_since(now);
