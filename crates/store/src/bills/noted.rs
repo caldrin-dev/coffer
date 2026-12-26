@@ -85,6 +85,20 @@ impl StoreTx {
         Ok(())
     }
 
+    /// The household's day by which this transaction's payments are matched as it commits, or `None` if
+    /// nobody matches them.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a stored name that is not a zone.
+    pub async fn day_of_matching(&mut self) -> Result<Option<Date>, StoreError> {
+        let Some(matcher) = self.matcher.get().cloned() else {
+            return Ok(None);
+        };
+        let zone = self.household_zone().await?;
+        Ok(Some(matcher.day(zone.as_ref())))
+    }
+
     /// Works off what this transaction touched, if there is anything and somebody to do it. The
     /// commit does it by itself: only who answers with what the matching did asks for it before.
     ///

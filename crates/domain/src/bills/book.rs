@@ -41,6 +41,34 @@ pub fn shares(paid_minor: i64, links: &[BillLink]) -> BTreeMap<BillId, i64> {
     shares.collect()
 }
 
+/// How much less than their payments could pay coffer's own links count for, of `links`, all of one
+/// bill that asks for `asks` and each at what its payment can pay of it. Beside what somebody linked,
+/// coffer's count only for what the bill still asks, the largest first. An approximate bill asks for no
+/// amount, so this isn't for one.
+#[must_use]
+pub fn more_than_asked(asks: i64, links: &[BillLink]) -> BTreeMap<TransactionId, i64> {
+    let sum = |links: &[&BillLink]| -> i128 {
+        let links = links.iter();
+        links.map(|link| i128::from(link.amount_minor)).sum()
+    };
+    let (mut coffers, by_hand): (Vec<&BillLink>, Vec<&BillLink>) = links
+        .iter()
+        .partition(|link| link.basis.weight() == Weight::Coffer);
+    let mut left = (i128::from(asks) - sum(&by_hand)).max(0);
+    if by_hand.is_empty() || sum(&coffers) <= left {
+        return BTreeMap::new();
+    }
+    coffers.sort_by_key(|link| (Reverse(link.amount_minor), link.transaction));
+    let less = coffers.into_iter().map(|link| {
+        // What is more than the whole payment leaves nothing of it over.
+        let pays =
+            i64::try_from(left).map_or(link.amount_minor, |left| left.min(link.amount_minor));
+        left -= i128::from(pays);
+        (link.transaction, link.amount_minor - pays)
+    });
+    less.filter(|(_, less)| *less > 0).collect()
+}
+
 /// How a bill was closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Closed {
@@ -168,6 +196,14 @@ impl<'a> Book<'a> {
 
     /// Reads each item's dates from the day that `first` gives.
     pub fn since(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
+        let mut book = Self::uncut(input, first);
+        book.count_what_bills_ask();
+        book
+    }
+
+    /// Does so with coffer's own links counted for all that their payments can pay, whatever their
+    /// bills ask beside links by hand.
+    pub fn uncut(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
         let answers: BTreeMap<_, _> = input.answers.iter().map(|a| (a.bill, a.said)).collect();
         let mut book = Self {
             bills: BTreeMap::new(),
@@ -229,6 +265,32 @@ impl<'a> Book<'a> {
             if let Some(why) = why {
                 self.not_counted.push(LinkNotCounted { link, why });
             }
+        }
+    }
+
+    /// Has coffer's own links count for no more than their bills [ask](more_than_asked). The rest of
+    /// their payments is spending, which coffer links to nothing by itself.
+    fn count_what_bills_ask(&mut self) {
+        for bill in self.bills.values_mut() {
+            if bill.paid_minor <= bill.amount() || bill.due.is_approximate {
+                continue;
+            }
+            let less = more_than_asked(bill.due.amount.minor_units, &bill.links);
+            for link in &mut bill.links {
+                let Some(&less) = less.get(&link.transaction) else {
+                    continue;
+                };
+                bill.paid_minor -= i128::from(less);
+                if let Some(&at) = self.places.get(&link.transaction) {
+                    self.payments[at].linked_minor -= i128::from(less);
+                }
+                if less == link.amount_minor {
+                    let why = WhyNotCounted::NothingLeft;
+                    self.not_counted.push(LinkNotCounted { link: *link, why });
+                }
+                link.amount_minor -= less;
+            }
+            bill.links.retain(|link| link.amount_minor > 0);
         }
     }
 

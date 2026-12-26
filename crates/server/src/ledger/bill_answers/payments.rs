@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{Bill, BillSaid};
 use coffer_domain::ids::TransactionId;
+use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
     BillPaymentRecord, BillPaymentScope, BillRefusalRecord, LinkMadeBy, PaymentRow, StoreError,
 };
@@ -17,6 +18,7 @@ use super::outcome::SaidPaid;
 use super::refused::{paid_by_others, taken};
 use super::writer::Writer;
 use super::{BillAnswersInput, BillPaidByInput, NO_BILL};
+use crate::bills::is_still_paid;
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::About;
 use crate::ledger::LedgerError;
@@ -113,52 +115,56 @@ impl Writer<'_> {
     /// and no answer changes for it.
     fn confirms(&self, one: &BillPaidByInput) -> Option<BillPaymentRecord> {
         let bill = self.bill(one.due_on);
-        let link = self.links.get(one.transaction, bill)?;
-        let is_same = one.minor_units.is_none_or(|sent| sent == link.amount_minor);
+        let mut link = self.links.get(one.transaction, bill)?;
         let pays = self.links.pays(one.transaction, bill);
+        // coffer's own is of the whole payment, and theirs for the part that counts.
+        if person(&link).is_none() {
+            link.amount_minor = pays?;
+        }
+        let is_same = one.minor_units.is_none_or(|sent| sent == link.amount_minor);
         let stands = person(&link).is_some() || pays == Some(link.amount_minor);
         (is_same && stands).then_some(link)
     }
 
     /// Makes room on `bill` for `amount_minor` of `payment`, linked by hand. coffer's own links give
-    /// way as far as the bill would be paid more than it asks, the smaller ones first, and their
-    /// payments are matched again. One payment pays an approximate bill, so there all of them do.
+    /// way as far as the bill is paid whole without them, the smaller ones first, and their payments
+    /// are matched again. One payment pays an approximate bill, so there all of them do.
     async fn make_room(
         &mut self,
         bill: &Bill,
         payment: TransactionId,
         amount_minor: i64,
     ) -> Result<(), LedgerError> {
-        let by_hand = self.links.paid_by_hand_beside(payment, bill.id);
-        let left = i128::from(bill.amount.minor_units) - by_hand.unwrap_or(0);
+        let others = self.links.paying_by_hand_beside(payment, bill.id);
+        let by_hand: i128 = others.iter().map(|(_, pays)| i128::from(*pays)).sum();
+        let left = i128::from(bill.amount.minor_units) - by_hand;
         let mut room = left - i128::from(amount_minor);
-        if by_hand.is_some() && (room < 0 || bill.is_approximate) {
-            let mut others = self.links.paying_by_hand(bill.id);
-            others.retain(|link| link.transaction != payment);
-            for link in &others {
+        if !others.is_empty() && (room < 0 || bill.is_approximate) {
+            for (link, _) in &others {
                 if let Some(by) = person(link) {
                     self.stand_above(by, About::Payment(link.transaction))?;
                 }
             }
             let left = if bill.is_approximate { 0 } else { left };
-            let others = others.iter().map(|link| link.transaction);
+            let others = others.iter().map(|(link, _)| link.transaction);
             return Err(paid_by_others(bill.id.on, left, others));
         }
         if bill.is_approximate {
             room = 0;
         }
-        for link in self.links.without_room(payment, bill.id, room) {
+        for link in self.links.giving_way(payment, bill.id, room) {
             self.unlink(&link).await?;
         }
         Ok(())
     }
 
-    /// Links `paid` to the `bill` that `one` names.
+    /// Links `paid` to the `bill` that `one` names, as the request found it, on the day `today` and in
+    /// its month.
     async fn link(
         &mut self,
         one: &BillPaidByInput,
-        bill: &Bill,
-        paid: &PaymentRow,
+        (bill, paid): (&Bill, &PaymentRow),
+        today: (Date, CalendarMonth),
     ) -> Result<(), LedgerError> {
         if paid.amount.currency != bill.amount.currency {
             return Err(LedgerError::Invalid(OTHER_CURRENCY));
@@ -194,8 +200,9 @@ impl Writer<'_> {
         if matches!(said, Some(BillSaid::Skipped | BillSaid::PaidAnotherWay)) {
             self.delete_answer(bill.id.on).await?;
         }
-        for link in self.links.coffers(one.transaction) {
-            self.unlink(&link).await?;
+        // Theirs takes the place of coffer's own, and what a bank took off that stays with it.
+        if let Some(coffers) = had.filter(|link| person(link).is_none()) {
+            self.says_unlinked(&coffers);
         }
         // Said for what it pays now, it is the same payment, though the bank made it less since.
         let pays = self.links.pays(one.transaction, bill.id);
@@ -211,7 +218,14 @@ impl Writer<'_> {
             created_at: self.now,
         };
         self.tx.put_bill_payment(&record).await?;
-        self.links.put(record, Some(amount_minor));
+        self.links.put(record);
+        // coffer's own of the payment stay on a bill that is paid still with the rest of it.
+        let has_rest = self.links.by_hand(one.transaction) < paid.amount.minor_units;
+        for link in self.links.coffers(one.transaction) {
+            if !is_still_paid(self.tx, &link, has_rest, today).await? {
+                self.unlink(&link).await?;
+            }
+        }
         let said = SaidPaid {
             amount_minor: Some(amount_minor),
             is_new: true,
@@ -229,7 +243,7 @@ impl Writer<'_> {
         &mut self,
         asked: &BillAnswersInput,
         stored: &StoredBills,
-        today: Date,
+        (today, month): (Date, CalendarMonth),
     ) -> Result<(), LedgerError> {
         for payment in &asked.may_pay_again {
             self.allow(*payment).await?;
@@ -242,16 +256,16 @@ impl Writer<'_> {
         }
         let ids: BTreeSet<_> = asked.paid_by.iter().map(|one| one.transaction).collect();
         let ids: Vec<TransactionId> = ids.into_iter().collect();
-        for link in self.tx.bill_payments_of(&ids).await? {
-            // The item's own are there, with what they pay.
-            if link.bill.item != self.item {
-                self.links.put(link, None);
-            }
-        }
+        // Their links are there. One that can't be read isn't, and fails the request here: nobody knows
+        // what it takes of its payment.
+        self.tx.bill_payments_of(&ids).await?;
         let scope = BillPaymentScope::These(&ids);
         let rows = self.tx.payments_for_bills(scope).await?.rows.into_iter();
         let rows = rows.filter(|row| row.posted_on <= today);
         let rows: BTreeMap<_, _> = rows.map(|row| (row.transaction, row)).collect();
+        for row in rows.values() {
+            self.links.know(row.transaction, row.amount);
+        }
         // What only confirms a link comes first, so that no other payment of the request takes its
         // place before it is said.
         let mut new = Vec::new();
@@ -277,7 +291,7 @@ impl Writer<'_> {
             }
         }
         for (one, bill, paid) in new {
-            self.link(one, bill, paid).await?;
+            self.link(one, (bill, paid), (today, month)).await?;
         }
         Ok(())
     }

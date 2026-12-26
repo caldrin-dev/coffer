@@ -1,14 +1,17 @@
-//! The links of an item's bills and of the payments a request names, and what each payment pays of
-//! each bill: read once, and kept as the request leaves them. A payment can have tens of thousands
-//! of links and a bill thousands, so what is asked of them for each payment is looked up.
+//! The links of every bill, kept as the request leaves them, and what each pays: what is asked of them
+//! is counted from the links as they are by then, by the domain's own rules, and never kept. A payment
+//! can have tens of thousands of links by hand and a bill thousands, so none are searched for.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::bills::{BillId, Weight};
+use coffer_domain::bills::{BillId, BillLink, Weight, WhyNotCounted, more_than_asked, shares};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_domain::money::Money;
 use coffer_store::{BillPaymentRecord, LinkMadeBy, SaidBy};
 use jiff::civil::Date;
+
+use crate::bills::stored::{LinkIdle, NoBill, StoredBills};
 
 /// Who made a link, unless coffer did.
 pub(super) fn person(link: &BillPaymentRecord) -> Option<SaidBy> {
@@ -18,47 +21,12 @@ pub(super) fn person(link: &BillPaymentRecord) -> Option<SaidBy> {
     }
 }
 
-/// What the links that count pay of one bill.
-#[derive(Default)]
-struct Paid {
-    by_hand: BTreeMap<TransactionId, i64>,
-    by_hand_minor: i128,
-    coffers: BTreeMap<TransactionId, i64>,
-    coffers_minor: i128,
-    /// coffer's, the largest first.
-    largest: BTreeSet<(Reverse<i64>, TransactionId)>,
+/// What a bill costs, and whether that is approximate.
+struct Asks {
+    amount: Money,
+    is_approximate: bool,
 }
 
-impl Paid {
-    fn add(&mut self, payment: TransactionId, pays: i64, weight: Weight) {
-        self.remove(payment);
-        if weight == Weight::Coffer {
-            self.coffers.insert(payment, pays);
-            self.coffers_minor += i128::from(pays);
-            self.largest.insert((Reverse(pays), payment));
-        } else {
-            self.by_hand.insert(payment, pays);
-            self.by_hand_minor += i128::from(pays);
-        }
-    }
-
-    fn remove(&mut self, payment: TransactionId) {
-        if let Some(pays) = self.by_hand.remove(&payment) {
-            self.by_hand_minor -= i128::from(pays);
-        }
-        if let Some(pays) = self.coffers.remove(&payment) {
-            self.coffers_minor -= i128::from(pays);
-            self.largest.remove(&(Reverse(pays), payment));
-        }
-    }
-
-    fn get(&self, payment: TransactionId) -> Option<i64> {
-        let by_hand = self.by_hand.get(&payment);
-        by_hand.or_else(|| self.coffers.get(&payment)).copied()
-    }
-}
-
-#[derive(Default)]
 pub(super) struct Links {
     of_payment: BTreeMap<TransactionId, BTreeMap<BillId, BillPaymentRecord>>,
     of_bill: BTreeMap<BillId, BTreeSet<TransactionId>>,
@@ -66,27 +34,66 @@ pub(super) struct Links {
     by_hand: BTreeMap<TransactionId, i64>,
     /// The bills coffer linked each payment to by itself.
     coffers: BTreeMap<TransactionId, BTreeSet<BillId>>,
-    /// Of the item's own bills.
-    paid: BTreeMap<BillId, Paid>,
+    /// The links that are read as if they weren't there: they take nothing of their payment.
+    unread: BTreeSet<(TransactionId, BillId)>,
+    bills: BTreeMap<BillId, Asks>,
+    payments: BTreeMap<TransactionId, Money>,
 }
 
 impl Links {
-    /// Has `link` in the place of the one its payment has with its bill. It `pays` that much of the
-    /// bill, or counts for nothing.
-    pub(super) fn put(&mut self, link: BillPaymentRecord, pays: Option<i64>) {
+    /// Those `stored`, of every item: what a payment pays of one bill hangs on what it and the bill's
+    /// other payments pay elsewhere.
+    pub(super) fn new(stored: &StoredBills) -> Self {
+        let bills = stored.bills.iter().map(|bill| {
+            let asks = Asks {
+                amount: bill.amount,
+                is_approximate: bill.is_approximate,
+            };
+            (bill.id, asks)
+        });
+        let mut links = Self {
+            of_payment: BTreeMap::new(),
+            of_bill: BTreeMap::new(),
+            by_hand: BTreeMap::new(),
+            coffers: BTreeMap::new(),
+            unread: BTreeSet::new(),
+            bills: bills.collect(),
+            payments: BTreeMap::new(),
+        };
+        for link in stored.links() {
+            if let Some(row) = stored.payments.get(&link.transaction) {
+                links.know(link.transaction, row.amount);
+            }
+            links.put(*link);
+        }
+        let unread = stored.idle.iter().filter(|(link, why)| match why {
+            LinkIdle::Rules(why) => matches!(
+                why,
+                WhyNotCounted::NoPayment | WhyNotCounted::Refused | WhyNotCounted::MayBeDuplicate
+            ),
+            // coffer's own waits for the date to come back, and its payment is free until then.
+            LinkIdle::NoBill(NoBill::DateGone) => link.basis.weight() == Weight::Coffer,
+            LinkIdle::NoBill(NoBill::Paused | NoBill::Unreadable) => false,
+        });
+        links.unread = unread
+            .map(|(link, _)| (link.transaction, link.bill))
+            .collect();
+        links
+    }
+
+    /// `payment` is of `amount`.
+    pub(super) fn know(&mut self, payment: TransactionId, amount: Money) {
+        self.payments.insert(payment, amount);
+    }
+
+    /// Has `link` in the place of the one its payment has with its bill.
+    pub(super) fn put(&mut self, link: BillPaymentRecord) {
         let (payment, bill) = (link.transaction, link.bill);
         self.remove(payment, bill);
         if person(&link).is_some() {
             *self.by_hand.entry(payment).or_default() += link.amount_minor;
         } else {
             self.coffers.entry(payment).or_default().insert(bill);
-        }
-        if let Some(pays) = pays {
-            let weight = link.made_by.basis().weight();
-            self.paid
-                .entry(bill)
-                .or_default()
-                .add(payment, pays, weight);
         }
         self.of_payment
             .entry(payment)
@@ -109,19 +116,15 @@ impl Links {
         if let Some(of) = self.of_bill.get_mut(&bill) {
             of.remove(&payment);
         }
-        if let Some(paid) = self.paid.get_mut(&bill) {
-            paid.remove(payment);
-        }
+        self.unread.remove(&(payment, bill));
     }
 
     /// `payment` was refused for `item`: coffer's own links of the two count no more, and go as the
     /// payments are matched.
     pub(super) fn refuse(&mut self, payment: TransactionId, item: PlannedItemId) {
         for link in self.with_item(payment, item) {
-            if person(&link).is_none()
-                && let Some(paid) = self.paid.get_mut(&link.bill)
-            {
-                paid.remove(payment);
+            if person(&link).is_none() {
+                self.unread.insert((payment, link.bill));
             }
         }
     }
@@ -130,9 +133,53 @@ impl Links {
         self.of_payment.get(&payment)?.get(&bill).copied()
     }
 
+    /// What the payment of `link` can pay of its bill, however much of that the bill asks: 0 if the
+    /// link counts for nothing.
+    fn could(&self, link: &BillPaymentRecord) -> i64 {
+        let payment = link.transaction;
+        let is_unread = |bill: BillId| self.unread.contains(&(payment, bill));
+        let (Some(paid), Some(asks)) = (self.payments.get(&payment), self.bills.get(&link.bill))
+        else {
+            return 0;
+        };
+        if paid.currency != asks.amount.currency || is_unread(link.bill) {
+            return 0;
+        }
+        // All that was linked by hand fits, unless a bank made the payment less since.
+        if person(link).is_some() && self.by_hand(payment) <= paid.minor_units {
+            return link.amount_minor;
+        }
+        let of = self.of_payment.get(&payment).into_iter().flatten();
+        let of = of.filter(|(bill, _)| !is_unread(**bill));
+        let of: Vec<BillLink> = of.map(|(_, link)| link.link()).collect();
+        let shares = shares(paid.minor_units, &of);
+        shares.get(&link.bill).copied().unwrap_or(0)
+    }
+
+    /// The links that count for `bill`, each for what it counts.
+    fn counted(&self, bill: BillId) -> Vec<BillLink> {
+        let links = self.of_bill(bill).into_iter().map(|link| BillLink {
+            amount_minor: self.could(&link),
+            ..link.link()
+        });
+        let mut links: Vec<BillLink> = links.collect();
+        let asks = self.bills.get(&bill).filter(|asks| !asks.is_approximate);
+        if let Some(asks) = asks {
+            let less = more_than_asked(asks.amount.minor_units, &links);
+            for link in &mut links {
+                link.amount_minor -= less.get(&link.transaction).copied().unwrap_or(0);
+            }
+        }
+        links.retain(|link| link.amount_minor > 0);
+        links
+    }
+
     /// What `payment` pays of `bill`, unless it counts for nothing there.
     pub(super) fn pays(&self, payment: TransactionId, bill: BillId) -> Option<i64> {
-        self.paid.get(&bill)?.get(payment)
+        self.get(payment, bill)?;
+        let links = self.counted(bill).into_iter();
+        let mut own = links.filter(|link| link.transaction == payment);
+        own.next().map(|link| link.amount_minor)
     }
 
     /// How much of `payment` is linked by hand.
@@ -164,57 +211,73 @@ impl Links {
         links.collect()
     }
 
-    /// Those that count for `bill`.
-    pub(super) fn paying(&self, bill: BillId) -> Vec<BillPaymentRecord> {
-        let mut links = self.paying_by_hand(bill);
-        let coffers = self.paid.get(&bill).into_iter();
-        let coffers = coffers.flat_map(|paid| paid.coffers.keys());
-        links.extend(coffers.filter_map(|payment| self.get(*payment, bill)));
+    /// Those that pay `bill`, or would if others didn't: those made by hand that count, and coffer's
+    /// own whether or not they do.
+    pub(super) fn that_may_pay(&self, bill: BillId) -> Vec<BillPaymentRecord> {
+        let mut links = self.of_bill(bill);
+        links.retain(|link| person(link).is_none() || self.could(link) > 0);
         links
     }
 
-    /// Those made by hand that count for `bill`.
-    pub(super) fn paying_by_hand(&self, bill: BillId) -> Vec<BillPaymentRecord> {
-        let by_hand = self.paid.get(&bill).into_iter();
-        let by_hand = by_hand.flat_map(|paid| paid.by_hand.keys());
-        let links = by_hand.filter_map(|payment| self.get(*payment, bill));
-        links.collect()
+    /// Those made by hand of other payments than `payment` that count for `bill`, each with what it
+    /// pays.
+    pub(super) fn paying_by_hand_beside(
+        &self,
+        payment: TransactionId,
+        bill: BillId,
+    ) -> Vec<(BillPaymentRecord, i64)> {
+        let mut links = self.of_bill(bill);
+        links.retain(|link| person(link).is_some() && link.transaction != payment);
+        let links = links.into_iter().map(|link| (link, self.could(&link)));
+        links.filter(|(_, could)| *could > 0).collect()
     }
 
-    /// What links by hand of other payments than `payment` pay of `bill`, if there are any.
-    pub(super) fn paid_by_hand_beside(&self, payment: TransactionId, bill: BillId) -> Option<i128> {
-        let paid = self.paid.get(&bill)?;
-        let own = paid.by_hand.get(&payment);
-        let others = paid.by_hand.len() - usize::from(own.is_some());
-        let own = own.copied().map_or(0, i128::from);
-        (others > 0).then_some(paid.by_hand_minor - own)
-    }
-
-    /// Those of coffer's own on `bill`, but for that of `payment`, for which `room` is too little:
-    /// the largest stay while they fit.
-    pub(super) fn without_room(
+    /// Those of coffer's own on `bill`, but for that of `payment`, that give way so that the others
+    /// pay what is left of it, `room`. The largest stay while they fit. If those that fit don't pay
+    /// all of it, only those go, the smaller ones first, without which the others still do: what
+    /// stays then counts for no more than is needed.
+    ///
+    /// What the others pay is what they are of now, without what banks took off them: a bill with
+    /// nothing left to pay would else be short of that.
+    pub(super) fn giving_way(
         &self,
         payment: TransactionId,
         bill: BillId,
         room: i128,
     ) -> Vec<BillPaymentRecord> {
-        let Some(paid) = self.paid.get(&bill) else {
-            return Vec::new();
-        };
-        let own = paid.coffers.get(&payment).copied().map_or(0, i128::from);
-        if paid.coffers_minor - own <= room {
+        let mut others = self.of_bill(bill);
+        others.retain(|link| person(link).is_none() && link.transaction != payment);
+        let others = others
+            .into_iter()
+            .map(|link| (i128::from(self.could(&link)), link));
+        let mut others: Vec<(i128, BillPaymentRecord)> =
+            others.filter(|(could, _)| *could > 0).collect();
+        let mut over = others.iter().map(|(could, _)| could).sum::<i128>() - room;
+        if over <= 0 {
             return Vec::new();
         }
-        let mut room = room;
-        let others = paid.largest.iter().filter(|(_, one)| *one != payment);
-        let gone = others.filter(|(Reverse(pays), _)| {
-            let fits = i128::from(*pays) <= room;
+        others.sort_by_key(|(could, link)| (Reverse(*could), link.transaction));
+        let mut left = room;
+        let gone = others.iter().filter(|(could, _)| {
+            let fits = *could <= left;
             if fits {
-                room -= i128::from(*pays);
+                left -= could;
             }
             !fits
         });
-        gone.filter_map(|(_, one)| self.get(*one, bill)).collect()
+        let gone: Vec<BillPaymentRecord> = gone.map(|(_, link)| *link).collect();
+        if left <= 0 {
+            return gone;
+        }
+        others.sort_by_key(|(could, link)| (*could, link.transaction));
+        others.retain(|(could, _)| {
+            let goes = *could <= over;
+            if goes {
+                over -= could;
+            }
+            goes
+        });
+        others.into_iter().map(|(_, link)| link).collect()
     }
 
     /// Those of `payment` with bills of `item`.

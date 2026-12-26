@@ -1,6 +1,10 @@
 //! What a change of plan leaves of the bills already paid (bill matching design §5, §7): each keeps
 //! its links, what was said of it and the amount it was paid at, on whatever day it is due.
 
+mod still_paid;
+
+pub(crate) use self::still_paid::is_still_paid;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
@@ -184,14 +188,17 @@ impl Standing {
         if !link.closes || !is_coffers(link) || self.answered.contains(&on) {
             return false;
         }
-        let taken = self.taken.iter().filter(|((_, day), _)| *day == on);
-        let taken = taken.fold(0_i64, |all, (_, minor_units)| {
-            all.saturating_add(*minor_units)
-        });
+        let taken = self.taken_off(on);
         self.bills.get(&on).is_some_and(|bill| {
             let is_little = |paid| is_too_little(paid, bill.amount.minor_units);
             is_little(bill.paid_minor) && !is_little(bill.paid_minor.saturating_add(taken))
         })
+    }
+
+    /// What banks took off the payments of the bill of `on`.
+    fn taken_off(&self, on: Date) -> i64 {
+        let taken = self.taken.iter().filter(|((_, day), _)| *day == on);
+        taken.fold(0, |all, (_, minor_units)| all.saturating_add(*minor_units))
     }
 
     /// Whether coffer judges its own `link` again for `why`. Every path asks this, and one that has
@@ -226,7 +233,7 @@ impl Standing {
     fn paid_with(&self, on: Date, said: BillSaid) -> Option<Money> {
         let bill = self.bills.get(&on)?;
         let is_part_paid = bill.paid_minor > 0;
-        let is_paid = bill.paid_minor >= bill.amount.minor_units
+        let is_paid = is_whole(bill, self.taken_off(on))
             || bill.payments.iter().any(|link| link.closes)
             || is_part_paid && said == BillSaid::PaidInFull
             || said == BillSaid::PaidAnotherWay;
@@ -260,10 +267,14 @@ fn paid_before_banks(
     }
     let paid = of_banks.into_iter().filter_map(|(on, taken)| {
         let bill = bills.get(&on)?;
-        let is_whole = bill.paid_minor.saturating_add(taken) >= bill.amount.minor_units;
-        is_whole.then_some((on, bill.amount))
+        is_whole(bill, taken).then_some((on, bill.amount))
     });
     paid.collect()
+}
+
+/// Whether the payments of `bill` would pay it whole if banks hadn't `taken` that much off them.
+fn is_whole(bill: &Bill, taken: i64) -> bool {
+    bill.paid_minor.saturating_add(taken) >= bill.amount.minor_units
 }
 
 /// The bills of one item before its plan changes, read in the transaction that changes it.
