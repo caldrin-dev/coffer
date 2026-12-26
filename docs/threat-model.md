@@ -935,9 +935,14 @@
   money, link, plan or permission, and the agent that reads it has the rights it had before; the API says that it is a
   choice and no authority; only that agent reads it, so an agent with wider rights never sees a member's "Yes" to another's words;
   no token can answer, `everything` included, so no agent approves for the household; answers are the question's own,
-  named by place, so nothing typed reaches an agent; two answers that look the same are refused; the first stands, and
-  neither it nor the question can be changed, so the words a member agreed to stay on record. A token has at most 3
-  questions open and asks at most 10 a day. **Accepted:** an agent may act wrongly on an answer within its rights, or
+  named by place, so nothing typed reaches an agent; two answers that are the same but for capitals, spaces, how an
+  accent is written or U+FE0F are refused; the app must show the question and its answers in the agent's name, isolate
+  the direction of each and clip each to its box; the first answer stands, and
+  neither it nor the question can be changed, so the words a member agreed to stay on record. A token that has 3
+  questions open can't ask another, and it asks at most 10 a day. Revoking the token expires what nobody answered, so
+  a lure goes with it from the open ones. **Accepted:** two answers may differ only in letters that look alike in two
+  alphabets, so a member can't always tell them apart; an `admin` token with `everything` can move the household's zone
+  to pass both limits, as for reports, and each change is audited; an agent may act wrongly on an answer within its rights, or
   show it to someone as an approval; its changes are audited under its own name. A token with the audit log's access
   learns that a question was asked and answered, by whom and when, and neither the words nor which answer.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the

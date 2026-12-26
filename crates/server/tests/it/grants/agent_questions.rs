@@ -123,10 +123,9 @@ async fn a_member_answers_and_the_agent_reads_it() {
     let made = sends(&world, &weekly, &question("One purchase?", TODAY)).await;
     let made = made.json();
     assert_eq!(made["state"], "open");
-    assert_eq!(
-        (&made["answer"], &made["about"]),
-        (&json!(null), &json!(null))
-    );
+    // Both are there, and null: indexing would find a field left out null too.
+    let nothing = Some(&Value::Null);
+    assert_eq!((made.get("answer"), made.get("about")), (nothing, nothing));
     let id = made["id"].as_str().unwrap();
     let entries = world.audit_count().await;
     let before = state_of(&world, &phone).await;
@@ -166,6 +165,90 @@ fn at_later(world: &World) {
         .server
         .clock
         .advance(jiff::SignedDuration::from_hours(48));
+}
+
+/// Nobody would read an answer once the agent's token is revoked, so its question can't wait for
+/// one, before its last day too. What was answered stays so.
+#[tokio::test]
+async fn revoking_the_token_ends_its_open_questions() {
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = app_token(&world.server, &mut auth, "alice").await;
+    let (weekly_id, weekly) = asker(&world, "Weekly").await;
+    let (_, other) = asker(&world, "Other").await;
+    let body = question("One purchase?", "2027-01-20");
+    let answered = asks(&world, &weekly, &body).await;
+    let waiting = asks(&world, &weekly, &body).await;
+    let others = asks(&world, &other, &body).await;
+    let first = answers(&world, &phone, &answered, 1).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let states = async || field(&listed(&world, &phone, "").await, "state");
+    assert_eq!(states().await, ["open", "open", "answered"]);
+    let before = state_of(&world, &phone).await;
+
+    let tokens = &world.server.agent_tokens;
+    tokens.revoke(&world.alice, weekly_id).await.unwrap();
+
+    let after = state_of(&world, &phone).await;
+    assert_ne!(after, before, "the app shows what it kept");
+    let entries = world.audit_count().await;
+    assert_eq!(states().await, ["open", "expired", "answered"]);
+    for (state, expected) in [
+        ("open", &others),
+        ("expired", &waiting),
+        ("answered", &answered),
+    ] {
+        let list = listed(&world, &phone, &format!("?state={state}")).await;
+        assert_eq!(field(&list, "id"), [json!(expected)], "{state}");
+        assert_eq!(field(&list, "state"), [json!(state)], "{state}");
+    }
+    let late = answers(&world, &phone, &waiting, 0).await;
+    assert_conflict(&late, "revoked");
+    // The answer given before stands, and can be sent again.
+    let again = answers(&world, &phone, &answered, 1).await;
+    assert_eq!((again.status, again.body), (first.status, first.body));
+    let otherwise = answers(&world, &phone, &answered, 0).await;
+    assert_conflict(&otherwise, "answered otherwise");
+    assert_eq!(world.audit_count().await, entries);
+    assert_eq!(state_of(&world, &phone).await, after);
+
+    // The token itself reads nothing any more, and another's list is as it was.
+    let own = ask(&world, Method::GET, QUESTIONS, &weekly, &[], None).await;
+    assert_eq!(own.status, StatusCode::UNAUTHORIZED);
+    let list = listed(&world, &other, "?state=open").await;
+    assert_eq!(field(&list, "id"), [json!(others)]);
+    assert_eq!(listed(&world, &other, "?state=expired").await, NONE);
+}
+
+/// The time of day alone moves nothing: a token past its own date asked a question that stays
+/// open, as the app's tags promise.
+#[tokio::test]
+async fn a_token_past_its_own_date_leaves_its_question_open() {
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = app_token(&world.server, &mut auth, "alice").await;
+    let token = NewToken {
+        name: TokenName::parse("Short").unwrap(),
+        scope: Scope::Write,
+        lifetime: Some(jiff::SignedDuration::from_hours(1)),
+        grants: Vec::new(),
+        areas: TokenAreas::Everything,
+    };
+    let tokens = &world.server.agent_tokens;
+    let made = tokens.create(&world.alice, Check::AssumedForTests, token);
+    let (_, secret) = made.await.unwrap();
+    let secret = secret.expose_secret();
+    let id = asks(&world, secret, &question("One purchase?", TODAY)).await;
+    let before = state_of(&world, &phone).await;
+    world
+        .server
+        .clock
+        .advance(jiff::SignedDuration::from_hours(2));
+    let gone = ask(&world, Method::GET, QUESTIONS, secret, &[], None).await;
+    assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(state_of(&world, &phone).await, before);
+    let open = listed(&world, &phone, "?state=open").await;
+    assert_eq!(field(&open, "id"), [json!(id)]);
+    let answered = answers(&world, &phone, &id, 0).await;
+    assert_eq!(answered.status, StatusCode::OK, "{}", answered.body);
 }
 
 /// No token answers, not even one that holds everything, its own question or another's, and it

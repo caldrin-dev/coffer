@@ -42,6 +42,8 @@ pub struct AgentQuestionRecord {
     pub agent_name: String,
     /// Whose token it is.
     pub member: MemberId,
+    /// Whether the token was revoked, so that nobody would read an answer.
+    pub is_agent_revoked: bool,
     pub words: QuestionWords,
     pub last_day: Date,
     /// What it is about, `None` too once that is gone.
@@ -53,7 +55,7 @@ pub struct AgentQuestionRecord {
 const QUESTIONS: AgentWords<AgentQuestionRecord> = AgentWords {
     table: "agent_questions",
     select: "SELECT agent_questions.id, agent_questions.agent_id, agent_tokens.name, \
-         agent_tokens.member_id, agent_questions.question, agent_questions.answers_json, \
+         agent_tokens.member_id, agent_tokens.revoked_at, agent_questions.question, agent_questions.answers_json, \
          agent_questions.if_unanswered, agent_questions.last_day, agent_questions.created_at, \
          transactions.id AS about_transaction, planned_items.id AS about_item, \
          chosen.place, chosen.member_id AS answered_by, chosen.answered_at \
@@ -91,6 +93,7 @@ fn from_row(row: &SqliteRow) -> Result<AgentQuestionRecord, StoreError> {
         agent: parsed(row, "agent_id")?,
         agent_name: text(row, "name")?,
         member: parsed(row, "member_id")?,
+        is_agent_revoked: time_opt(row, "revoked_at")?.is_some(),
         words: words.map_err(StoreError::backend)?,
         last_day: parsed(row, "last_day")?,
         about: transaction.or(item),
@@ -101,18 +104,29 @@ fn from_row(row: &SqliteRow) -> Result<AgentQuestionRecord, StoreError> {
 
 /// Leaves the questions in `state` on the household's day `today`, as [`QuestionState::on`] says.
 fn push_state(query: &mut QueryBuilder<Sqlite>, state: QuestionState, today: Date) {
-    let days = match state {
+    let today = today.to_string();
+    match state {
         QuestionState::Answered => {
             query.push(" AND chosen.question_id IS NOT NULL");
-            return;
         }
-        QuestionState::Open => ">= ",
-        QuestionState::Expired => "< ",
-    };
-    query
-        .push(" AND chosen.question_id IS NULL AND agent_questions.last_day ")
-        .push(days)
-        .push_bind(today.to_string());
+        QuestionState::Open => {
+            query
+                .push(
+                    " AND chosen.question_id IS NULL AND agent_tokens.revoked_at IS NULL \
+                     AND agent_questions.last_day >= ",
+                )
+                .push_bind(today);
+        }
+        QuestionState::Expired => {
+            query
+                .push(
+                    " AND chosen.question_id IS NULL AND (agent_tokens.revoked_at IS NOT NULL \
+                     OR agent_questions.last_day < ",
+                )
+                .push_bind(today)
+                .push(")");
+        }
+    }
 }
 
 /// Leaves those in the state given on its day, or all without one. Few are ever open, among all
@@ -190,8 +204,8 @@ impl StoreTx {
         QUESTIONS.count(&mut self.tx, agent, from, to).await
     }
 
-    /// How many questions of `agent` are open on the household's day `today`, those that can't be
-    /// read included.
+    /// How many questions of `agent` are open on the household's day `today`, as
+    /// [`QuestionState::on`] says, those that can't be read included.
     ///
     /// # Errors
     ///
@@ -204,7 +218,9 @@ impl StoreTx {
         let count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM agent_questions WHERE agent_id = ? AND last_day >= ? \
              AND NOT EXISTS (SELECT 1 FROM agent_question_answers \
-                             WHERE question_id = agent_questions.id)",
+                             WHERE question_id = agent_questions.id) \
+             AND EXISTS (SELECT 1 FROM agent_tokens \
+                         WHERE id = agent_questions.agent_id AND revoked_at IS NULL)",
         )
         .bind(agent.to_string())
         .bind(today.to_string())

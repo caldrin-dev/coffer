@@ -125,7 +125,7 @@ async fn a_question_that_cant_be_read_hides_no_other() {
         ("turned \u{202e}round?", yes_or_no, "2026-10-07"),
         ("no texts?", "[1, 2]", "2026-10-07"),
         ("the same?", r#"["Yes", "yes"]"#, "2026-10-07"),
-        ("no day?", yes_or_no, "2026-10-7"),
+        ("no day?", yes_or_no, "2026-10-32"),
         ("answered?", yes_or_no, "2026-10-06"),
     ] {
         ids.push(insert(&pool, token, row).await);
@@ -178,7 +178,11 @@ async fn the_open_ones_are_found_without_reading_the_others() {
     pool.close().await;
 
     let open = Some((QuestionState::Open, date(2026, 10, 7)));
-    let newest = "01900000-0000-7000-8000-000000004e20".parse().unwrap();
+    // The newest of all, which leaves the three; the newest open one, which leaves two; the oldest.
+    let id = |n: u32| -> AgentQuestionId {
+        let id = format!("01900000-0000-7000-8000-{n:012x}");
+        id.parse().unwrap()
+    };
     for (agent, by_day) in [
         (None, "agent_questions_last_day (last_day>?)"),
         (
@@ -186,7 +190,12 @@ async fn the_open_ones_are_found_without_reading_the_others() {
             "agent_questions_open (agent_id=? AND last_day>?)",
         ),
     ] {
-        for after in [None, Some(newest)] {
+        for (after, left) in [
+            (None, vec![id(3), id(2), id(1)]),
+            (Some(id(20_000)), vec![id(3), id(2), id(1)]),
+            (Some(id(3)), vec![id(2), id(1)]),
+            (Some(id(1)), vec![]),
+        ] {
             let plan = store.explain_agent_questions_for_tests(agent, open, after);
             let plan = plan.await.unwrap();
             let search = format!("SEARCH agent_questions USING INDEX {by_day}");
@@ -194,8 +203,80 @@ async fn the_open_ones_are_found_without_reading_the_others() {
             assert!(plan.contains(&search), "own {own}: {plan:#?}");
             assert!(!plan.iter().any(|step| step.starts_with("SCAN")), "{own}");
             let page = store.list_agent_questions(agent, open, after, 50).await;
-            assert_eq!(page.unwrap().items.len(), 3, "own {own}");
+            let read = page.unwrap().items.into_iter().map(|question| question.id);
+            assert!(read.eq(left), "own {own}, after {after:?}");
         }
+    }
+}
+
+/// Nobody would read an answer to a revoked token's question. One answered before stays so.
+#[tokio::test]
+async fn an_unanswered_question_of_a_revoked_token_is_expired() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let store = Store::open(&path).await.unwrap();
+    let pool = pool_at(&path).await;
+    let (ada, token) = ada_and_token(&pool).await;
+    let row = |last_day| ("open?", r#"["Yes", "No"]"#, last_day);
+    let answered = insert(&pool, token, row("2026-10-07")).await;
+    let over = insert(&pool, token, row("2026-10-06")).await;
+    let waiting = insert(&pool, token, row("2026-10-07")).await;
+    assert!(answer(&pool, "INSERT", answered, 1, &ada).await);
+
+    let today = date(2026, 10, 7);
+    for (case, revoked_at, open, expired) in [
+        ("live", None, vec![waiting], vec![over]),
+        ("revoked", Some(1), vec![], vec![waiting, over]),
+    ] {
+        sqlx::query("UPDATE agent_tokens SET revoked_at = ?")
+            .bind(revoked_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        let counted = tx.count_open_agent_questions(token, today).await.unwrap();
+        drop(tx);
+        assert_eq!(counted, open.len() as u64, "{case}: counted");
+        for (state, expected) in [
+            (QuestionState::Open, open),
+            (QuestionState::Answered, vec![answered]),
+            (QuestionState::Expired, expired),
+        ] {
+            for agent in [None, Some(token)] {
+                let page = store.list_agent_questions(agent, Some((state, today)), None, 50);
+                let items = page.await.unwrap().items;
+                let read: Vec<_> = items.iter().map(|question| question.id).collect();
+                let own = agent.is_some();
+                assert_eq!(read, expected, "{case}, {state:?}, own {own}");
+            }
+        }
+    }
+    pool.close().await;
+}
+
+/// Days are compared as text, so one written otherwise would be open and over at once.
+#[tokio::test]
+async fn a_last_day_is_written_as_days_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let _store = Store::open(&path).await.unwrap();
+    let pool = pool_at(&path).await;
+    let (_, token) = ada_and_token(&pool).await;
+    let asked = async |day: &str| {
+        sqlx::query(
+            "INSERT INTO agent_questions (id, agent_id, question, answers_json, if_unanswered, \
+             last_day, created_at) VALUES (?, ?, 'open?', '[\"Yes\", \"No\"]', 'Nothing', ?, 0)",
+        )
+        .bind(AgentQuestionId::new().to_string())
+        .bind(token.to_string())
+        .bind(day)
+        .execute(&pool)
+        .await
+        .is_ok()
+    };
+    assert!(asked("2027-01-01").await);
+    for day in ["20270101", "2027-1-1", "2027-01-01T00:00:00", "", "soon"] {
+        assert!(!asked(day).await, "{day:?}");
     }
 }
 
@@ -214,6 +295,10 @@ async fn the_database_keeps_a_question_and_its_first_answer() {
         assert!(!answer(&pool, verb, id, 0, &ada).await, "{verb}");
     }
     for change in [
+        // Its answers the other way round, under the answer given.
+        "INSERT OR REPLACE INTO agent_questions (id, agent_id, question, answers_json, \
+         if_unanswered, last_day, created_at) SELECT id, agent_id, question, '[\"No\", \"Yes\"]', \
+         if_unanswered, last_day, created_at FROM agent_questions",
         "UPDATE agent_questions SET question = 'other?'",
         "DELETE FROM agent_questions",
         "UPDATE agent_question_answers SET place = 0",

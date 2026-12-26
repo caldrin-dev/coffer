@@ -72,10 +72,13 @@ fn check(words: &str, most: usize, too_long: QuestionError) -> Result<(), Questi
 }
 
 /// `answer` without what a reader could miss: capitals, how an accent is written, spaces and what
-/// makes a character an emoji.
+/// makes a character an emoji. Letters alike in two alphabets stay different.
 fn as_read(answer: &str) -> String {
     let words: Vec<&str> = answer.split_whitespace().collect();
-    let plain = words.join(" ").to_lowercase();
+    // Through capitals, since `ß` has two and lower case alone keeps it apart from `ss`. Lower
+    // case comes first for `ẞ`, which is a capital already.
+    let plain = words.join(" ").to_lowercase().to_uppercase();
+    let plain = plain.to_lowercase();
     plain.nfc().filter(|c| *c != '\u{fe0f}').collect()
 }
 
@@ -154,7 +157,8 @@ pub enum QuestionSubject {
     PlanItem(PlannedItemId),
 }
 
-/// What became of a question. Nothing stores it: a question expires with the household's day.
+/// What became of a question. Nothing stores it: one that nobody answered expires when its last
+/// day is over in the household, or once its agent's token is revoked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -163,17 +167,20 @@ pub enum QuestionState {
     Open,
     /// A person chose one of its answers.
     Answered,
-    /// Its last day is over and nobody answered.
+    /// Nobody answered, and its last day is over or its agent's token was revoked.
     Expired,
 }
 
 impl QuestionState {
-    /// The state on the household's day `today` of a question open through `last_day`.
+    /// The state on the household's day `today` of a question open through `last_day`, or until
+    /// its agent's token is revoked, since nobody would read an answer then. A token past its own
+    /// date doesn't end one: that follows the time of day, and the phone app keeps what it was
+    /// answered until the household's state or day moves.
     #[must_use]
-    pub fn on(today: Date, last_day: Date, is_answered: bool) -> Self {
+    pub fn on(today: Date, last_day: Date, is_answered: bool, is_revoked: bool) -> Self {
         if is_answered {
             Self::Answered
-        } else if last_day < today {
+        } else if is_revoked || last_day < today {
             Self::Expired
         } else {
             Self::Open
@@ -252,6 +259,9 @@ mod tests {
         for (case, one, two) in [
             ("the same", "Yes", "Yes"),
             ("capitals", "Yes", "yes"),
+            ("a letter whose capitals are two", "Straße", "STRASSE"),
+            ("a capital sharp s", "STRAẞE", "Strasse"),
+            ("a last sigma", "ΝΑΟΣ", "ναοσ"),
             ("spaces around", "Yes", " Yes "),
             ("spaces between", "Not sure", "Not\u{a0}sure"),
             ("a composed accent", "Marché", "Marche\u{301}"),
@@ -265,7 +275,7 @@ mod tests {
     #[test]
     fn a_question_is_open_through_its_last_day() {
         let last = date(2027, 1, 31);
-        let on = |today, answered| QuestionState::on(today, last, answered);
+        let on = |today, answered| QuestionState::on(today, last, answered, false);
         assert_eq!(on(last, false), QuestionState::Open);
         assert_eq!(on(date(2027, 2, 1), false), QuestionState::Expired);
         assert_eq!(on(date(2027, 2, 1), true), QuestionState::Answered);

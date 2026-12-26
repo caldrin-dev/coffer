@@ -11,8 +11,9 @@ CREATE TABLE agent_questions (
         CHECK (json_valid(answers_json) AND json_type(answers_json) = 'array'
                AND json_array_length(answers_json) BETWEEN 2 AND 4),
     if_unanswered  TEXT NOT NULL CHECK (length(if_unanswered) BETWEEN 1 AND 200),
-    -- The household's last day to answer it.
-    last_day       TEXT NOT NULL,
+    -- The household's last day to answer it, compared as text.
+    last_day       TEXT NOT NULL
+        CHECK (last_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     -- What it is about. No foreign key: the question stays as it is when that is deleted, and a
     -- reader looks whether it is still there.
     transaction_id TEXT,
@@ -51,6 +52,20 @@ CREATE TRIGGER agent_question_answers_first_stands BEFORE INSERT ON agent_questi
 WHEN EXISTS (SELECT 1 FROM agent_question_answers WHERE question_id = NEW.question_id)
 BEGIN
     SELECT RAISE(ABORT, 'the question is answered already');
+END;
+
+-- The same for a question, whose answers could be turned round under the one chosen, and for the
+-- reports, which 0069 left without it.
+CREATE TRIGGER agent_questions_first_stands BEFORE INSERT ON agent_questions
+WHEN EXISTS (SELECT 1 FROM agent_questions WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'agent_questions is append-only');
+END;
+
+CREATE TRIGGER agent_reports_first_stands BEFORE INSERT ON agent_reports
+WHEN EXISTS (SELECT 1 FROM agent_reports WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'agent_reports is append-only');
 END;
 
 CREATE TRIGGER agent_questions_no_update BEFORE UPDATE ON agent_questions

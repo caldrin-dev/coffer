@@ -39,6 +39,8 @@ const TOO_MANY_OPEN: &str = "this token already has 3 open questions, the most a
 const OTHER_ANSWER: &str = "this question was already answered otherwise, and the first answer \
                             stands";
 const RUN_OUT: &str = "this question's last day is over, so it can't be answered any more";
+const REVOKED: &str = "the token of the agent that asked this was revoked, so nobody would read an \
+                       answer";
 const NO_MONTH: &str = "today has no calendar month";
 
 /// A question as an agent sent it, its words not checked yet.
@@ -91,9 +93,16 @@ pub struct AgentQuestionView {
     pub created_at: Timestamp,
 }
 
+/// What became of `record` on the household's day `today`.
+fn state_of(record: &AgentQuestionRecord, today: Date) -> QuestionState {
+    let is_answered = record.answer.is_some();
+    QuestionState::on(today, record.last_day, is_answered, record.is_agent_revoked)
+}
+
 impl AgentQuestionView {
     /// `record` on the household's day `today`.
     fn new(record: AgentQuestionRecord, today: Date) -> Self {
+        let state = state_of(&record, today);
         let AgentQuestionRecord { words, answer, .. } = record;
         let answer = answer.map(|chosen| ChosenAnswerView {
             place: chosen.place,
@@ -113,7 +122,7 @@ impl AgentQuestionView {
             if_unanswered: words.if_unanswered().to_owned(),
             about: record.about,
             last_day: record.last_day,
-            state: QuestionState::on(today, record.last_day, answer.is_some()),
+            state,
             answer,
             created_at: record.created_at,
         }
@@ -268,9 +277,10 @@ impl Ledger {
             return Err(LedgerError::Invalid(NO_SUCH_ANSWER));
         }
         let conflict = |why| Err(LedgerError::Conflict(ProblemCode::Conflict, why));
-        match QuestionState::on(day.today, question.last_day, question.answer.is_some()) {
+        match state_of(&question, day.today) {
             QuestionState::Answered if question.answer.is_some_and(|one| one.place == place) => {}
             QuestionState::Answered => return conflict(OTHER_ANSWER),
+            QuestionState::Expired if question.is_agent_revoked => return conflict(REVOKED),
             QuestionState::Expired => return conflict(RUN_OUT),
             QuestionState::Open => {
                 let chosen = ChosenAnswer {

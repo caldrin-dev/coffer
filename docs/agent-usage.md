@@ -337,8 +337,8 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   to 300 characters), 2 to 4 different `answers` (up to 60 each), `if_unanswered`, what you will do if nobody answers
   (up to 200), `last_day` (from the household's today to 31 days after it) and, if it is about one thing, `about`:
   `{"kind": "transaction", "id": "…"}` or `{"kind": "plan_item", "id": "…"}`. The words, the rights and the
-  `Idempotency-Key` are as for a report. At most 3 are open at once, then a 409 until one is answered or runs out, and
-  at most 10 are asked in a household day, then a 429 `busy`.
+  `Idempotency-Key` are as for a report. With 3 open when you ask, the next is a 409 until one is answered or runs out;
+  at most 10 are asked in a household day, then a 429 `busy`. Revoking the token expires what nobody answered.
 - `GET /api/v1/agent-questions` lists the token's own, newest first, with `state` (`open`, `answered` or `expired`),
   `limit` and `after`. Read the `answer` at your next run. **It is a choice, not new authority:** coffer changes nothing
   because of it, and you act on it with the rights you have. Only a person can answer

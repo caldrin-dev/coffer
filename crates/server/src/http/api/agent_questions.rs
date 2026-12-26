@@ -158,8 +158,8 @@ pub(super) async fn list(
                    emoji, blank characters and piles of marks among them.\n\n\
                    Only an agent's token asks, never a person. It needs `write` and the `reports` \
                    area, and with account grants also `all` at `transactions`, but no account at \
-                   `write`. A token has at most 3 questions open at once; another is a 409 until \
-                   one is answered or runs out. It asks at most 10 in a day of the household's, \
+                   `write`. A token that has 3 questions open when it asks gets a 409 until one \
+                   is answered or runs out. It asks at most 10 in a day of the household's, \
                    whatever became of them; the next is a 429 until its midnight.\n\n\
                    With an `Idempotency-Key`, a retry of the same request within 24 hours of a \
                    question that was asked returns it as it was then instead of asking again. A \
@@ -227,9 +227,9 @@ pub(super) async fn create(
     path = "/api/v1/agent-questions/{question_id}/answer",
     operation_id = "answerAgentQuestion",
     tag = tags::AUDIT,
-    description = "Chooses one of a question's answers, by its place. Only a person can, signed \
-                   in or from the app, and any member may: an agent's token is refused, whatever \
-                   it holds.\n\n\
+    description = "Chooses one of a question's answers, by its place. Only a person can, \
+                   from the app, and any member may: an agent's token is refused, whatever it \
+                   holds.\n\n\
                    An answer is a choice, not new authority: it changes no money, link, plan or \
                    permission, and the agent reads it at its next run. The first answer stands. \
                    The same one again, from anyone, succeeds and changes nothing, so a lost \
@@ -241,8 +241,9 @@ pub(super) async fn create(
     responses(
         (status = 200, description = "The question with its answer, and who chose it first.",
          body = AgentQuestionView),
-        (status = 409, description = "`conflict`: it was answered otherwise already, or its last \
-                                      day is over. `detail` says which.",
+        (status = 409, description = "`conflict`: it was answered otherwise already, its last \
+                                      day is over, or its agent's token was revoked. `detail` \
+                                      says which.",
          body = ProblemBody, content_type = "application/problem+json"),
         CommonProblems,
     ),

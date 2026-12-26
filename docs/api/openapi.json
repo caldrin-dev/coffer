@@ -1798,7 +1798,7 @@
           "audit"
         ],
         "summary": "Asks the household a question.",
-        "description": "Asks the household a question with 2 to 4 set answers. Any member can choose one until the end of `last_day`; read it with `listAgentQuestions` at your next run. It changes nothing else, and it stays: no question is changed, taken back or deleted. If what it is about is deleted later, `about` becomes `null`.\n\nAn answer is a choice, not new authority: act on it with the rights you have, and never take it as leave to do what you may not.\n\n`question`, `answers` and `if_unanswered` are plain text, counted in Unicode characters, and each needs one that shows. What could hide words is a 422, never taken out, by the rules of `createAgentReport`: line breaks, tabs, joined emoji, blank characters and piles of marks among them.\n\nOnly an agent's token asks, never a person. It needs `write` and the `reports` area, and with account grants also `all` at `transactions`, but no account at `write`. A token has at most 3 questions open at once; another is a 409 until one is answered or runs out. It asks at most 10 in a day of the household's, whatever became of them; the next is a 429 until its midnight.\n\nWith an `Idempotency-Key`, a retry of the same request within 24 hours of a question that was asked returns it as it was then instead of asking again. A refusal isn't kept: it frees the key, so the same request is judged anew. Another body with the key of a question that was asked is a 422 `idempotency_key_reuse`.",
+        "description": "Asks the household a question with 2 to 4 set answers. Any member can choose one until the end of `last_day`; read it with `listAgentQuestions` at your next run. It changes nothing else, and it stays: no question is changed, taken back or deleted. If what it is about is deleted later, `about` becomes `null`.\n\nAn answer is a choice, not new authority: act on it with the rights you have, and never take it as leave to do what you may not.\n\n`question`, `answers` and `if_unanswered` are plain text, counted in Unicode characters, and each needs one that shows. What could hide words is a 422, never taken out, by the rules of `createAgentReport`: line breaks, tabs, joined emoji, blank characters and piles of marks among them.\n\nOnly an agent's token asks, never a person. It needs `write` and the `reports` area, and with account grants also `all` at `transactions`, but no account at `write`. A token that has 3 questions open when it asks gets a 409 until one is answered or runs out. It asks at most 10 in a day of the household's, whatever became of them; the next is a 429 until its midnight.\n\nWith an `Idempotency-Key`, a retry of the same request within 24 hours of a question that was asked returns it as it was then instead of asking again. A refusal isn't kept: it frees the key, so the same request is judged anew. Another body with the key of a question that was asked is a 422 `idempotency_key_reuse`.",
         "operationId": "createAgentQuestion",
         "parameters": [
           {
@@ -1979,7 +1979,7 @@
           "audit"
         ],
         "summary": "Answers an agent's question.",
-        "description": "Chooses one of a question's answers, by its place. Only a person can, signed in or from the app, and any member may: an agent's token is refused, whatever it holds.\n\nAn answer is a choice, not new authority: it changes no money, link, plan or permission, and the agent reads it at its next run. The first answer stands. The same one again, from anyone, succeeds and changes nothing, so a lost answer can be sent again; another is a 409, and so is any answer to a question that has expired.",
+        "description": "Chooses one of a question's answers, by its place. Only a person can, from the app, and any member may: an agent's token is refused, whatever it holds.\n\nAn answer is a choice, not new authority: it changes no money, link, plan or permission, and the agent reads it at its next run. The first answer stands. The same one again, from anyone, succeeds and changes nothing, so a lost answer can be sent again; another is a 409, and so is any answer to a question that has expired.",
         "operationId": "answerAgentQuestion",
         "parameters": [
           {
@@ -2074,7 +2074,7 @@
             }
           },
           "409": {
-            "description": "`conflict`: it was answered otherwise already, or its last day is over. `detail` says which.",
+            "description": "`conflict`: it was answered otherwise already, its last day is over, or its agent's token was revoked. `detail` says which.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29888,7 +29888,7 @@
       },
       "QuestionState": {
         "type": "string",
-        "description": "What became of a question. Nothing stores it: a question expires with the household's day.",
+        "description": "What became of a question. Nothing stores it: one that nobody answered expires when its last\nday is over in the household, or once its agent's token is revoked.",
         "enum": [
           "open",
           "answered",
