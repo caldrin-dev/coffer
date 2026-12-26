@@ -561,11 +561,13 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "Why net worth moved between the ends of two days, in parts that add up to `total`. \
                Use it before you look for a reason in transactions. For October send `from` \
-               2026-09-30 and `to` 2026-10-31.\n\n\
+               2026-09-30 and `to` 2026-10-31; for the last month, today's date a month ago, not \
+               the day before it.\n\n\
                `saved` is income less spending as filed, `paid_down` how much less loans owe, \
                `earned` what investments made or lost at least, an estimate, `exchange_rates` \
-               what rates alone did, and `added_or_closed` accounts arriving or closing, which \
-               nobody earned or lost.\n\n\
+               what rates alone did, and `added_or_closed` accounts new to coffer or closed, which \
+               nobody earned or lost: `list_accounts` says which, and a card that is new and owes \
+               money makes it negative.\n\n\
                Say what coffer doesn't know, never guess it: `not_explained`, which `unexplained` \
                lists by account and `reason`; `paid_in_unlinked`, paid into investments with \
                nothing saying from where; and `not_split` in `investments`, which may be no \
