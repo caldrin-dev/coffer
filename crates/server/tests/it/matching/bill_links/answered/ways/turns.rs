@@ -595,8 +595,8 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let second = jiff::SignedDuration::from_secs(1);
         home.rent.world.server.clock.advance(second);
         let before = home.words().await;
-        let had_bills = home.bill_days().await;
-        let by= if one.by_agent { &agent } else { &alice };
+        let bills_before = home.bill_days().await;
+        let by = if one.by_agent { &agent } else { &alice };
         let on = home.day(one);
         let is_of_the_end = [ENDS, GOES_ON].contains(&one.kind);
         let settled = if is_of_the_end {
@@ -644,8 +644,8 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         }
         home.keeps_the_days_of(&settled, &had);
         // What was said of a day waits on it while the rent is a budget, wherever its days go.
-        let has_bills = home.bill_days().await;
-        let went = |on| went(on, &had_bills, &has_bills);
+        let bills_now = home.bill_days().await;
+        let went = |on| went(on, &bills_before, &bills_now);
         listed.after(&home, one, done.is_ok()).await;
         // Only her own change leaves a bill she answered for without a day. Then none is as it was.
         let moved = given.into_iter();
