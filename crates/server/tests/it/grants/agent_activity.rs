@@ -223,7 +223,7 @@ async fn a_period_is_at_most_92_days() {
 /// Entries that no agent's token can cause: what a person does signed in, what a sync, a job or a
 /// command on the host does, and what no operation of the API does.
 const NO_AGENTS: &str = "
-    app_session.approve app_session.end app_session.start bill.keep_amount bill.link
+    agent_question.answer app_session.approve app_session.end app_session.start bill.keep_amount bill.link
     bill.link_corrected bill.unlink bill_answers.copy budget.open connection.cursor_passed connection.forget connection.key_lost
     connection.release_cursor connection.release_withdrawn household.earlier_zone household.theme
     invite.create invite.revoke member.appearance member.create member.disable member.role

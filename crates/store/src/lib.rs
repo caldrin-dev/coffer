@@ -3,8 +3,10 @@
 
 mod accounts;
 mod agent_activity;
+mod agent_questions;
 mod agent_reports;
 mod agent_tokens;
+mod agent_words;
 mod app_sessions;
 mod audit;
 mod balances;
@@ -77,6 +79,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 pub use accounts::{AccountChanges, AccountRecord, NewAccount};
 pub use agent_activity::AgentEntries;
+pub use agent_questions::{AgentQuestionRecord, ChosenAnswer, NewAgentQuestion};
 pub use agent_reports::{AgentReportRecord, NewAgentReport};
 pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use app_sessions::{

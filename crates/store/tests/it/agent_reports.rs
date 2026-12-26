@@ -133,6 +133,34 @@ async fn listed(store: &Store, limit: u32) -> Vec<AgentReportId> {
 }
 
 #[tokio::test]
+async fn the_database_keeps_a_report_as_it_was_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let _store = Store::open(&path).await.unwrap();
+    let pool = pool_at(&path).await;
+    let tokens = tokens_of(&pool, &[TokenAreas::Everything]).await;
+    sqlx::query(
+        "INSERT INTO agent_reports (id, agent_id, from_day, to_day, words, findings_json, \
+         created_at) VALUES (?, ?, '2026-10-01', '2026-10-07', 'fine', '[]', 0)",
+    )
+    .bind(AgentReportId::new().to_string())
+    .bind(tokens[0].to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    for change in [
+        "INSERT OR REPLACE INTO agent_reports (id, agent_id, from_day, to_day, words, \
+         findings_json, created_at) SELECT id, agent_id, from_day, to_day, 'other', \
+         findings_json, created_at FROM agent_reports",
+        "UPDATE agent_reports SET words = 'other'",
+        "DELETE FROM agent_reports",
+    ] {
+        let changed = sqlx::query(change).execute(&pool).await;
+        assert!(changed.is_err(), "{change}");
+    }
+}
+
+#[tokio::test]
 async fn a_report_whose_id_isnt_one_ends_no_page() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("coffer.db");

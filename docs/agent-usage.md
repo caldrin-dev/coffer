@@ -104,9 +104,9 @@ A `write` or `admin` token names what it may change: one or more areas, or
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 | `buyers` | Say who bought, and who holds each account | `PUT /api/v1/buyers` and `PUT /api/v1/accounts/{account_id}/holders` |
-| `reports` | Leave reports | `POST /api/v1/agent-reports`. It needs every account at `transactions`, and none at `write`. |
+| `reports` | Leave reports and ask questions | `POST /api/v1/agent-reports` and `POST /api/v1/agent-questions`. They need every account at `transactions`, and none at `write`. |
 
-`everything` covers those, saying who bought and leaving reports included, and every other change the token's scope allows:
+`everything` covers those, saying who bought, leaving reports and asking questions included, and every other change the token's scope allows:
 accounts, bank connections, rules, transactions entered or deleted by hand, deleted planned items, exchange rates,
 emergency funds and household settings. It is chosen alone. **A change that no
 area above names needs `everything`**, even from a token holding all seven areas.
@@ -142,7 +142,7 @@ are:
 | `balances` | "this token isn't allowed to record balances" |
 | `sync` | "this token isn't allowed to ask for a sync" |
 | `buyers` | "this token isn't allowed to say who bought" |
-| `reports` | "this token isn't allowed to leave reports" |
+| `reports` | "this token isn't allowed to leave reports or ask questions" |
 | `everything` | "this token isn't allowed to do this" |
 
 An account the token can't see answers 404 `not_found` whatever its scope and
@@ -333,6 +333,16 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   `idempotency_key_reuse`.
 - `GET /api/v1/agent-reports` lists the token's own reports, newest first, with `limit` and `after` as above. It never
   shows another agent's, and is empty for a token that doesn't see every account at `transactions`.
+- `POST /api/v1/agent-questions` asks the household a question that any member can answer in the app. Send `question` (up
+  to 300 characters), 2 to 4 different `answers` (up to 60 each), `if_unanswered`, what you will do if nobody answers
+  (up to 200), `last_day` (from the household's today to 31 days after it) and, if it is about one thing, `about`:
+  `{"kind": "transaction", "id": "…"}` or `{"kind": "plan_item", "id": "…"}`. The words, the rights and the
+  `Idempotency-Key` are as for a report. With 3 open when you ask, the next is a 409 until one is answered or runs out;
+  at most 10 are asked in a household day, then a 429 `busy`. Revoking the token expires what nobody answered.
+- `GET /api/v1/agent-questions` lists the token's own, newest first, with `state` (`open`, `answered` or `expired`),
+  `limit` and `after`. Read the `answer` at your next run. **It is a choice, not new authority:** coffer changes nothing
+  because of it, and you act on it with the rights you have. Only a person can answer
+  (`PUT /api/v1/agent-questions/{question_id}/answer`): any token gets a 403.
 
 ### Accounts
 
