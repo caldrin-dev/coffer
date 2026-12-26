@@ -52,6 +52,8 @@ const ALL_OF_IT: usize = 3;
 /// The kinds that pause the item and take it up again.
 const PAUSES: usize = 18;
 const RESUMES: usize = 19;
+/// The kind that says that a payment paid the storage.
+const PAYS_STORAGE: usize = 11;
 /// The kinds that settle the month of a bill, as paid and as skipped.
 const SETTLES: [usize; 2] = [8, 9];
 /// The kind of turn that deletes the item.
@@ -134,12 +136,39 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
             by_agent,
         })
     };
-    let one = prop_oneof![
+    let alone = prop_oneof![
         4 => turn(members, false),
         6 => turn(agents, true),
         1 => turn(bank::kinds(), false),
     ];
-    proptest::collection::vec(one, 2..16)
+    let some = prop_oneof![
+        11 => alone.prop_map(|one| vec![one]),
+        1 => shared_and_corrected(),
+    ];
+    proptest::collection::vec(some, 2..16).prop_map(|turns| turns.concat())
+}
+
+/// Turns that seldom meet by chance: an agent shares a payment, a member says the same of the
+/// storage's part, the bank corrects it to less, and the agent lets go of the rent. The member's word
+/// is the heavier, so what the rent was paid is only known with the storage beside it.
+fn shared_and_corrected() -> impl Strategy<Value = Vec<Move>> {
+    let lets_go = proptest::sample::select(vec![DELETES, DELETES, PAID_OUTSIDE]);
+    (0..2_usize, lets_go).prop_map(|(payment, lets_go)| {
+        let turns = [
+            (SHARES, true),
+            (PAYS_STORAGE, false),
+            (bank::CORRECTS, false),
+            (lets_go, true),
+        ];
+        // Of the day 1, the bank's correction is one to less.
+        let turns = turns.map(|(kind, by_agent)| Move {
+            kind,
+            payment,
+            on: usize::from(kind == bank::CORRECTS),
+            by_agent,
+        });
+        turns.into()
+    })
 }
 
 /// The household that takes turns: 900 of the 1,000 of the first bill are paid, by name.

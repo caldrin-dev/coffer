@@ -8,7 +8,7 @@ const REPORTS: usize = 40;
 const CORRECTS_ITS_OWN: usize = 41;
 const TAKES_BACK: usize = 42;
 /// It corrects one of the payments of the beginning, by 2 cents up or down.
-const CORRECTS: usize = 43;
+pub(super) const CORRECTS: usize = 43;
 
 pub(super) fn kinds() -> Vec<usize> {
     vec![REPORTS, REPORTS, CORRECTS_ITS_OWN, TAKES_BACK, CORRECTS]
