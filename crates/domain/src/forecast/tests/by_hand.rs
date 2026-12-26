@@ -176,7 +176,7 @@ fn bill(
         left_minor,
         is_held: is_open,
         held_minor: left_minor,
-        lent_minor: 0,
+        lent: Vec::new(),
         is_said_owed: false,
         payments: Vec::new(),
         paid_by: paid_by.collect(),

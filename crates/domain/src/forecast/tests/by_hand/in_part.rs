@@ -249,7 +249,10 @@ fn a_cover_and_a_part_payment_each_lower_the_need_once() {
 fn what_a_date_lent_is_covered_and_not_paid() {
     let repair = one_off("Repair", usd(1_000), DEC_10, CategoryId::new());
     let lent = Bill {
-        lent_minor: 200,
+        lent: vec![crate::bills::LentTo {
+            cover: CoverId::new(),
+            amount_minor: 200,
+        }],
         held_minor: 500,
         ..bill(&repair, DEC_10, 1_000, &[300], None)
     };

@@ -13,7 +13,7 @@ use proptest::{collection, prop_assert, prop_assert_eq, proptest};
 
 use super::super::{budget, cash, eur, every, household, one_off, spent, stored, usd};
 use super::{Answers, bill, id};
-use crate::bills::{Bill, BillState, ClosedBy};
+use crate::bills::{Bill, BillState, ClosedBy, LentTo};
 use crate::forecast::{
     CoverInput, ForecastInput, ItemInput, ItemLine, LineSource, MUST_PAY_DAYS, months_after,
 };
@@ -56,8 +56,10 @@ fn fated(item: &ItemInput, on: Date, as_of: Date, fate: Fate, may_lend: bool) ->
             BillState::Open
         };
         if may_lend {
-            made.lent_minor = made.left_minor * lent_percent / 100;
-            made.held_minor = made.left_minor - made.lent_minor;
+            made.lend(vec![LentTo {
+                cover: CoverId::new(),
+                amount_minor: made.left_minor * lent_percent / 100,
+            }]);
         }
     }
     made.amount.currency = item.amount.currency;
@@ -201,7 +203,7 @@ impl Household {
             if window.contains(&one.id.on) {
                 expected[0] += wide(one.amount);
                 expected[1] += i128::from(one.paid_minor);
-                expected[2] += i128::from(one.lent_minor);
+                expected[2] += i128::from(one.lent_minor());
             }
         }
         // Those past the last bill cost what is planned.
@@ -308,7 +310,7 @@ proptest! {
             // A bucket doesn't know yet what covers took of single dates.
             let open = household.open(item, currency);
             let of_month = open.filter(|bill| (month_start..next_month).contains(&bill.id.on));
-            let lent: i128 = of_month.map(|bill| i128::from(bill.lent_minor)).sum();
+            let lent: i128 = of_month.map(|bill| i128::from(bill.lent_minor())).sum();
             let earlier = household.late(item, currency, last_month)
                 - household.late(item, currency, month_start);
             prop_assert_eq!(wide(bucket.left) - lent, needed - earlier, "a bucket");
@@ -369,7 +371,7 @@ fn households_cover_the_cases() {
         let parts: Vec<&Bill> = bills.iter().filter(in_part).collect();
         later += usize::from(parts.iter().any(|bill| month_of(bill) > month));
         late += usize::from(parts.iter().any(|bill| month_of(bill) < month));
-        lent += usize::from(parts.iter().any(|bill| bill.lent_minor > 0));
+        lent += usize::from(parts.iter().any(|bill| bill.lent_minor() > 0));
         let lenders: Vec<CoverSource> = input.covers.iter().map(|cover| cover.from).collect();
         covered += usize::from(parts.iter().any(|bill| {
             month_of(bill) == month && lenders.contains(&CoverSource::Bucket(bill.id.item))
