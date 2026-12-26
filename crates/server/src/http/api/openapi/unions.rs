@@ -3,7 +3,7 @@
 //! alternatives inline and say nothing of the field. Only the document changes, never what is
 //! sent.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use utoipa::openapi::schema::{Discriminator, Schema};
@@ -37,6 +37,7 @@ pub(super) fn name_alternatives(document: &mut OpenApi) {
     let Some(components) = document.components.as_mut() else {
         return;
     };
+    let taken: BTreeSet<String> = components.schemas.keys().cloned().collect();
     let mut named = BTreeMap::new();
     for (union, schema) in &mut components.schemas {
         let RefOr::T(Schema::OneOf(one_of)) = schema else {
@@ -49,7 +50,7 @@ pub(super) fn name_alternatives(document: &mut OpenApi) {
             let Some(name) = own_name(inline).map(|own| format!("{union}{}", pascal(&own))) else {
                 continue;
             };
-            if named.contains_key(&name) {
+            if taken.contains(&name) || named.contains_key(&name) {
                 continue;
             }
             let reference = RefOr::Ref(Ref::from_schema_name(name.as_str()));
@@ -157,4 +158,46 @@ fn pascal(text: &str) -> String {
             first.into_iter().chain(letters)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use utoipa::openapi::OpenApi;
+
+    use super::name_alternatives;
+
+    #[test]
+    fn a_name_that_is_taken_replaces_no_schema() {
+        let alternative = |word: &str| {
+            json!({"type": "object", "required": ["kind"],
+                "properties": {"kind": {"type": "string", "enum": [word]}}})
+        };
+        let other = json!({"type": "string"});
+        let mut document: OpenApi = serde_json::from_value(json!({
+            "openapi": "3.1.0",
+            "info": {"title": "Shapes", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Shape": {"oneOf": [alternative("round"), alternative("flat"), alternative("flat")]},
+                "ShapeRound": other,
+            }},
+        }))
+        .unwrap();
+
+        name_alternatives(&mut document);
+
+        let written: Value = serde_json::to_value(&document).unwrap();
+        let schemas = &written["components"]["schemas"];
+        assert_eq!(schemas["ShapeRound"], other);
+        assert_eq!(schemas["ShapeFlat"], alternative("flat"));
+        assert_eq!(
+            schemas["Shape"]["oneOf"],
+            json!([
+                alternative("round"),
+                {"$ref": "#/components/schemas/ShapeFlat"},
+                alternative("flat"),
+            ])
+        );
+    }
 }

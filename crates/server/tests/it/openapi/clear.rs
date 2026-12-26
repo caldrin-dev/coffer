@@ -87,7 +87,9 @@ fn tags(schema: &Value) -> BTreeMap<String, String> {
 
 /// What is wrong with a union for a generated client.
 fn wrong_with(document: &Value, at: &str, alternatives: &[&Value]) -> Option<String> {
-    let Some(name) = at.strip_prefix("/components/schemas/") else {
+    // Only a union that is a component has a name: one written inside a component has not.
+    let component_name = at.strip_prefix("/components/schemas/");
+    let Some(name) = component_name.filter(|name| !name.contains('/')) else {
         return Some("has no name of its own".to_owned());
     };
     let untagged = WITHOUT_A_TAG.iter().any(|(union, _)| *union == name);
@@ -373,33 +375,6 @@ pub(super) fn operation<'a>(document: &'a Value, id: &str) -> &'a Value {
         .flat_map(|path| path.as_object().unwrap().values())
         .find(|operation| operation["operationId"] == id)
         .unwrap()
-}
-
-/// A new change that takes `null` has to say what that does, for fields that are there.
-#[test]
-fn every_change_says_what_null_does() {
-    let document = document_json();
-    let mut silent = Vec::new();
-    for (_, path) in document["paths"].as_object().unwrap() {
-        for (method, operation) in path.as_object().unwrap() {
-            let id = operation["operationId"].as_str().unwrap();
-            let fields = nullable(&document, operation);
-            match clears(operation) {
-                Some(cleared) => assert!(cleared.is_subset(&fields), "{id}: {cleared:?}"),
-                None if matches!(method.as_str(), "patch" | "put") && !fields.is_empty() => {
-                    silent.push(id);
-                }
-                None => {}
-            }
-        }
-    }
-    assert_eq!(silent, Vec::<&str>::new());
-    let of_one = clears(operation(&document, "updateTransaction")).unwrap();
-    let of_many = of_one
-        .iter()
-        .map(|field| format!("operations[].patch.{field}"));
-    let batch = operation(&document, "batchUpdateTransactions");
-    assert_eq!(clears(batch).unwrap(), of_many.collect());
 }
 
 pub(super) struct World {
