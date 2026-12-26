@@ -6,12 +6,14 @@
 //! shortfall.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use jiff::civil::Date;
 use serde::Serialize;
 
 use super::{CoverInput, MonthsRecord};
 use crate::accounts::{BelongsTo, LiquidityClass};
+use crate::bills::Bills;
 use crate::fx::RateBook;
 use crate::ids::{
     AccountId, CategoryId, ConnectionId, PlannedItemId, ProviderAccountId, TransactionId,
@@ -28,9 +30,23 @@ mod doubts;
 
 pub use doubts::{Blocker, Caution};
 
+/// Where whoever reads what became of the bills takes that from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BillsSource {
+    /// The old rule, which matches [`ForecastInput::spent_transactions`] to the bills on each read.
+    OldRule,
+    /// These, as they are, with what they take off budgets: nothing is matched, so no refund is said
+    /// to be [beside a paid bill](Caution::RefundBesidePaidBill). The server hands in none before
+    /// step 9 of the bill matching design.
+    HandedIn(Arc<Bills>),
+}
+
 /// Everything one forecast reads, gathered by the caller at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForecastInput {
+    /// What became of the bills in `items`. It changes nothing in a
+    /// [record of months](super::record_months), nor for planned income.
+    pub bills: BillsSource,
     /// The household's day.
     pub today: Date,
     /// The first day of the window.
