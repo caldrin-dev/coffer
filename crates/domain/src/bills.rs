@@ -31,7 +31,7 @@ mod todays;
 mod types;
 mod ways;
 
-pub use book::shares;
+pub use book::{more_than_asked, shares};
 pub use budgets::BudgetSpending;
 pub use caution::{BillUnpaid, UnpaidAmount};
 pub use common_words::{CommonWord, CommonWords, MOST_WORDS, common_words, words_since};

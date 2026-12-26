@@ -52,7 +52,7 @@ use self::standing::Beside;
 use crate::tasks::{Backoff, pause, supervise};
 
 pub(crate) use self::input::bill_days;
-pub(crate) use self::kept::PlanBefore;
+pub(crate) use self::kept::{PlanBefore, is_still_paid};
 pub(crate) use self::said::{ItemSaid, Matched, SaidOfBills};
 
 /// Who the audit log says made or took back coffer's own links.

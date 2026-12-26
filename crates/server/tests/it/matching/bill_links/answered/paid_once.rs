@@ -2,6 +2,7 @@
 //! linked by hand beside others, a settled month, a refund, and what a merge or a member's word
 //! leaves of it.
 
+mod stays_paid;
 mod together;
 
 use coffer_domain::plan::SettlementKind;

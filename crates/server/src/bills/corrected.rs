@@ -121,9 +121,42 @@ async fn worked_out(
         let before = taken.get(&link.bill).map_or(0, |taken| taken.minor_units);
         // A share is never below 0, so only the sum can be too much.
         let less = of(&paid, link.bill) - of(&pays, link.bill);
-        (link, before.saturating_add(less))
+        (link, before.saturating_add(less).max(0))
     });
-    Ok(links.collect())
+    let mut links: Vec<(BillLink, i64)> = links.collect();
+    let before = taken.values().map(|taken| i128::from(taken.minor_units));
+    let given_back = i128::from(one.is_minor) - i128::from(one.was_minor);
+    if given_back > 0 {
+        let still = (before.sum::<i128>() - given_back).max(0);
+        take_no_more(&mut links, &pays, still);
+    }
+    Ok(links)
+}
+
+/// Lowers what was taken off `links` until it comes to `still`, what banks take off their payment once
+/// they gave some of it back. By the shares alone it comes to more only once somebody said that less of
+/// the payment paid a bill: the share of that link no longer grows with the payment. So links by hand
+/// come first, each down to what it lacks of its amount, beside what it `pays`.
+fn take_no_more(links: &mut [(BillLink, i64)], pays: &BTreeMap<BillId, i64>, still: i128) {
+    let all = links.iter().map(|(_, taken)| i128::from(*taken));
+    let mut too_much = all.sum::<i128>() - still;
+    for of_coffers in [false, true] {
+        let of_them = links.iter_mut();
+        for (link, taken) in of_them.filter(|(link, _)| is_coffers(link) == of_coffers) {
+            let pays = pays.get(&link.bill).copied().unwrap_or(0);
+            // coffer's own is of the whole payment, whatever it is of.
+            let lacks = if of_coffers {
+                0
+            } else {
+                link.amount_minor.saturating_sub(pays)
+            };
+            let spare = i128::from(taken.saturating_sub(lacks).max(0));
+            let less = too_much.clamp(0, spare);
+            // No more than what was taken, so it fits.
+            *taken = taken.saturating_sub(i64::try_from(less).unwrap_or(*taken));
+            too_much -= less;
+        }
+    }
 }
 
 async fn write(

@@ -193,6 +193,9 @@ impl Corrected {
                 kept.holds_beside_a_bank(bill, (was, is), (had, has));
             } else if one.kind == MERGES {
                 kept.merged(now, (had, has));
+            } else if was.is_paused && !is.is_paused {
+                // What banks left of its payments meanwhile is asked now.
+                kept.is_judged_for_too_little(bill, (was, is), (had, has), &paid);
             }
             // What was taken off a link goes with it.
             let is_linked = |id: &TransactionId| has.of(now).any(|link| link.transaction == *id);
@@ -215,12 +218,24 @@ impl Corrected {
                 // so it costs what is planned, and what was taken off is forgotten unless somebody's
                 // word had closed it too.
                 let mut stay = pays.clone();
-                stay.retain(|id, _| paid.contains_key(id));
+                // What somebody said that a payment paid takes its place at once.
+                let is_said = bill == now && !one.is_a_banks() && one.kind != MERGES;
+                let said = had.said_since(has).filter(|link| link.bill == now);
+                let said: BTreeSet<_> = said.map(|link| link.transaction).collect();
+                stay.retain(|id, _| paid.contains_key(id) || is_said && said.contains(id));
+                if one.kind == TAKES_BACK {
+                    // Nor did a payment stay whose word went, though coffer links it again after.
+                    let words = had.of(bill).filter(|link| !is_coffers(link));
+                    let words: BTreeSet<_> = words.map(|link| link.transaction).collect();
+                    let again = has.of(now).filter(|link| is_coffers(link));
+                    for link in again.filter(|link| words.contains(&link.transaction)) {
+                        stay.remove(&link.transaction);
+                    }
+                }
                 let before = was.bills.get(&bill.on);
                 let is_exact = before.is_some_and(|before| before.shown["approximate"] == false);
-                if is_exact && bill == now && !one.is_a_banks() && one.kind != MERGES {
-                    let gave_way = kept.opened_by_a_word(bill, (had, has));
-                    stay.retain(|id, _| !gave_way.contains(id));
+                if is_said && is_exact && stood == Paid::Whole {
+                    kept.stays_paid_beside_words(bill, (had, has));
                 }
                 let held = kept.stands(&stay);
                 if stood != Paid::Not && held == Paid::Not {
@@ -240,22 +255,23 @@ impl Corrected {
 }
 
 impl Kept {
-    /// The payments whose links gave way to somebody's word that another payment paid `bill`, if what
-    /// then pays it is less than all of it (§6). It is open until they are matched again, so it costs
-    /// what is planned now, though the same links may pay it after. cof-1bz.41 is to keep it paid, and
-    /// then this goes.
-    fn opened_by_a_word(
-        &self,
-        bill: BillId,
-        (had, has): (&Payments, &Payments),
-    ) -> BTreeSet<TransactionId> {
-        let gave_way = had.gave_way(has, bill, self.costs.minor);
-        let mut rest = has.paid_of(bill);
-        rest.retain(|id, _| !gave_way.contains(id));
-        if self.stands(&rest) == Paid::Whole {
-            return BTreeSet::new();
+    /// `bill` was paid whole, and somebody said what a payment paid of it, or that one of its payments
+    /// paid another bill too. While what they said and what is left of coffer's payments come to all of
+    /// it, it is paid still (§6).
+    fn stays_paid_beside_words(&self, bill: BillId, (had, has): (&Payments, &Payments)) {
+        let is_its = |link: &BillPaymentRecord| {
+            let mut own = had.of(bill);
+            link.bill == bill || own.any(|one| one.transaction == link.transaction)
+        };
+        if !had.said_since(has).any(is_its) {
+            return;
         }
-        gave_way
+        let is_covered = self.stands(&had.beside_the_words(has, bill)) == Paid::Whole;
+        let is_paid = self.stands(&has.paid_of(bill)) == Paid::Whole;
+        assert!(
+            is_paid || !is_covered,
+            "a word opened a bill that its payments pay"
+        );
     }
 
     /// A bill that was paid before a turn and after it costs what it did, whatever the turn was.
@@ -307,19 +323,8 @@ impl Kept {
             return;
         }
         let bills = was.bills.get(&bill.on).zip(is.bills.get(&bill.on));
-        if let Some((before, now)) = bills
-            && self.may_close_too_little(&had.of(bill).collect::<Vec<_>>(), before, &pays)
-        {
-            // They are judged as any new one then, once the payment counts, and none closes a bill for
-            // so little.
-            let sum: i64 = pays.values().sum();
-            let is_sure = !self.is_little(sum + self.off_of(&pays).least);
-            let mut links = has.of(bill);
-            let is_another = links.any(|link| !pays.contains_key(&link.transaction));
-            let closes = has.of(bill).any(|link| link.closes && is_coffers(link));
-            let is_idle = is.idle().any(|link| day(&link["due_on"]) == bill.on);
-            let stays_closed = is_sure && !is_another && !is_idle && closes && is_closed(now);
-            assert!(!stays_closed, "next to nothing closes a bill");
+        // While the item is paused every link stays (§7), and it is asked once the item is taken up.
+        if !is.is_paused && self.is_judged_for_too_little(bill, (was, is), (had, has), &pays) {
             return;
         }
         for link in follow.of(bill) {
@@ -372,6 +377,33 @@ impl Kept {
                 "something else is left than what a bank took off"
             );
         }
+    }
+
+    /// Whether banks may have left too little of what `pays` the bill for coffer's own links to close it.
+    /// They are judged as any new one then, once the payment counts, and none closes it for so little.
+    fn is_judged_for_too_little(
+        &self,
+        bill: BillId,
+        (was, is): States,
+        (had, has): (&Payments, &Payments),
+        pays: &BTreeMap<TransactionId, i64>,
+    ) -> bool {
+        let bills = was.bills.get(&bill.on).zip(is.bills.get(&bill.on));
+        let Some((before, now)) = bills else {
+            return false;
+        };
+        if !self.may_close_too_little(&had.of(bill).collect::<Vec<_>>(), before, pays) {
+            return false;
+        }
+        let sum: i64 = pays.values().sum();
+        let is_sure = !self.is_little(sum + self.off_of(pays).least);
+        let mut links = has.of(bill);
+        let is_another = links.any(|link| !pays.contains_key(&link.transaction));
+        let closes = has.of(bill).any(|link| link.closes && is_coffers(link));
+        let is_idle = is.idle().any(|link| day(&link["due_on"]) == bill.on);
+        let stays_closed = is_sure && !is_another && !is_idle && closes && is_closed(now);
+        assert!(!stays_closed, "next to nothing closes a bill");
+        true
     }
 
     fn is_little(&self, paid: i64) -> bool {
