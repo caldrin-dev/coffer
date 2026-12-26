@@ -223,6 +223,15 @@ impl Corrected {
                 let said = had.said_since(has).filter(|link| link.bill == now);
                 let said: BTreeSet<_> = said.map(|link| link.transaction).collect();
                 stay.retain(|id, _| paid.contains_key(id) || is_said && said.contains(id));
+                if one.kind == TAKES_BACK {
+                    // Nor did a payment stay whose word went, though coffer links it again after.
+                    let words = had.of(bill).filter(|link| !is_coffers(link));
+                    let words: BTreeSet<_> = words.map(|link| link.transaction).collect();
+                    let again = has.of(now).filter(|link| is_coffers(link));
+                    for link in again.filter(|link| words.contains(&link.transaction)) {
+                        stay.remove(&link.transaction);
+                    }
+                }
                 let before = was.bills.get(&bill.on);
                 let is_exact = before.is_some_and(|before| before.shown["approximate"] == false);
                 if is_said && is_exact && stood == Paid::Whole {

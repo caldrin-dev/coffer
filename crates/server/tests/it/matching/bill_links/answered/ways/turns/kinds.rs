@@ -5,6 +5,8 @@ use super::*;
 
 /// The kind of turn that says what paid a bill was all of it.
 pub(super) const ALL_OF_IT: usize = 3;
+/// The kind that takes back what was said of a bill.
+pub(super) const TAKES_BACK: usize = 7;
 /// The kind that has a rent of every month end after its bill of November.
 pub(super) const ENDS_IN_NOVEMBER: usize = 17;
 /// The kinds that pause the item and take it up again.

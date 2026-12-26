@@ -292,6 +292,33 @@ async fn an_approximate_bill_of_which_a_bank_leaves_too_little_opens_whatever_is
     }
 }
 
+/// Alice says that the 500 paid the rent and are what it costs, and plans 1,200 since. Once she takes
+/// that back nothing closes the bill, so it costs what is planned before any payment is matched. The
+/// same 500 are linked to it again then, now by coffer, and don't close it at the 500 of before.
+#[tokio::test]
+async fn a_word_taken_back_opens_a_bill_that_the_same_payment_is_linked_to_again() {
+    let turn = |kind| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent: false,
+    };
+    let plans_1_200 = 13;
+    let turns = [
+        (turn(COSTS_NOW), "paid", [500, 500, 0]),
+        (turn(plans_1_200), "paid", [500, 500, 0]),
+        (turn(TAKES_BACK), "open", [1_200, 800, 400]),
+    ];
+    let home = Household::new(false).await;
+    for (one, state, amounts) in &turns {
+        home.takes(one).await;
+        let name = format!("the turn of kind {}", one.kind);
+        home.shows(&name, NOVEMBER, state, *amounts).await;
+    }
+    let turns = turns.map(|(one, ..)| one);
+    members_words_stand(false, false, turns.into()).await;
+}
+
 /// The rent cost 1,000, and 500 and 300 closed it as it is approximate. The bank makes the 300 a 200,
 /// and the 500 paid the storage: the 200 left are under a quarter. While the rent is paused coffer's
 /// link stays, whichever of the two came first and whatever the bank corrects for the storage. The bill
