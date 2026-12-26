@@ -72,7 +72,7 @@ struct Bill {
 
 /// An item with its bills. One that is paused is read as it would be if it weren't.
 struct State {
-    /// The days it has bills on, by its plan. None once it is deleted.
+    /// The days it has bills on, by its plan: none in a month when it is a budget, or once it is deleted.
     days: Vec<Date>,
     bills: BTreeMap<Date, Bill>,
     /// What is said of the item. `Null` once it is deleted.
@@ -156,8 +156,13 @@ impl State {
             let cost = (values.amount, values.direction, values.spending);
             (month.first_day(), format!("{cost:?}"))
         });
+        // The days of a budget are no bill's.
+        let is_a_bill = |on: &Date| {
+            let month = coffer_domain::plan::CalendarMonth::of(*on).unwrap();
+            json!(record.values_in(month).spending) == "bill"
+        };
         Self {
-            days: days.to_vec(),
+            days: days.iter().copied().filter(is_a_bill).collect(),
             bills,
             said,
             is_paused: !item.active,
@@ -242,22 +247,30 @@ impl State {
         words
     }
 
-    /// The first day that a schedule is a word on which left the item as it `is`: that of `month`, or
-    /// if only the end is another, the first that it takes away or gives back.
-    fn first_spoken_of(&self, is: &Self, month: Date) -> Date {
+    /// Whether the schedule that left the item as it `is` is a word on the bill of `line`: on each from
+    /// `month` on, or if only the end is another, on those it takes away or gives back. One that was no
+    /// bill before either is over if its own day is after the end.
+    fn is_of_the_days(&self, is: &Self, line: &Line, month: Date) -> bool {
+        if self.schedules == is.schedules {
+            return false;
+        }
         let (had, has) = (&self.schedule, &is.schedule);
         let is_an_end = ["every", "unit", "anchor_on"]
             .iter()
             .all(|of| had[of] == has[of]);
-        let ends = [had, has].map(|one| &one["end_on"]).into_iter();
-        let ends = ends.filter(|end| !end.is_null()).map(day);
-        let end = ends.min().filter(|_| is_an_end);
-        end.map_or(month, |end| end.tomorrow().unwrap())
+        if !is_an_end {
+            return self.day_now(is, line) >= month;
+        }
+        let is_there = |state: &Self| in_month(&state.days, line.on).len() > line.place;
+        let mut ends = [had, has].map(|one| &one["end_on"]).into_iter();
+        match (is_there(self), is_there(is)) {
+            (false, false) => ends.any(|end| !end.is_null() && day(end) < line.on),
+            (was, is) => was != is,
+        }
     }
 
-    /// Whether a member whose turn left the item as it `is` spoke of the bill of `line`. A schedule
-    /// that she sent is a word on the days from `since` on.
-    fn is_known(&self, is: &Self, line: &Line, since: Date) -> bool {
+    /// Whether a member whose turn in `month` left the item as it `is` spoke of the bill of `line`.
+    fn is_known(&self, is: &Self, line: &Line, month: Date) -> bool {
         let refused = |of: &Self| {
             let refused = of.said["refused_payments"]["shown"].as_array();
             refused.cloned().unwrap_or_default()
@@ -277,7 +290,7 @@ impl State {
                 links.any(|link| link["transaction"] == no["transaction"])
             })
             || costs.any(|((from, _), _)| *from <= line.on)
-            || (self.schedules != is.schedules && on >= since)
+            || self.is_of_the_days(is, line, month)
     }
 }
 
@@ -445,7 +458,6 @@ impl Listed {
         let is_a_members = !one.by_agent && !one.is_a_banks();
         let mut lines = std::mem::take(&mut self.lines);
         let is = self.is(item);
-        let since = was.first_spoken_of(is, self.this_month);
         let mut back = Vec::new();
         lines.retain(|line| {
             if line.item != item {
@@ -456,7 +468,7 @@ impl Listed {
             if now.is_some_and(|now| now.comes_to.is_at_least(&line.before)) {
                 back.push(line.bill());
             }
-            let is_known = is_a_members && was.is_known(is, line, since);
+            let is_known = is_a_members && was.is_known(is, line, self.this_month);
             !is_known && !back.contains(&line.bill())
         });
         for (&on, bill) in was.bills.iter().filter(|_| one.by_agent) {
@@ -506,12 +518,14 @@ impl Listed {
     }
 
     /// An agent's pause is listed once from the turn that made it, for as long as it lasts and no
-    /// member spoke of the rent since. A member's never is.
+    /// member spoke of the rent since. A member's never is, nor one while the rent is a budget and has
+    /// no bill.
     async fn check_pause(&mut self, home: &Household, one: &Move, page: &Value, at: Timestamp) {
         self.paused = self.paused.or(Some((at, one.by_agent)));
         self.paused = self.paused.filter(|_| self.states[0].is_paused);
         let mut expected = Vec::new();
-        if let Some((since, true)) = self.paused {
+        let has_bills = !self.states[0].days.is_empty();
+        if let Some((since, true)) = self.paused.filter(|_| has_bills) {
             let stored = home.rent.stored().await;
             let mut tx = home.rent.world.server.store.begin().await.unwrap();
             let of_item = tx.bill_item_answers(self.items[0]).await.unwrap();

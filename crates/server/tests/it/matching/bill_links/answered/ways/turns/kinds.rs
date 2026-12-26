@@ -48,6 +48,16 @@ pub(super) const COSTS_DOLLARS: usize = 46;
 /// The kinds that mark the rent approximate, and take that back.
 pub(super) const MARKS: usize = 47;
 pub(super) const UNMARKS: usize = 48;
+/// The kinds that end a rent of every month from 5 November on the day after its first bill, or after
+/// its bill of December, and one of every week after its third.
+pub(super) const ENDS_AT_ONCE: usize = 49;
+pub(super) const ENDS_LATER: usize = 50;
+pub(super) const ENDS_THE_WEEKS: usize = 51;
+/// The kind that has the rent fall on the 8th from next month on.
+pub(super) const WAITS: usize = 52;
+/// The kinds that make a budget of the rent from this month on, and a bill again.
+pub(super) const IS_A_BUDGET: usize = 53;
+pub(super) const IS_A_BILL: usize = 54;
 
 fn costs(minor_units: i64, currency: &str, from: &str) -> Value {
     json!({
@@ -59,8 +69,10 @@ fn costs(minor_units: i64, currency: &str, from: &str) -> Value {
 impl Move {
     /// The change of plan that a turn of its kind makes.
     pub(super) fn plan_change(&self) -> Value {
-        let mut ends = monthly(NOVEMBER);
-        ends["end_on"] = json!("2026-11-30");
+        let ends = |mut schedule: Value, on: &str| {
+            schedule["end_on"] = json!(on);
+            json!({ "schedule": schedule })
+        };
         // In number as much as the dollars, less and more.
         let euros = [1_000, 700, 1_200][self.payment];
         match self.kind {
@@ -68,7 +80,13 @@ impl Move {
             14 => costs(400, "USD", "next_month"),
             15 => json!({"schedule": monthly("2026-11-08")}),
             16 => json!({"schedule": monthly(NOVEMBER)}),
-            ENDS_IN_NOVEMBER => json!({"schedule": ends}),
+            ENDS_IN_NOVEMBER => ends(monthly(NOVEMBER), "2026-11-30"),
+            ENDS_AT_ONCE => ends(monthly(NOVEMBER), "2026-11-06"),
+            ENDS_LATER => ends(monthly(NOVEMBER), "2026-12-20"),
+            ENDS_THE_WEEKS => ends(weekly(NOVEMBER), "2026-11-20"),
+            WAITS => json!({"schedule": monthly("2026-12-08"), "effective_from": "next_month"}),
+            IS_A_BUDGET => json!({"spending": "budget"}),
+            IS_A_BILL => json!({"spending": "bill"}),
             PAUSES => json!({"active": false}),
             RESUMES => json!({"active": true}),
             20 => json!({"schedule": weekly(NOVEMBER)}),
@@ -79,6 +97,15 @@ impl Move {
             COSTS_DOLLARS => costs(1_000, "USD", "this_month"),
             _ => unreachable!("no change of plan"),
         }
+    }
+
+    /// The schedule that it gives the rent, if it gives one.
+    pub(super) fn schedule(&self) -> Option<Value> {
+        let gives =
+            (13..DELETES).contains(&self.kind) || (ENDS_AT_ONCE..=WAITS).contains(&self.kind);
+        let mut change = gives.then(|| self.plan_change())?;
+        let schedule = change["schedule"].take();
+        (!schedule.is_null()).then_some(schedule)
     }
 
     /// Whether it says nothing of any bill, and reaches what links rest on.
@@ -100,6 +127,8 @@ pub(super) fn turns() -> impl Strategy<Value = Vec<Move>> {
     members.extend([FILES, SHARES, SHARES]);
     members.extend(FILES_BACK..=LAST);
     members.extend(of_values);
+    members.extend(ENDS_AT_ONCE..=ENDS_THE_WEEKS);
+    members.push(IS_A_BILL);
     let mut agents = vec![
         0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, FILES, 13, 14, 15, 16, 17, 18, 19,
         20, 21, 22, 23, DELETES, all, SHARES, SHARES, SHARES,
@@ -107,6 +136,9 @@ pub(super) fn turns() -> impl Strategy<Value = Vec<Move>> {
     agents.extend(of_item.iter().chain(&of_item));
     agents.extend((FILES_BACK..=LAST).chain(FILES_BACK..=LAST));
     agents.extend(of_values.iter().chain(&of_values));
+    agents.extend(ENDS_AT_ONCE..=ENDS_THE_WEEKS);
+    // Little can be said of the rent while it is a budget.
+    agents.extend([WAITS, WAITS, WAITS, IS_A_BUDGET, IS_A_BILL, IS_A_BILL]);
     let turn = |kinds: Vec<usize>, by_agent: bool| {
         let kinds = proptest::sample::select(kinds);
         // Of a weekly schedule, 3 is the last of November and 4 is of December.
@@ -133,6 +165,7 @@ pub(super) fn turns() -> impl Strategy<Value = Vec<Move>> {
         11 => alone.prop_map(|one| vec![one]),
         1 => shared_and_corrected(),
         1 => there_and_back(),
+        1 => ended_beside_other_days(),
     ];
     proptest::collection::vec(some, 2..16).prop_map(|turns| turns.concat())
 }
@@ -157,6 +190,37 @@ fn shared_and_corrected() -> impl Strategy<Value = Vec<Move>> {
             by_agent,
         });
         turns.into()
+    })
+}
+
+/// An agent plans the rent at nearly nothing and has other days wait for next month, or makes a budget
+/// of it that falls on another day than the bill did. Then a member gives it an end.
+fn ended_beside_other_days() -> impl Strategy<Value = Vec<Move>> {
+    let (on_the_5th, on_the_8th, costs_a_cent) = (16, 15, 23);
+    let of_months = [ENDS_IN_NOVEMBER, ENDS_AT_ONCE, ENDS_LATER];
+    let waits = |days: usize, ends: Vec<usize>| {
+        let ends = proptest::sample::select(ends);
+        ends.prop_map(move |ends| vec![days, costs_a_cent, WAITS, ends])
+    };
+    let budget = proptest::sample::select(of_months.to_vec());
+    let budget =
+        budget.prop_map(move |ends| vec![on_the_8th, costs_a_cent, IS_A_BUDGET, on_the_5th, ends]);
+    let every_week = 20;
+    let kinds = prop_oneof![
+        waits(on_the_5th, of_months.to_vec()),
+        waits(every_week, vec![ENDS_THE_WEEKS]),
+        budget,
+    ];
+    kinds.prop_map(|kinds| {
+        let last = kinds.len() - 1;
+        let turns = kinds.into_iter().enumerate();
+        let turns = turns.map(|(at, kind)| Move {
+            kind,
+            payment: 0,
+            on: 0,
+            by_agent: at < last,
+        });
+        turns.collect()
     })
 }
 

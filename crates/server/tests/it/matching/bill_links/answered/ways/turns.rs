@@ -241,7 +241,10 @@ impl Household {
             TAKES_THE_NAME_OFF | NAMES | MARKS | UNMARKS => {
                 let listed = json!(ledger.bill_names(by).await?);
                 let mut items = listed["items"].as_array().unwrap().iter();
-                let of = items.find(|one| one["item"] == rent.item).unwrap();
+                // A budget pays no biller.
+                let Some(of) = items.find(|one| one["item"] == rent.item) else {
+                    return Ok(());
+                };
                 let mut says = json!({"item": rent.item, "revision": of["revision"]});
                 let name = |words: &Value, more: &Value, state: &Value| json!({"words": words, "sells_more": more, "state": state});
                 says["names"] = match one.kind {
@@ -433,6 +436,12 @@ impl Household {
         links.all(|link| link["basis"] == "member")
     }
 
+    async fn is_a_budget(&self) -> bool {
+        let ledger = self.rent.world.server.app_state().ledger;
+        let item = ledger.get_planned_item(&self.rent.world.alice, id(&self.rent.item));
+        json!(item.await.unwrap())["spending"] == "budget"
+    }
+
     async fn is_paused(&self) -> bool {
         let ledger = self.rent.world.server.app_state().ledger;
         let item = ledger.get_planned_item(&self.rent.world.alice, id(&self.rent.item));
@@ -603,14 +612,15 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         }
         // What was said of a bill goes along to its new day, whoever changes the schedule.
         let had = home.days.clone();
-        if (13..DELETES).contains(&one.kind) && done.is_ok() {
-            let schedule = &one.plan_change()["schedule"];
-            if !schedule.is_null() && is_over {
-                // November keeps the days it had.
-                home.days = home.planned_days().await;
-            } else if !schedule.is_null() {
-                home.days = days_of(schedule);
-            }
+        if let Some(schedule) = one.schedule().filter(|_| done.is_ok()) {
+            // November keeps the days it had once it is over, and until then if the days are December's.
+            // A budget keeps its own until the schedule's first.
+            let is_of_some = is_over || one.kind == WAITS || home.is_a_budget().await;
+            home.days = if is_of_some {
+                home.planned_days().await
+            } else {
+                days_of(&schedule)
+            };
         } else if is_of_the_end && done.is_ok() {
             home.days = home.planned_days().await;
         }
