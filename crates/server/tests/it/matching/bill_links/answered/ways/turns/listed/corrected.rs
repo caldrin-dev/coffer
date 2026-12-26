@@ -193,6 +193,9 @@ impl Corrected {
                 kept.holds_beside_a_bank(bill, (was, is), (had, has));
             } else if one.kind == MERGES {
                 kept.merged(now, (had, has));
+            } else if was.is_paused && !is.is_paused {
+                // What banks left of its payments meanwhile is asked now.
+                kept.is_judged_for_too_little(bill, (was, is), (had, has), &paid);
             }
             // What was taken off a link goes with it.
             let is_linked = |id: &TransactionId| has.of(now).any(|link| link.transaction == *id);
@@ -311,19 +314,8 @@ impl Kept {
             return;
         }
         let bills = was.bills.get(&bill.on).zip(is.bills.get(&bill.on));
-        if let Some((before, now)) = bills
-            && self.may_close_too_little(&had.of(bill).collect::<Vec<_>>(), before, &pays)
-        {
-            // They are judged as any new one then, once the payment counts, and none closes a bill for
-            // so little.
-            let sum: i64 = pays.values().sum();
-            let is_sure = !self.is_little(sum + self.off_of(&pays).least);
-            let mut links = has.of(bill);
-            let is_another = links.any(|link| !pays.contains_key(&link.transaction));
-            let closes = has.of(bill).any(|link| link.closes && is_coffers(link));
-            let is_idle = is.idle().any(|link| day(&link["due_on"]) == bill.on);
-            let stays_closed = is_sure && !is_another && !is_idle && closes && is_closed(now);
-            assert!(!stays_closed, "next to nothing closes a bill");
+        // While the item is paused every link stays (§7), and it is asked once the item is taken up.
+        if !is.is_paused && self.is_judged_for_too_little(bill, (was, is), (had, has), &pays) {
             return;
         }
         for link in follow.of(bill) {
@@ -376,6 +368,33 @@ impl Kept {
                 "something else is left than what a bank took off"
             );
         }
+    }
+
+    /// Whether banks may have left too little of what `pays` the bill for coffer's own links to close it.
+    /// They are judged as any new one then, once the payment counts, and none closes it for so little.
+    fn is_judged_for_too_little(
+        &self,
+        bill: BillId,
+        (was, is): States,
+        (had, has): (&Payments, &Payments),
+        pays: &BTreeMap<TransactionId, i64>,
+    ) -> bool {
+        let bills = was.bills.get(&bill.on).zip(is.bills.get(&bill.on));
+        let Some((before, now)) = bills else {
+            return false;
+        };
+        if !self.may_close_too_little(&had.of(bill).collect::<Vec<_>>(), before, pays) {
+            return false;
+        }
+        let sum: i64 = pays.values().sum();
+        let is_sure = !self.is_little(sum + self.off_of(pays).least);
+        let mut links = has.of(bill);
+        let is_another = links.any(|link| !pays.contains_key(&link.transaction));
+        let closes = has.of(bill).any(|link| link.closes && is_coffers(link));
+        let is_idle = is.idle().any(|link| day(&link["due_on"]) == bill.on);
+        let stays_closed = is_sure && !is_another && !is_idle && closes && is_closed(now);
+        assert!(!stays_closed, "next to nothing closes a bill");
+        true
     }
 
     fn is_little(&self, paid: i64) -> bool {

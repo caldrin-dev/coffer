@@ -292,6 +292,50 @@ async fn an_approximate_bill_of_which_a_bank_leaves_too_little_opens_whatever_is
     }
 }
 
+/// The rent cost 1,000, and 500 and 300 closed it as it is approximate. The bank makes the 300 a 200,
+/// and the 500 paid the storage: the 200 left are under a quarter. While the rent is paused coffer's
+/// link stays, whichever of the two came first and whatever the bank corrects for the storage. The bill
+/// opens once Alice takes the rent up again, at the 1,200 planned now.
+#[tokio::test]
+async fn a_paused_bill_of_which_a_bank_left_too_little_opens_as_the_rent_is_taken_up() {
+    let turn = |kind, payment, on| Move {
+        kind,
+        payment,
+        on,
+        by_agent: false,
+    };
+    let (plans_1_200, by_2, by_100) = (13, 1, 3);
+    let makes_it_200 = turn(bank::CORRECTS, 1, by_100);
+    let of_the_storage = turn(bank::CORRECTS, 0, by_2);
+    let bank_first = vec![
+        makes_it_200,
+        turn(PAUSES, 0, 0),
+        turn(PAYS_STORAGE, 0, 0),
+        of_the_storage,
+    ];
+    let mut word_first = bank_first.clone();
+    word_first.swap(0, 2);
+    for order in [bank_first, word_first] {
+        let begins = [turn(MARKS, 0, 0), turn(plans_1_200, 0, 0)];
+        let mut turns = [&begins[..], &order].concat();
+        let home = Household::new(false).await;
+        for one in &turns {
+            home.takes(one).await;
+        }
+        let (rent, second) = (id(&home.rent.item), home.payments[1]);
+        let links = home.rent.stored().await.payments;
+        let mut links = links.iter().filter(|link| link.bill.item == rent);
+        assert!(links.all(|link| link.transaction == second && link.amount_minor == 200));
+
+        let takes_up = turn(RESUMES, 0, 0);
+        home.takes(&takes_up).await;
+        home.shows("taken up", NOVEMBER, "open", [1_200, 0, 1_200])
+            .await;
+        turns.push(takes_up);
+        members_words_stand(false, false, turns).await;
+    }
+}
+
 /// The rent was paid until the bank took 2 off a payment of it, so it goes on costing the 800 it was
 /// paid at, whatever is planned since. An agent pauses it, and Alice says that this payment didn't pay
 /// it. coffer's link stays until the rent is taken up again and pays nothing from then on, so the bill
