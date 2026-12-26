@@ -65,6 +65,8 @@ struct State {
     is_paused: bool,
     /// What a bill of each month costs, by the month's first day.
     costs: Vec<(Date, String)>,
+    /// The schedule of this month, and all there are.
+    schedule: Value,
     schedules: String,
 }
 
@@ -79,6 +81,7 @@ impl State {
                 said: Value::Null,
                 is_paused: false,
                 costs: Vec::new(),
+                schedule: Value::Null,
                 schedules: String::new(),
             };
         };
@@ -121,6 +124,7 @@ impl State {
             said,
             is_paused: !item.active,
             costs: costs.into(),
+            schedule: json!(item)["schedule"].clone(),
             schedules: format!("{:?}", record.schedules),
         }
     }
@@ -192,9 +196,22 @@ impl State {
         words
     }
 
+    /// The first day that a schedule is a word on which left the item as it `is`: that of `month`, or
+    /// if only the end is another, the first that it takes away or gives back.
+    fn first_spoken_of(&self, is: &Self, month: Date) -> Date {
+        let (had, has) = (&self.schedule, &is.schedule);
+        let is_an_end = ["every", "unit", "anchor_on"]
+            .iter()
+            .all(|of| had[of] == has[of]);
+        let ends = [had, has].map(|one| &one["end_on"]).into_iter();
+        let ends = ends.filter(|end| !end.is_null()).map(day);
+        let end = ends.min().filter(|_| is_an_end);
+        end.map_or(month, |end| end.tomorrow().unwrap())
+    }
+
     /// Whether a member whose turn left the item as it `is` spoke of the bill of `line`. A schedule
-    /// that she sent is a word on the days from the month `since` on; without one, she sent none.
-    fn is_known(&self, is: &Self, line: &Line, since: Option<Date>) -> bool {
+    /// that she sent is a word on the days from `since` on.
+    fn is_known(&self, is: &Self, line: &Line, since: Date) -> bool {
         let refused = |of: &Self| {
             let refused = of.said["refused_payments"]["shown"].as_array();
             refused.cloned().unwrap_or_default()
@@ -213,7 +230,7 @@ impl State {
                 links.any(|link| link["transaction"] == no["transaction"])
             })
             || costs.any(|((from, _), _)| *from <= line.on)
-            || (self.schedules != is.schedules && since.is_some_and(|since| line.on >= since))
+            || (self.schedules != is.schedules && line.on >= since)
     }
 }
 
@@ -337,11 +354,9 @@ impl Listed {
             return;
         }
         let is_a_members = !one.by_agent && !one.is_a_banks();
-        // That the item ended, or goes on, is a word on the bills from that day on alone.
-        let sends_days = ![ENDS, GOES_ON].contains(&one.kind);
-        let since = sends_days.then_some(self.this_month);
         let mut lines = std::mem::take(&mut self.lines);
         let is = self.is(item);
+        let since = was.first_spoken_of(is, self.this_month);
         let mut back = Vec::new();
         lines.retain(|line| {
             if line.item != item {

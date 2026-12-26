@@ -3,12 +3,14 @@
 
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
-use coffer_domain::plan::{CalendarMonth, EffectiveFrom, PlanItemType, PlanValues};
+use coffer_domain::plan::{
+    CalendarMonth, EffectiveFrom, PlanItemType, PlanSchedule, PlanSchedules, PlanValues,
+};
 use coffer_store::{BillItemSaid, BillPauseAct, PlannedItemRecord, SettlementRecord, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use super::patch::{CheckedPatch, Planned};
+use super::patch::{CheckedPatch, NewSchedule, Planned};
 use super::{ENTITY, invalid_month, pauses};
 use crate::bills::PlanBefore;
 use crate::bills::whose::{About, Speaker};
@@ -45,7 +47,6 @@ pub(in crate::ledger) async fn change_in(
 ) -> Result<Changed, LedgerError> {
     let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
     let current = tx.get_planned_item(id, this_month).await?;
-    let is_an_end = patch.is_an_end;
     let Planned {
         changes,
         versions,
@@ -93,17 +94,17 @@ pub(in crate::ledger) async fn change_in(
         // What the bills cost and their days are this member's word from then on.
         let says_cost = |(month, new): &(CalendarMonth, PlanValues)| {
             let cost = |values: &PlanValues| (values.amount, values.direction, values.spending);
-            (cost(new) != cost(&current.values_in(*month))).then_some(*month)
+            (cost(new) != cost(&current.values_in(*month))).then_some(month.first_day())
         };
         let since = versions.iter().filter_map(says_cost);
-        // That the item ended or goes on is held against what is written with the bills it is about.
-        let days = schedule.as_ref().filter(|_| !is_an_end);
-        let since = since.chain(days.map(|new| new.asked)).min();
+        let days = schedule.as_ref();
+        let days = days.map(|new| first_spoken_of(&current.schedules, new));
+        let since = since.chain(days).min();
         // A one-off has one bill, whatever month it was in.
         let is_one_off = current.schedule.item_type() == PlanItemType::OneOff;
         let is_every = changes.schedule.is_some() || (is_one_off && since.is_some());
         let every = is_every.then_some(Date::ZERO);
-        if let Some(from) = every.or(since.map(CalendarMonth::first_day)) {
+        if let Some(from) = every.or(since) {
             tx.end_lowered_bills(id, from..=Date::MAX, now).await?;
         }
     }
@@ -141,6 +142,22 @@ pub(in crate::ledger) async fn change_in(
         ended,
         is_new: true,
     })
+}
+
+/// The first day whose bill a member speaks of who gives `new` to an item that `had` these schedules.
+/// Another end alone is about the bills it takes away or gives back, in the months before too.
+fn first_spoken_of(had: &PlanSchedules, new: &NewSchedule) -> Date {
+    let held = had.in_force(new.asked);
+    let is_an_end = new.schedule.has_dates_of(&held) && had.pending_after(new.asked).is_none();
+    let ends = [held, new.schedule]
+        .into_iter()
+        .filter_map(|one| match one {
+            PlanSchedule::Recurring { end_on, .. } => end_on,
+            _ => None,
+        });
+    let after_the_end = ends.min().and_then(|end| end.tomorrow().ok());
+    let after_the_end = after_the_end.filter(|_| is_an_end);
+    after_the_end.unwrap_or_else(|| new.asked.first_day())
 }
 
 /// Takes `item` up again as a patch asks for it, in a transaction that a test opened.

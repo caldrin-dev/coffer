@@ -174,6 +174,7 @@ fn shared_and_corrected() -> impl Strategy<Value = Vec<Move>> {
 /// The household that takes turns: 900 of the 1,000 of the first bill are paid, by name.
 struct Household {
     rent: Rent,
+    agent: Actor,
     /// The days the rent is due as its schedule is now, paused or not.
     days: Vec<Date>,
     storage: PlannedItemId,
@@ -190,7 +191,13 @@ impl Household {
             rent.change(&json!({"schedule": weekly(NOVEMBER)})).await;
             days = days_of(&weekly(NOVEMBER));
         }
-        rent.confirm_name().await;
+        // The agent's word: while a name is a member's, no agent deletes the item.
+        let agent = rent.agent().await;
+        let mut name = rent.name();
+        name.by.agent = agent.agent();
+        let mut tx = rent.world.server.store.begin().await.unwrap();
+        tx.put_bill_name(&name).await.unwrap();
+        tx.commit().await.unwrap();
         let clothes = rent.world.expense("Clothes").await;
         let storage = outflow("Storage", 700, clothes, &monthly(NOVEMBER));
         let storage = id(&rent.world.item(&storage).await);
@@ -207,6 +214,7 @@ impl Household {
         Self {
             bank: super::super::reached::bank(&rent).await,
             rent,
+            agent,
             days,
             storage,
             clothes,
@@ -296,7 +304,7 @@ impl Household {
             }
             10 => ledger.unsettle_planned_item(by, item, month).await,
             // Of a payment that is shared, it takes what the rent leaves.
-            11 | SHARES => {
+            PAYS_STORAGE | SHARES => {
                 let on = [NOVEMBER, DECEMBER][usize::from(is_december)];
                 self.pays_storage(by, on, payment).await.map(|_| ())
             }
@@ -609,6 +617,13 @@ impl Words {
         self
     }
 
+    /// What payments pay of the storage: no turn says anything else of it.
+    fn of_storage(&self) -> Vec<String> {
+        let links = self.of_bills.payments.iter();
+        let links = links.filter(|one| one.bill.item == self.storage);
+        links.map(|one| format!("{one:?}")).collect()
+    }
+
     /// Each, with its bill's item and day, which for a bill of the rent is as `went` says, if it has
     /// one.
     fn on_days(&self, went: impl Fn(Date) -> Option<Date>) -> Vec<String> {
@@ -644,7 +659,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
     if is_over {
         home = home.settled_november().await;
     }
-    let (alice, agent) = (home.rent.world.alice, home.rent.agent().await);
+    let (alice, agent) = (home.rent.world.alice, home.agent);
     let mut given: BTreeMap<Date, Given> = BTreeMap::new();
     let mut listed = listed::Listed::new(&home, is_over, &agent).await;
     for one in &turns {
@@ -675,8 +690,11 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         assert!(!done.as_ref().is_err_and(is_failure), "a turn failed");
         home.rent.taking_up_is_as_tried().await;
         if one.kind == DELETES && done.is_ok() {
-            let is_nobodys = before.on_days(Some).is_empty();
+            let of_storage = before.of_storage();
+            let is_nobodys = before.on_days(Some).len() == of_storage.len();
             assert!(!one.by_agent || is_nobodys, "a member's word is gone");
+            let left = home.words().await.of_storage();
+            assert!(left == of_storage, "a member's word on the storage changed");
             listed.after(&home, one, true).await;
             return;
         }

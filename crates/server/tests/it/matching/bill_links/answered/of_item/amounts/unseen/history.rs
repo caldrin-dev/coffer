@@ -185,25 +185,37 @@ async fn a_month_that_a_member_settles_ends_the_lines_of_its_gone_bills() {
     }
 }
 
-/// The agent plans 400 for the four bills of November and Alice says that the rent ended on the 26th:
-/// that is about the last of them and no other, and so is that it goes on.
+/// The agent plans 400 for the four bills of November and Alice says that the rent ended on the 26th,
+/// or gives its schedule that end: that is about the last of them and no other, and so is that it goes
+/// on.
 #[tokio::test]
 async fn that_the_item_ended_is_no_word_on_the_bills_before() {
-    let rent = Rent::weekly().await;
-    rent.agent_plans(400).await;
-    let days = [NOVEMBER, SECOND, THIRD, "2026-11-26"];
-    let mut cut: Vec<_> = days.map(|on| (on.to_owned(), 1_000, 400)).into();
-    for on in [json!("2026-11-26"), json!(null)] {
+    for by_schedule in [false, true] {
+        let rent = Rent::weekly().await;
+        rent.agent_plans(400).await;
+        let days = [NOVEMBER, SECOND, THIRD, "2026-11-26"];
+        let mut cut: Vec<_> = days.map(|on| (on.to_owned(), 1_000, 400)).into();
+        for (on, end_on) in [
+            (json!("2026-11-26"), json!("2026-11-25")),
+            (json!(null), json!(null)),
+        ] {
+            let mut listed = rent.lowered().await;
+            listed.sort();
+            assert_eq!(listed, cut, "before {on}, by schedule {by_schedule}");
+            rent.a_second_goes_by();
+            if by_schedule {
+                let mut schedule = weekly();
+                schedule["end_on"] = end_on;
+                rent.change(&json!({"schedule": schedule})).await;
+            } else {
+                rent.alice_tells(ended(on)).await;
+            }
+            cut.truncate(3);
+        }
         let mut listed = rent.lowered().await;
         listed.sort();
-        assert_eq!(listed, cut, "before {on}");
-        rent.a_second_goes_by();
-        rent.alice_tells(ended(on)).await;
-        cut.truncate(3);
+        assert_eq!(listed, cut, "it goes on, by schedule {by_schedule}");
     }
-    let mut listed = rent.lowered().await;
-    listed.sort();
-    assert_eq!(listed, cut, "it goes on");
 }
 
 /// The agent links 900 of 16 November and says that they were all of it. It moves the household to
