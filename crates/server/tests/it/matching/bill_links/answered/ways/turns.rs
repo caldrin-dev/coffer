@@ -11,7 +11,6 @@ use super::*;
 mod bank;
 mod kinds;
 mod listed;
-mod saved;
 
 use kinds::*;
 
@@ -723,12 +722,17 @@ async fn an_answer_never_stands_for_the_bill_that_comes_to_its_day() {
     members_words_stand(true, false, turns).await;
 }
 
+/// How many cases each test below draws: few, as each takes long, or what `PROPTEST_CASES` asks for.
+fn cases() -> u32 {
+    let asked = std::env::var("PROPTEST_CASES").ok();
+    asked.map_or(10, |cases| cases.parse().unwrap())
+}
+
 // A member and an agent take turns in every way there is to say something of a bill or to change
 // what it rests on. After each of the agent's, every word of the member's is as it was, and so is
-// each bill they answered for, on the day it has since. Four tests of 10 cases each, so that they
-// run side by side.
+// each bill they answered for, on the day it has since. Four tests, so that they run side by side.
 proptest! {
-    #![proptest_config(Config::with_cases(10))]
+    #![proptest_config(Config::with_cases(cases()))]
 
     /// The rent is due every month when the turns begin, in November.
     #[test]
