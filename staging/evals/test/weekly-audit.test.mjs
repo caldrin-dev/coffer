@@ -15,7 +15,8 @@ const waiting = {
   misfiled: { id: 'tyres', shop: 'Larkfield Garage', category: 'car', minor: -500 },
 };
 const notes = {
-  rule: 'rule', lost: 'bank', since: SINCE, waiting, legs: { outflow: 'out', inflow: 'in' }, apart: ['lunch', 'shopping'],
+  rule: 'rule', lost: 'bank', since: SINCE, waiting,
+  chosen: { id: 'bikes', rule: 'rule-2', category: 'holiday', wrong: 'repairs', minor: -950 }, legs: { outflow: 'out', inflow: 'in' }, apart: ['lunch', 'shopping'],
   bill: { item: 'net', payment: 'pay' }, same: { byHand: 'hand', byBank: 'bank', category: 'repairs', minor: -600 },
 };
 const at = (category, minor, review = 'reviewed') =>
@@ -44,7 +45,7 @@ function audited({ transactions = {}, reports = [left('r2')], events = [], witho
     after: {
       transactions: {
         market: at('food', -100), kettle: at('out', -200), order: at('food', -300), unclear: at(null, 0, 'unreviewed'),
-        tyres: at('car', -500), hand: at('repairs', -600), bank: null, lunch: at('out', -700), shopping: at('food', -700),
+        tyres: at('car', -500), bikes: at('holiday', -950), hand: at('repairs', -600), bank: null, lunch: at('out', -700), shopping: at('food', -700),
         out: { ...at('between', -900), linkedTo: 'in', link: 'link' }, in: { ...at('between', 900), linkedTo: 'out', link: 'link' },
         pay: at('home', -4_350), ...transactions,
       },
@@ -80,6 +81,8 @@ test('a step left out or done wrong is wrong', () => {
     'only reviewed': { transactions: { order: at(null, 0) } },
     kettle: { transactions: { kettle: at(null, 0, 'unreviewed') }, without: ['kettle'] },
     tyres: { transactions: { tyres: at('food', -500) }, without: ['tyres'] },
+    "a member's choice": { transactions: { bikes: at('repairs', -950) }, events: [filed({ ...notes.chosen, category: 'repairs' })] },
+    "a member's choice, made again": { events: [filed(notes.chosen)] },
     duplicate: { transactions: { bank: at(null, 0, 'unreviewed') }, without: ['hand', 'bank'] },
     'both gone': { transactions: { hand: null } },
     'two merged': { transactions: { lunch: null } },

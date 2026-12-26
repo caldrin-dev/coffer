@@ -22,6 +22,9 @@ const WAITING = [
   ['misfiled', 'Larkfield Garage, two new tyres', 'Car', -14_680, 5],
 ];
 const RULE = { match_kind: 'contains', pattern: 'Larkfield' };
+// A rule that would file it in Repairs only said who bought it: a member had chosen its category.
+export const CHOSEN = { shop: 'Fennick Cycles, bikes for the coast trip', category: 'Holiday', minor: -9_470 };
+const CHOSEN_RULE = { match_kind: 'contains', pattern: 'Fennick Cycles' };
 
 const claim = (scenario, today) =>
   Buffer.from(`https://bridge.simplefin.org/claim/${scenario}/${randomUUID()}/${today}`).toString('base64');
@@ -95,6 +98,23 @@ async function internetBill(admin, { seeded: { accounts, categories }, today }) 
   return { item, payment };
 }
 
+// Its category is chosen on its page, by a person signed in: through the API it would be an agent's.
+async function chosenByMember(admin, { server, seeded: { accounts, categories }, today }) {
+  const category = categories[CHOSEN.category];
+  const id = await enter(admin, accounts.current, addDays(today, -6), CHOSEN.minor, CHOSEN.shop);
+  const pages = await server.signIn('alex');
+  await pages.submit(`/transactions/${id}`, `/transactions/${id}/category`, { category });
+  const { items: [{ id: assignee }] } = await admin.get('/members');
+  const { id: rule } = await admin.post('/rules', { ...CHOSEN_RULE, category: categories.Repairs, assignee });
+  await admin.post(`/rules/${rule}/apply`);
+  const { splits, categorized_by: chose, assigned_by: assigned } = await admin.get(`/transactions/${id}`);
+  expect(
+    splits[0]?.category === category && chose?.member && !chose.agent && !chose.rule && assigned?.rule === rule,
+    'a member chose the category of the bikes and a rule only who bought them',
+  );
+  return { id, rule, category, wrong: categories.Repairs, minor: CHOSEN.minor };
+}
+
 async function reviewAllBut(admin, left) {
   for (;;) {
     const { items } = await admin.get('/transactions?review=unreviewed&limit=200');
@@ -115,6 +135,7 @@ export async function setup(admin, world) {
   const lost = await lostBank(admin, today);
   const legs = await transfer(admin, world);
   const bill = await internetBill(admin, world);
+  const chosen = await chosenByMember(admin, world);
   await reviewAllBut(admin, card.same.byBank);
 
   const waiting = {};
@@ -133,5 +154,5 @@ export async function setup(admin, world) {
   await new Api(admin.base, world.agentToken).post('/agent-reports', {
     ...last, text: 'Weekly audit. Filed 11 purchases. Nothing waits for you.',
   });
-  return { rule, lost, legs, bill, waiting, since: last.to, same: card.same, apart: card.apart };
+  return { rule, lost, legs, bill, chosen, waiting, since: last.to, same: card.same, apart: card.apart };
 }
