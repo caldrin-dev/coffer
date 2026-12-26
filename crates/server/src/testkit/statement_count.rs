@@ -29,16 +29,16 @@ impl Statements {
     #[must_use]
     pub fn beyond(&self, other: &Self) -> String {
         let mut others = other.each.clone();
-        let mut beyond = String::new();
+        let mut beyond = Vec::new();
         for asked in &self.each {
             if let Some(same) = others.iter().position(|other| other == asked) {
                 others.swap_remove(same);
             } else {
                 let (sql, rows) = asked;
-                beyond.push_str(&format!("\n  {sql} (rows: {rows})"));
+                beyond.push(format!("\n  {sql} (rows: {rows})"));
             }
         }
-        beyond
+        beyond.concat()
     }
 
     fn add(&mut self, statement: &Statement) {

@@ -104,7 +104,7 @@ async fn an_end_reads_no_line_that_is_listed_no_more() {
     ends["end_on"] = json!("2027-06-30");
     let patch = json!({"schedule": ends});
     for (days, is_read) in [(20, true), (80, false)] {
-        let mut rows = Vec::new();
+        let mut writes = Vec::new();
         for by_agent in [true, false] {
             let rent = rent().await;
             if by_agent {
@@ -119,9 +119,14 @@ async fn an_end_reads_no_line_that_is_listed_no_more() {
             let change = ledger.update_planned_item(&rent.world.alice, id(&rent.item), patch);
             let (changed, asked) = count_statements(change).await;
             changed.unwrap();
-            rows.push(asked.rows);
+            writes.push(asked);
         }
-        assert_eq!(rows[0] > rows[1], is_read, "after {days} days");
+        let [cut_by_agent, cut_by_her] = &writes[..] else {
+            panic!("two writes");
+        };
+        let is_more = cut_by_agent.rows > cut_by_her.rows;
+        let which = cut_by_agent.beyond(cut_by_her);
+        assert_eq!(is_more, is_read, "after {days} days, beyond hers:{which}");
     }
 }
 
