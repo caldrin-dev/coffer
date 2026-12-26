@@ -299,7 +299,7 @@ Every operation of `/api/v1` is open to it at the member's role, but for §3.4's
 | File a purchase, split it, mark it reviewed | `updateTransaction`, `batchUpdateTransactions` | `expected_revision`, 409 if it moved | 409; read it, the change is there |
 | Say a bill is paid or skipped | `settlePlanItem`, `unsettlePlanItem` | Last one stands, both audited | Same result |
 | Set a category apart (§7.2) | `updateCategory` | Last one stands | Same result |
-| Answer an agent (§7.5) | new | First answer stands, 409 for another | Same answer again succeeds |
+| Answer an agent (§7.5) | `answerAgentQuestion` | First answer stands, 409 for another | Same answer again succeeds |
 | Enter a purchase by hand | `createTransaction` | Not applicable | `Idempotency-Key`, for 24 hours; then the person decides |
 
 **Rules for the app**
@@ -483,14 +483,42 @@ As built:
   `after` takes: a page never ends at a row whose id isn't one.
 - For the app: isolate the direction of a report's text, and clip each report to its own box.
 
-**A question is new.** `createQuestion`:
+**A question is new.** `createAgentQuestion`:
 
-- At most 3 open per agent. The question in up to 300 characters, 2 to 4 answers of up to 60, what happens if nobody
+- At most 3 open per agent when it asks. The question in up to 300 characters, 2 to 4 answers of up to 60, what happens if nobody
   answers (required), an optional transaction or plan item it is about, and a last day.
-- `answerQuestion` takes one of the answers. **Only a person can answer**, signed in or from the app: an agent must
-  not answer for the household. The policy gets a requirement for it that names `Session` and `App`.
-- **Answering changes nothing in coffer.** The agent reads it with `listQuestions` at its next run and acts with its
+- `answerAgentQuestion` takes one of the answers. **Only a person can answer**: an agent must not answer for the
+  household. The policy gets a requirement for it that names `Session` and `App`. Today only the app has a way to
+  answer; no page does yet.
+- **Answering changes nothing in coffer.** The agent reads it with `listAgentQuestions` at its next run and acts with its
   own rights, under its own name in the audit log.
+
+As built:
+
+- **The words follow the reports' rules,** checked by one function (`coffer_domain::agent_words`). The answers must also
+  differ for a reader: two that are the same but for capitals (`Straße`, `STRASSE`), spaces, how an accent is written
+  or U+FE0F are refused. Letters that look alike in two alphabets are different letters, and accepted.
+- The last day is from the household's today to 31 days after it. A question is `open`, `answered` or `expired`;
+  the last follows from the household's day when it is read and is stored nowhere, so a change of zone can open or
+  expire one that nobody answered.
+- **Revoking the agent's token expires its unanswered questions,** since nobody would read the answer: in the list, its
+  filter, the count and the answer, which is a 409. What was answered stays so. A token past its own date doesn't: that
+  follows the time of day, which no answer the app keeps may do (§4.3).
+- `about` names one transaction or planned item. One that is missing and one that the token may not see are the same
+  404. When it is deleted or merged away later, the question stays and `about` is `null`.
+- Both limits are counted in the transaction that stores the question. The eleventh in a household day is a 429 until
+  its midnight, as for reports. With 3 open the next is a 409 `conflict`, since no wait ends that: one has to be
+  answered or run out first. That holds when one is asked: a clock or zone put back may open others again.
+- `PUT /api/v1/agent-questions/{id}/answer` takes the **place** of an answer, counted from 0, never words. Any member may
+  answer. The policy's `AnswerAgent` refuses every agent token, `everything` included, before it looks for the
+  question. The first answer stands; the same one again succeeds, from anyone and even after the last day, and still
+  says who chose it first and when.
+- Two tables, both append-only by triggers, replacement included: the questions, and one answer at most for each.
+- The audit log names who asked and who answered, with the question's id and not which answer. Asking isn't counted in
+  what agents did.
+- `listAgentQuestions` takes `state`, so the app finds the open ones at once.
+- For the app: show the question and its answers under the agent's name, isolate the direction of each text, answers
+  included, and clip each to its own box, as for a report.
 
 Both are written by tokens with a new area, `reports`, and need every account at `transactions`, since their words may
 be about any of them. Both creates take an `Idempotency-Key`. Both get MCP tools, except answering. A token makes at

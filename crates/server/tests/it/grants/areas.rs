@@ -66,10 +66,13 @@ fn refusal(area: Option<WriteArea>) -> &'static str {
         Some(WriteArea::Balances) => "this token isn't allowed to record balances",
         Some(WriteArea::Sync) => "this token isn't allowed to ask for a sync",
         Some(WriteArea::Buyers) => "this token isn't allowed to say who bought",
-        Some(WriteArea::Reports) => "this token isn't allowed to leave reports",
+        Some(WriteArea::Reports) => "this token isn't allowed to leave reports or ask questions",
         None => "this token isn't allowed to do this",
     }
 }
+
+/// What an agent is told of a write that only a person makes.
+const PEOPLE_ONLY: &str = "this action requires signing in with a passkey";
 
 #[tokio::test]
 async fn every_write_is_listed_with_its_area() {
@@ -103,9 +106,10 @@ async fn a_write_is_refused_to_a_token_holding_every_other_area() {
             world
                 .token_with(match row.needs {
                     Needs::Area(area) => all_but(Some(area)),
-                    Needs::Everything | Needs::PersistsNothing | Needs::NoCredential => {
-                        all_but(None)
-                    }
+                    Needs::Everything
+                    | Needs::PersistsNothing
+                    | Needs::NoCredential
+                    | Needs::Person => all_but(None),
                 })
                 .await,
         );
@@ -117,9 +121,10 @@ async fn a_write_is_refused_to_a_token_holding_every_other_area() {
         let (status, body) = world
             .call(row.method.clone(), &row.uri, token, row.body.clone())
             .await;
-        let area = match row.needs {
-            Needs::Area(area) => Some(area),
-            Needs::Everything => None,
+        let told = match row.needs {
+            Needs::Area(area) => refusal(Some(area)),
+            Needs::Everything => refusal(None),
+            Needs::Person => PEOPLE_ONLY,
             Needs::PersistsNothing => {
                 assert_eq!(status, StatusCode::OK, "{}: {body}", row.operation);
                 continue;
@@ -130,7 +135,7 @@ async fn a_write_is_refused_to_a_token_holding_every_other_area() {
         let refused = status == StatusCode::FORBIDDEN
             && body["detail"]
                 .as_str()
-                .is_some_and(|detail| detail.ends_with(refusal(area)));
+                .is_some_and(|detail| detail.ends_with(told));
         if !refused {
             wrong.push(format!("{} not refused: {status} {body}", row.operation));
         }
@@ -146,21 +151,31 @@ async fn a_write_is_allowed_by_its_area_alone_or_by_everything() {
     for row in writes(&world).await {
         let areas = match row.needs {
             Needs::Area(area) => TokenAreas::only([area]),
-            Needs::Everything | Needs::PersistsNothing | Needs::NoCredential => {
+            Needs::Everything | Needs::PersistsNothing | Needs::NoCredential | Needs::Person => {
                 TokenAreas::Everything
             }
         };
         let token = world.token_with(areas).await;
+        let before = world.audit_count().await;
         let (status, body) = world.call(row.method, &row.uri, &token, row.body).await;
         // Those needing everything may still fail on what the table made up, such as a
         // connection that doesn't exist: that is past the refusal.
-        let allowed = match row.needs {
+        let as_said = match row.needs {
             Needs::Area(_) | Needs::PersistsNothing => status.is_success(),
             Needs::Everything => status != StatusCode::FORBIDDEN && !status.is_server_error(),
             Needs::NoCredential => status == StatusCode::BAD_REQUEST,
+            // Not even everything allows it.
+            Needs::Person => {
+                status == StatusCode::FORBIDDEN
+                    && body["detail"] == PEOPLE_ONLY
+                    && world.audit_count().await == before
+            }
         };
-        if !allowed {
-            wrong.push(format!("{} not allowed: {status} {body}", row.operation));
+        if !as_said {
+            wrong.push(format!(
+                "{} not as its row says: {status} {body}",
+                row.operation
+            ));
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
@@ -174,7 +189,11 @@ async fn a_write_held_until_its_token_is_revoked_changes_nothing() {
     let mut browser = coffer_server::testkit::browser::Browser::new(&world.server);
     let mut held = 0;
     for row in writes {
-        let held_by_no_token = matches!(row.needs, Needs::PersistsNothing | Needs::NoCredential);
+        // What only a person does refuses a token before it looks whether that still stands.
+        let held_by_no_token = matches!(
+            row.needs,
+            Needs::PersistsNothing | Needs::NoCredential | Needs::Person
+        );
         let (Some(body), false) = (row.body, held_by_no_token) else {
             continue;
         };
@@ -509,6 +528,7 @@ async fn a_tool_is_listed_and_marked_by_what_its_operation_needs() {
             Needs::Everything => (TokenAreas::Everything, all_but(None)),
             Needs::PersistsNothing => panic!("{name} writes nothing: mark it read-only"),
             Needs::NoCredential => panic!("{name} takes no credential: no tool may call it"),
+            Needs::Person => panic!("{name} is for a person: no tool may call it"),
         };
         let lists = |tools: Vec<Value>| tools.iter().any(|tool| tool["name"] == name);
         assert!(lists(listed_tools(&world, enough).await), "{name} hidden");

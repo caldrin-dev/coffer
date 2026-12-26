@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_activity;
+mod agent_questions;
 mod agent_reports;
 mod app_sessions;
 mod audit;
@@ -86,12 +87,15 @@ fn with_net_worth(router: ApiRouter) -> ApiRouter {
         .op(Class::Report, routes!(reports::net_worth_change))
 }
 
-/// `router` with what the agents did, and what they say of it.
+/// `router` with what the agents did, what they say of it, and what they ask.
 fn with_agents(router: ApiRouter) -> ApiRouter {
     router
         .op(Class::Report, routes!(agent_activity::get))
         .op(Class::Read, routes!(agent_reports::list))
         .op(Class::Write, routes!(agent_reports::create))
+        .op(Class::Read, routes!(agent_questions::list))
+        .op(Class::Write, routes!(agent_questions::create))
+        .op(Class::Write, routes!(agent_questions::answer))
 }
 
 /// `router` with the connections to banks and the accounts they report.

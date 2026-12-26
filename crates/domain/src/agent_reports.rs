@@ -1,10 +1,9 @@
 //! The words of a report an agent leaves the household (app API design §7.5): how long they may
-//! be and which characters they may hold. They are an agent's, and may repeat what a stranger
-//! wrote in a payment's description, so they are only ever shown as plain text.
+//! be. Which characters they may hold is [`agent_words`]'s.
 
 use std::fmt;
 
-use crate::text::{hides_or_misleads, is_visible, spreads};
+use crate::agent_words::{self, WordsFault};
 
 /// The most characters of a report's text.
 pub const MAX_TEXT: usize = 600;
@@ -36,48 +35,18 @@ pub enum ReportError {
     Finding,
     #[error("a report has at most 5 findings")]
     TooManyFindings,
-    /// A character that draws nothing and can hide words or change the order they read in.
-    #[error(
-        "text and findings must not hold characters that show nothing or mislead: no line \
-         breaks, tabs, joined emoji, blank or private characters, or spaces but the ordinary and \
-         no-break ones"
-    )]
+    #[error("text and findings {}", WordsFault::Character)]
     Character,
-    /// Marks or spaces that would draw over other words, or push words out of sight.
-    #[error(
-        "text and findings must not hold more than 4 combining marks in a row, or a no-break \
-         space beside another space"
-    )]
+    #[error("text and findings {}", WordsFault::Spread)]
     Spread,
 }
 
-/// Whether `words` hold a character that [`hides_or_misleads`]. Two kinds that everyday writing
-/// needs aren't counted: the no-break spaces of French, which [`spreads`] keeps from piling up,
-/// and a U+FE0F right after a character that shows, which makes it an emoji.
-fn hides(words: &str) -> bool {
-    let mut before = None;
-    words.chars().any(|c| {
-        let is_needed = match c {
-            '\u{a0}' | '\u{202f}' => true,
-            '\u{fe0f}' => before.is_some_and(is_visible),
-            _ => false,
-        };
-        before = Some(c);
-        hides_or_misleads(c) && !is_needed
+fn check(words: &str, most: usize, too_long: ReportError) -> Result<(), ReportError> {
+    agent_words::check(words, most).map_err(|fault| match fault {
+        WordsFault::Character => ReportError::Character,
+        WordsFault::Spread => ReportError::Spread,
+        WordsFault::Length => too_long,
     })
-}
-
-fn check(words: &str, most: usize, error: ReportError) -> Result<(), ReportError> {
-    if hides(words) {
-        return Err(ReportError::Character);
-    }
-    if spreads(words) {
-        return Err(ReportError::Spread);
-    }
-    if words.chars().count() > most || !words.chars().any(is_visible) {
-        return Err(error);
-    }
-    Ok(())
 }
 
 impl ReportWords {
