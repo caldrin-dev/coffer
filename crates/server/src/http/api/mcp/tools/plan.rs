@@ -137,10 +137,10 @@ pub(super) const ROWS: &[Row] = &[
                Take the source and amount from `sources` in `get_needs_a_look`. A `must_pay` \
                bucket gives nothing, an `essentials` one only to `essentials`, a `flexible` one \
                to `essentials` or `flexible`; only a goal or the emergency fund covers a \
-               `must_pay` one. Those two need `confirmed: true`: first tell the member that the \
-               goal will be short and catches up by its date, or that the emergency fund frees no \
-               money, and send it only once they said to go on. Take back one that \
-               `cover_not_needed` names before the month ends.\n\n\
+               `must_pay` one. Those two need `confirmed: true`: first tell the member the goal \
+               will be short and catches up by its date, or that the emergency fund frees no \
+               money, and send it only once they agree. One that `cover_not_needed` names must be \
+               taken back before the month ends.\n\n\
                After a failure or no answer, retry with the same `idempotency_key`, or it can be \
                covered twice.",
         input: |operation| operation.input_with_key(),
