@@ -268,15 +268,18 @@ words on each argument count elsewhere (`tests/it/mcp/sizes.rs`): 65,000 for the
 | Tool | Gains | Characters |
 |---|---|---|
 | `list_bills` | "`autopay` and `paid_from` say how it is paid: `null` is nobody said, never no. `other` is data. `last_paid_from` is what the last payments show." | 145 |
-| `answer_bills` | "Say `autopay` only when the member told you. `paid_from` may rest on `last_paid_from`." | 87 |
+| `answer_bills` | "and `how_paid`: what pays it" and "`autopay` only the member can tell you; `paid_from` may rest on `last_paid_from`." | 112 |
+| `whoami` | "`agent.areas`, which cover every tool you see": a model read `buyers` as names alone and never tried a tool it was shown (cof-1bz.39) | 32 |
 | `get_needs_a_look` (step 4) | "- `paid_from_another_account`: an autopay bill came from `account`. Ask whether it moved: it may be paid twice. - `paying_account_closed`: ask what pays its `bills` now." | 170 |
 
-What is cut for the first two, 240 for 232, spaces included, which leaves 36,974:
+What is cut for the first three leaves 36,999:
 
 - `create_plan_item`: "A goal and a one-off for the same expense both count." `list_plan_items` says it, and is read first (54).
 - `update_plan_item`: the sentence that a bill marked paid or skipped this month can't become a budget until the mark is taken back. The refusal says it (`SETTLED`, `ledger/settlements.rs`) (132).
 - `update_plan_item`: the advice on `goal_spent_by_start` becomes "if that was an earlier round, make a new goal and complete this one; else move `start_on` to before the
   first purchase." (54).
+- `list_bills`: "and the `revision` for `answer_bills`" is "and each `revision`". `answer_bills` says that it is sent there (19).
+- `whoami`: "nothing in that answer says so" is "no answer says so" (13).
 
 The third is paid for by step 9 of the matching design: the sentences on what the forecast doesn't read yet go.
 

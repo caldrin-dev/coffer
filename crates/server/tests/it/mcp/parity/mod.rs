@@ -5,6 +5,7 @@
 mod bills;
 mod covers;
 mod guide;
+mod how_paid;
 mod mistakes;
 mod pairs;
 mod review;

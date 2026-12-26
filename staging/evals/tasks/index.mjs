@@ -4,6 +4,7 @@ import { filePurchases, filePurchasesInstruction } from './file-purchases.mjs';
 import { freeToSpend } from './free-to-spend.mjs';
 import { internetBill } from './internet-bill.mjs';
 import { noPermission } from './no-permission.mjs';
+import { phoneNewCard } from './phone-new-card.mjs';
 import { whichInsurance } from './which-insurance.mjs';
 
 export const TASKS = [
@@ -15,4 +16,5 @@ export const TASKS = [
   noPermission,
   internetBill,
   cardHolder,
+  phoneNewCard,
 ];

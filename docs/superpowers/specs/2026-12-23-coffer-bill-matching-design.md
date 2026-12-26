@@ -341,7 +341,8 @@ can't read the forecast.
   another payment pay a bill said to be owed, it is a 409 that says why, and nothing is written.
   Whoever confirms a link that counts, coffer's own too, makes it theirs, and nothing else changes: no other link and no answer of the bill, also on one marked approximate since.
   An amount sent with it has to be what the payment pays now: 800 that the bank made 600 since is a 409 that says 600. Each 409 names at most 5 bills, dates or payments and counts the others.
-  No answer but "still owed" is given to a bill that payments closed. What is said already writes nothing, unless a member says themselves what an agent said: it is then theirs, with the refusals that "still owed" made, so no agent takes those back.
+  No answer but "still owed" is given to a bill that payments closed. "That was all of it" beside a payment of the same request is no refusal when what people and agents linked pays the bill whole:
+  it is true already, so the links are made and the answer isn't kept. It stays a 409 where coffer's own links are a part of what pays the bill. What is said already writes nothing, unless a member says themselves what an agent said: it is then theirs, with the refusals that "still owed" made, so no agent takes those back.
 - Three things are said once of the item in the same `PUT`:
   - `ended_on`: the schedule ends the day before, so the forecast counts it at once. A bill since that was paid, even in part, or settled shows that the item hadn't ended: a 409 that names
     the bills or months, and nobody's payment is touched. The day must be after the first date of the item's latest schedule, else a 409 that says so: each bill then gets its own answer. So an item

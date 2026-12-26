@@ -389,7 +389,8 @@ fn with(mut body: Value, more: &[(&str, &Value)]) -> Value {
 pub(super) async fn bill_cases(household: &Household) -> Vec<Case> {
     let by_tool = side(household, "ADA TOOL").await;
     let by_api = side(household, "ADA REST").await;
-    let paid = json!({"answers": [{"due_on": DUE, "said": "paid_another_way"}]});
+    let paid = json!({"answers": [{"due_on": DUE, "said": "paid_another_way"}],
+                      "how_paid": {"autopay": true, "paid_from": {"other": "Green card, 4417"}}});
     let answers = |side: &Side| with(paid.clone(), &[("revision", &side.revision)]);
     let is = json!({"is": {"member": household.member}, "was": null});
     let buyer = |side: &Side| with(is.clone(), &[("candidate", &side.candidate)]);
@@ -404,6 +405,11 @@ pub(super) async fn bill_cases(household: &Household) -> Vec<Case> {
                 "/api/v1/bills?state=open&item={}&from=2026-10-01&limit=1&view=compact",
                 household.item
             ),
+        ),
+        get(
+            "list_bills",
+            json!({"paid_from": household.account}),
+            &format!("/api/v1/bills?paid_from={}&view=compact", household.account),
         ),
         Case {
             tool: "answer_bills",

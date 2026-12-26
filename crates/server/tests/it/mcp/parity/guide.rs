@@ -91,7 +91,13 @@ async fn the_guide_shows_a_call_that_works_for_every_writing_tool() {
         let case = bills.iter().find(|case| case.tool == name).unwrap();
         case.arguments[argument].clone()
     };
+    let uri = format!("/api/v1/bills?item={}", household.item);
+    let (_, rent) = api(&household.server, &household.admin, Method::GET, &uri, None).await;
     let ids = BTreeMap::from([
+        (
+            "<the planned item's revision>",
+            rent["plan_items"][0]["revision"].clone(),
+        ),
         ("<item of the bill>", of_bill("answer_bills", "item_id")),
         ("<the item's revision>", of_bill("answer_bills", "revision")),
         ("<the name's candidate>", of_bill("set_buyer", "candidate")),

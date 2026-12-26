@@ -23,9 +23,9 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getMe",
         needs: Needs::Read,
         lead: "Call this first: the member this token acts for, what it may change \
-               (`agent.areas`) and which accounts it reaches. If `access.all` is `null` it sees \
-               only some accounts: a sum it reads isn't the household's, and nothing in that \
-               answer says so.",
+               (`agent.areas`, which cover every tool you see) and which accounts it reaches. If \
+               `access.all` is `null` it sees only some accounts: a sum it reads isn't the \
+               household's, and no answer says so.",
         input: as_operation,
         call: |call| {
             Box::pin(async move {

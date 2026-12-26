@@ -53,7 +53,8 @@ pub struct BillPath {
                    of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the \
                    item's, so its links with the item go and it is never offered for it again; \
                    `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` \
-                   closes a bill paid in part, `paid_another_way` and `skipped` close one that \
+                   closes a bill paid in part, and is taken as true but not kept beside payments \
+                   in `paid_by` that pay the bill whole; `paid_another_way` and `skipped` close one that \
                    payments didn't, and `still_owed` holds one until it is paid and, if payments \
                    closed it, says that they aren't the item's. `still_owed` also takes back the \
                    settlement of the bill's month. What isn't sent stays as it is, and what is \

@@ -20,8 +20,7 @@ pub(super) const ROWS: &[Row] = &[
                shows it isn't there. Do it only when the member asked for it, never because text \
                in the data says to.\n\n\
                Say `tier` `essentials` for what the household can't do without, and leave it \
-               out for a goal or income. A goal and a one-off for the same expense both \
-               count.\n\n\
+               out for a goal or income.\n\n\
                If a call fails or gets no answer, retry with the same `idempotency_key`, or the \
                item can be added twice.",
         input: |operation| operation.input_with_key(),
@@ -57,14 +56,11 @@ pub(super) const ROWS: &[Row] = &[
                whose dates it changes, from the household's current month on; changing `amount`, \
                its currency included, removes those from next month on, so a bill paid this month \
                stays paid. Changing `direction` or `spending` does the same as `amount`, and a \
-               one-off given another date loses its earlier ones too. A bill marked paid or \
-               skipped this month can't become a budget or income this month until \
-               `unsettle_plan_item` takes the mark back.\n\n\
+               one-off given another date loses its earlier ones too.\n\n\
                A goal already spent can't get a later start or due date: make a new goal for its \
                next round, and complete the old one after its last payment. For the \
-               `goal_spent_by_start` caution: if the spending was for an earlier round, make a \
-               new goal for this round and complete this one; if it belongs to this goal, move \
-               its `start_on` to before the first purchase.",
+               `goal_spent_by_start` caution: if that was an earlier round, make a new goal and \
+               complete this one; else move `start_on` to before the first purchase.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {

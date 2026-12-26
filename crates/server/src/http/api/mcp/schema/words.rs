@@ -472,12 +472,13 @@ const WORDS: &[Row] = &[
         "An open account it is expected on. An item with a hint is visible only to tokens holding \
          `transactions` on that account. UUIDv7",
         "An open account it is expected on. An item with a hint is visible only to tokens holding \
-         `transactions` on that account.",
+         `transactions` on that account. For what pays a bill, use `answer_bills`.",
     ),
     (
         "update_plan_item.account_hint",
         "An open account; `null` removes the hint. UUIDv7",
-        "An open account; `null` removes the hint.",
+        "An open account; `null` removes the hint. It hides the item from tokens without \
+         `transactions` on that account. For what pays a bill, use `answer_bills`.",
     ),
     (
         "what_if_forecast.items[].amount",
