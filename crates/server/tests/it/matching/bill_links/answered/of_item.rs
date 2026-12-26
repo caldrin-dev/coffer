@@ -3,6 +3,7 @@
 //! The rent is due every week from 5 November here, and today is 15 November.
 
 mod amounts;
+mod counted;
 mod ends;
 mod how_paid;
 

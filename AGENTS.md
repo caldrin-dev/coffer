@@ -20,7 +20,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 
 - `coffer-domain` (`crates/domain`): pure domain types (ids, identity, policy,
   audit entry types, money, transactions, matching, sync run
-  triggers and statuses, clock; `text`, which characters text from outside may hold; `accounts`, with whose money an account is
+  triggers and statuses, clock; `agent_activity`, the one table of what each audit action counts as in what the agents did: a new
+  action is named there, or among those no agent causes in `tests/it/grants/agent_activity.rs`, and `tests/it/grants/areas/counted.rs` holds every write to one change for one thing; `text`, which characters text from outside may hold; `accounts`, with whose money an account is
   (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules and, in `plan/schedules.rs`, which one each month reads, goals,
   the one rule for which currency of a goal's spending counts (`plan/goal_spending.rs`),
   forecast settings, the emergency fund target per currency, and in `plan/thresholds.rs` the amount
@@ -75,7 +76,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
   the number that moves with every write and the commits that move it (`changes.rs`: `StoreTx::commit` counts
-  by itself, `commit_quietly` says why not), the bell each counted commit rings for whoever waits (`bell.rs`), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
+  by itself, `commit_quietly` says why not), the bell each counted commit rings for whoever waits (`bell.rs`), what agents' tokens did, counted from the audit log (`agent_activity.rs`), transactions (read in `transactions.rs`; created, changed and deleted in `transactions/write.rs`;
   counted without reading them in `transactions/count.rs` with the listing's own filter), planned items (their values by month in `planned_items/versions.rs`, a recurring one's schedules after
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bill_items.rs`: what was said once of an item, that it ended or is paid outside; `bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
@@ -171,7 +172,8 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   change and the forms that run it, take back what it filled, change and delete it; `change.rs`
   sends only the fields a person changed and refuses a stale form's change to a field changed
   meanwhile; `runs.rs` runs and takes back, answering 303 to a page of what it did); `browser_reports/`, the
-  unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `balances` (every balance entered by hand, an opening one included, goes
+  unauthenticated endpoint that logs what browsers report); `ledger` (accounts, `agent_activity` (how much each agent changed, and `authorize_audit`, the one access to the audit log and what is
+  counted from it), `balances` (every balance entered by hand, an opening one included, goes
   through its `record_by_hand`, which refuses a day after today; one is taken back there too), categories,
   `buyers` (says which member a bank's name for a buyer is and whose an account is, and alone whose word stands there: a member's
   over an agent's, and one for the household in every account; its `listed.rs` lists the names, with their opaque ids; the API

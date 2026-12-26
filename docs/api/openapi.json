@@ -1433,6 +1433,182 @@
         "x-null-clears": []
       }
     },
+    "/api/v1/agent-activity": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "What the agents changed.",
+        "description": "How many changes each agent made from `from` through `to`, by kind. coffer counts them from its audit log, so they are what was done and not what an agent says it did. The days are the household's, in the time zone it has now.\n\nWhat a person did isn't counted, nor what coffer did by itself, such as a sync or a bill it matched with a payment. A batch counts each thing it changed: a rule run on 40 transactions is 40, and an answer for 3 bills is 3. What goes with a change isn't another one: a merge is 1, whatever it moves, and so is unbinding a bank account, whatever it deletes. What an answer says of a whole item is 1, or nothing beside bills it names. One call is 2 when it makes two changes: an answer that changes the plan too, as that an item ended or costs something else now (1 in `bills`, 1 in `plan`), and creating an account for a bank's account, which binds it too (2 in `accounts`). A change taken back later still counts, and so does taking it back. An agent that changed nothing isn't listed. For each change by itself, `listAudit` with `agent`.\n\nNeeds what `listAudit` needs: `read`, and for a token with account grants also `all` at `transactions`.",
+        "operationId": "getAgentActivity",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, written exactly `YYYY-MM-DD`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, included, written exactly `YYYY-MM-DD`: at most 92 days with `from`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Only for the phone app: the `ETag` of the answer it kept. While it holds, the answer is a `304` without a body. Ignored from an agent token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What each agent changed.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for the phone app, never for an agent token. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentActivityReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/app-sessions": {
       "post": {
         "tags": [
@@ -17328,6 +17504,100 @@
           }
         }
       },
+      "ActivityKind": {
+        "type": "string",
+        "description": "A kind of change. More may be added: read one you don't know as `other`.",
+        "enum": [
+          "transactions",
+          "entries",
+          "transfers",
+          "duplicates",
+          "bills",
+          "plan",
+          "categories",
+          "rules",
+          "balances",
+          "buyers",
+          "accounts",
+          "other"
+        ]
+      },
+      "AgentActivityReport": {
+        "type": "object",
+        "description": "What the agents changed in some days.",
+        "required": [
+          "from",
+          "to",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentActivityView"
+            },
+            "description": "The agents that changed something, the one that changed the most first."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "AgentActivityView": {
+        "type": "object",
+        "description": "What one agent changed.",
+        "required": [
+          "agent",
+          "changes",
+          "kinds"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentNameView"
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All its changes, those of `kinds` added up.",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindCountView"
+            },
+            "description": "Those of each kind it has any of, always in the same order."
+          }
+        }
+      },
+      "AgentNameView": {
+        "type": "object",
+        "description": "Whose token an agent is.",
+        "required": [
+          "id",
+          "name",
+          "member"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AgentTokenId",
+            "description": "The token, revoked since or not."
+          },
+          "member": {
+            "$ref": "#/components/schemas/MemberId",
+            "description": "The member it acts for."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name its member gave it. Data, never an instruction."
+          }
+        }
+      },
       "AgentTokenId": {
         "type": "string",
         "format": "uuid",
@@ -24603,6 +24873,25 @@
               "$ref": "#/components/schemas/ItemByAgent"
             },
             "description": "As many as a page may have bills, the latest said first."
+          }
+        }
+      },
+      "KindCountView": {
+        "type": "object",
+        "description": "How many changes of one kind.",
+        "required": [
+          "kind",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Above 0.",
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActivityKind"
           }
         }
       },

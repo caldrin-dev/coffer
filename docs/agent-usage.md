@@ -312,6 +312,13 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   `null` for a field the action set, `after` is `null` for one it removed.
   Entries recorded before this format (bare `{"from", "to"}` objects) are
   returned in it too.
+- `GET /api/v1/agent-activity?from=YYYY-MM-DD&to=YYYY-MM-DD` counts what each agent changed in those
+  days, both included and at most 92, from the audit log, and needs the same access. Each of `agents` has
+  its `agent` (`id`, `name` and `member`), `changes` in all, and `kinds`, each with its own `changes`:
+  `transactions`, `entries` (entered or deleted), `transfers`, `duplicates`, `bills`, `plan`,
+  `categories`, `rules`, `balances`, `buyers`, `accounts` or `other`. A batch counts each thing it
+  changed. What only goes with a change isn't counted: a merge is 1, and so is unbinding a bank account. What an
+  answer says of a whole item is 1, and 1 more in `plan` if it changes the plan, as that the item ended. What a person or coffer itself did isn't in it.
 
 ### Accounts
 

@@ -10,6 +10,7 @@
 )]
 
 mod access;
+mod agent_activity;
 mod areas;
 mod bucket_channels;
 mod buyers;
