@@ -11,7 +11,7 @@ const CLAIM_PATH = /^\/claim\/([a-z-]+)\/([\w-]+)(?:\/(\d{4}-\d{2}-\d{2}))?$/;
 const ACCOUNTS_PATH = '/simplefin/accounts';
 const DAY_SECONDS = 86_400;
 const HISTORY_DAYS = 60;
-const SCENARIOS = ['healthy', 'busy', 'outage', 'cut-off', 'bad-json', 'revoked', 'rate-limited'];
+const SCENARIOS = ['healthy', 'busy', 'outage', 'cut-off', 'bad-json', 'revoked', 'rate-limited', 'few'];
 
 // A claim works once, as on the real bridge.
 const claimed = new Set();
@@ -67,6 +67,36 @@ function busyCard(nowSeconds, startSeconds) {
     }
   }
   return transactions;
+}
+
+// Another bank's card, with a few purchases in as many shops. The evals enter two alike by hand.
+function cardOfAFew(nowSeconds) {
+  const today = Math.floor(nowSeconds / DAY_SECONDS);
+  const purchases = [
+    [3, '-88.60', 'PINEWHISTLE HARDWARE 0231'],
+    [3, '-81.40', 'FERNHILL MARKET 118'],
+    [15, '-43.15', 'FERNHILL MARKET 118'],
+    [24, '-37.90', 'THE COPPER KETTLE'],
+  ];
+  return {
+    errors: [],
+    accounts: [
+      {
+        org: { name: 'Thornwick Bank', 'sfin-url': 'https://bridge.simplefin.org/simplefin' },
+        id: 'thornwick-card',
+        name: 'Thornwick Card',
+        currency: 'EUR',
+        balance: '-251.05',
+        'balance-date': nowSeconds,
+        transactions: purchases.map(([back, amount, description]) => ({
+          id: `few-${today - back}-${amount.replaceAll(/\D/g, '')}`,
+          posted: (today - back) * DAY_SECONDS,
+          amount,
+          description,
+        })),
+      },
+    ],
+  };
 }
 
 function accountSet(nowSeconds, startSeconds) {
@@ -126,7 +156,7 @@ function accounts(request, response, url, now) {
   }
   const nowSeconds = secondsAt(day, now);
   const start = Number(url.searchParams.get('start-date') ?? 0);
-  const set = accountSet(nowSeconds, start);
+  const set = scenario === 'few' ? cardOfAFew(nowSeconds) : accountSet(nowSeconds, start);
   if (scenario === 'busy') set.accounts[0].transactions = busyCard(nowSeconds, start);
   const body = JSON.stringify(set);
   const half = body.slice(0, Math.floor(body.length / 2));
