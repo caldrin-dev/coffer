@@ -1,6 +1,8 @@
 //! What was said of whether a bill is approximate, and which names a member took off it (bill
 //! matching design §4). The names an item has are with the other records of its bills.
 
+use std::collections::BTreeSet;
+
 use coffer_domain::bills::BillName;
 use coffer_domain::ids::{MemberId, PlannedItemId};
 use jiff::Timestamp;
@@ -81,6 +83,23 @@ pub(super) async fn names_changed(
 }
 
 impl StoreTx {
+    /// The items said to be approximate, whatever else the plan made of them since.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or an id that no longer parses.
+    pub async fn items_marked_approximate(
+        &mut self,
+    ) -> Result<BTreeSet<PlannedItemId>, StoreError> {
+        let rows =
+            sqlx::query("SELECT item_id FROM bill_marks WHERE state = ? AND approximate = 1")
+                .bind(SAID)
+                .fetch_all(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "item_id")).collect()
+    }
+
     /// What is said and what is proposed of whether the bills of `item` are approximate.
     ///
     /// # Errors

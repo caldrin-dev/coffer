@@ -12,6 +12,7 @@ pub mod bills;
 pub mod buckets;
 pub mod buyers;
 pub mod categories;
+pub mod coming;
 pub mod covers;
 pub mod duplicates;
 pub mod emergency_funds;

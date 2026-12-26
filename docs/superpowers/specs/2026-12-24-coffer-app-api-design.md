@@ -373,6 +373,10 @@ occurrences, not a second calculation.
 - **Settled, paid or arrived early:** left out, as the forecast leaves them out.
 - **Goals** are a list apart, by due date, with the target and what is still missing. The forecast sets money aside for
   them month by month, so the two aren't compared. **Budgets** are left out: they have no day.
+- **As built:** each date also has `still_due` (what the forecast still counts for it), its category, and for money
+  going out `autopay` and `paid_from` as they hold on that date. Without `through` it covers the cash projection's 3
+  months, so the list goes with that line. Goals are those due by `through`, overdue ones included. An answer holds at
+  most 10,000 dates; more is a 422 that asks for an earlier day, since 500 daily items would be 180,000 in a year.
 
 ### 7.4 Why net worth moved, and paid in against earned
 

@@ -14,6 +14,7 @@ mod bill_payments;
 mod buckets;
 mod budget_month;
 mod charges;
+mod coming;
 mod covers;
 mod free_money;
 mod goal_progress;

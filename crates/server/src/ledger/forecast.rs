@@ -24,7 +24,7 @@ use coffer_domain::plan::{
 use coffer_domain::policy::{AccountLevel, Action, authorize};
 use coffer_store::{
     BucketsData, CategoryGroupRecord, ConnectionHealth, ConnectionStatus, ForecastData,
-    LooseEndsRow, MonthsToRead, ProviderAccountRecord, SpentTransactionRow, StoreError,
+    LooseEndsRow, MonthsToRead, ProviderAccountRecord, SpentTransactionRow, StoreError, StoreTx,
 };
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -230,23 +230,12 @@ impl Ledger {
         as_of: Date,
         today: Date,
     ) -> Result<(ForecastData, Option<MonthsRecord>), LedgerError> {
+        let months = |data: &ForecastData| months_to_read(data, as_of, today);
         let read = self
             .store
-            .forecast_data_with_months(as_of, today, |data| {
-                let from = covers_from(data, as_of, today)?;
-                Some(MonthsToRead {
-                    days: months_read(from, CalendarMonth::of(today).ok()?, today),
-                    counted_from: from.first_day(),
-                    with_today: true,
-                })
-            })
-            .await
-            .map_err(|err| match err {
-                StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
-                other => other.into(),
-            })?;
-        let months = cover_months(&read, as_of, today).map_err(refused)?;
-        Ok((read.forecast, months))
+            .forecast_data_with_months(as_of, today, months)
+            .await;
+        with_cover_months(read, as_of, today)
     }
 
     /// The forecast of the stored data and `hypothetical`, for an actor already
@@ -289,6 +278,39 @@ pub(super) fn refused(err: ForecastError) -> LedgerError {
         ForecastError::OutOfRange => LedgerError::Invalid(TOO_LARGE),
         _ => LedgerError::Internal(INCOMPLETE),
     }
+}
+
+/// [`Ledger::forecast_data`] at `today`, as `tx` sees it, for an answer that reads more beside it.
+pub(super) async fn forecast_data_seen_by(
+    tx: &mut StoreTx,
+    today: Date,
+) -> Result<(ForecastData, Option<MonthsRecord>), LedgerError> {
+    let months = |data: &ForecastData| months_to_read(data, today, today);
+    // For today itself, the buckets read what a forecast does.
+    let read = tx.buckets_data(today, today, months).await;
+    with_cover_months(read, today, today)
+}
+
+fn with_cover_months(
+    read: Result<BucketsData, StoreError>,
+    as_of: Date,
+    today: Date,
+) -> Result<(ForecastData, Option<MonthsRecord>), LedgerError> {
+    let read = read.map_err(|err| match err {
+        StoreError::SumTooLarge => LedgerError::Invalid(TOO_LARGE),
+        other => other.into(),
+    })?;
+    let months = cover_months(&read, as_of, today).map_err(refused)?;
+    Ok((read.forecast, months))
+}
+
+fn months_to_read(data: &ForecastData, as_of: Date, today: Date) -> Option<MonthsToRead> {
+    let from = covers_from(data, as_of, today)?;
+    Some(MonthsToRead {
+        days: months_read(from, CalendarMonth::of(today).ok()?, today),
+        counted_from: from.first_day(),
+        with_today: true,
+    })
 }
 
 /// The first month `data`'s covers need read. A period out of range reads no more here: the
