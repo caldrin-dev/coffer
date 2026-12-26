@@ -65,6 +65,16 @@ pub(crate) async fn read_changes(
     })
 }
 
+#[cfg(any(test, feature = "testkit"))]
+impl Store {
+    /// Whether any write opened the connection that reads what stood before it
+    /// ([`StoreTx::before`]).
+    #[must_use]
+    pub fn has_read_before_for_tests(&self) -> bool {
+        self.before.size() > 0
+    }
+}
+
 impl StoreTx {
     /// The transaction `tx` has just begun in `store`, before anything is written in it.
     pub(crate) async fn begun(

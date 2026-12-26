@@ -79,19 +79,19 @@ async fn sent(
 }
 
 /// The first page of the bills, and an agent's changes of what an item costs that write such an entry,
-/// before there are 200 bills that agents left owed for less, and beside them.
+/// in a household with no bill that agents left owed for less and, by turns, in one with 200.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn the_bills_beside_200_that_agents_lowered() {
-    let world = world().await;
-    let checking = account(&world).await;
-    let bills = super::super::category(&world, "Bills").await;
-    let plan = plan(&world, bills, 100, false, date(2021, 11, 10)).await;
-    history_of(MONTHS, &world, checking.id, 100, 20_000 / MONTHS + 1).await;
-    let token = agent(&world).await;
-    let app = world.server.app();
+    let mut households = Vec::new();
     for entries in [0, 200] {
+        let world = world().await;
+        let checking = account(&world).await;
+        let bills = super::super::category(&world, "Bills").await;
+        let plan = plan(&world, bills, 100, false, date(2021, 11, 10)).await;
+        history_of(MONTHS, &world, checking.id, 100, 20_000 / MONTHS + 1).await;
+        let token = agent(&world).await;
         let agents = world
             .server
             .store
@@ -117,28 +117,99 @@ async fn the_bills_beside_200_that_agents_lowered() {
             tx.add_lowered_bill(&entry).await.unwrap();
         }
         tx.commit().await.unwrap();
-        let (mut lists, mut cuts) = (Vec::new(), Vec::new());
-        for at in 0..TIMES {
+        let app = world.server.app();
+        households.push((entries, world, plan, token, app, Vec::new(), Vec::new()));
+    }
+    for at in 0..TIMES {
+        for (entries, world, plan, token, app, lists, cuts) in &mut households {
             let all = BillFilter::default();
             let started = Instant::now();
             let page = world.ledger.list_bills(&world.alice, &all).await.unwrap();
             lists.push(started.elapsed());
-            assert!(page.lowered_by_agents.shown.len() >= usize::from(entries > 0));
-            // Cut and given back in turn.
-            let minor_units = 4_000 + 1_000 * (at % 2);
-            let amount = json!({
-                "amount": {"minor_units": minor_units, "currency": "USD"},
-                "effective_from": "this_month",
-            });
+            assert!(page.lowered_by_agents.shown.len() >= usize::from(*entries > 0));
             let uri = format!("/api/v1/plan-items/{}", plan[0]);
-            cuts.push(sent(&app, &token, (Method::PATCH, &uri), &amount).await);
+            cuts.push(sent(app, token, (Method::PATCH, &uri), &costs(at, 0)).await);
         }
+    }
+    for (entries, .., lists, cuts) in households {
         println!(
             "{entries} entries: the list {:.2?}, an agent's change of an amount {:.2?}",
             median(lists),
             median(cuts)
         );
     }
+}
+
+/// An amount, `more` than one that is cut and given back in turn.
+fn costs(at: usize, more: i32) -> Value {
+    let minor_units = more + if at.is_multiple_of(2) { 4_000 } else { 5_000 };
+    json!({
+        "amount": {"minor_units": minor_units, "currency": "USD"},
+        "effective_from": "this_month",
+    })
+}
+
+/// Writes beside 100 bills over five years, by an agent: a purchase filed that pays no bill, an amount,
+/// whom a bill pays, and an item deleted; and by Alice: a note on the purchase and the amount.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn writes_beside_100_bills() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let bills = super::super::category(&world, "Bills").await;
+    let others = [
+        super::super::category(&world, "Other").await,
+        super::super::category(&world, "More").await,
+    ];
+    let mut plan = plan(&world, bills, 100, false, date(2021, 11, 10)).await;
+    history_of(MONTHS, &world, checking.id, 100, 20_000 / MONTHS + 1).await;
+    let mut purchases = transactions(&world, checking.id).await;
+    purchases.retain(|one| one.raw_description.as_str().starts_with("SHOP"));
+    let bought = purchases.last().unwrap();
+    let (token, app) = (agent(&world).await, world.server.app());
+    let bought_at = format!("/api/v1/transactions/{}", bought.id);
+    let item_at = format!("/api/v1/plan-items/{}", plan[0]);
+    let mut times: [Vec<Duration>; 6] = Default::default();
+    for at in 0..TIMES {
+        // Outside the bills' category, so that it may pay none.
+        let split = json!({"category": others[at % 2], "minor_units": bought.amount_minor});
+        let filed = json!({"splits": [split]});
+        times[0].push(sent(&app, &token, (Method::PATCH, &bought_at), &filed).await);
+
+        times[1].push(sent(&app, &token, (Method::PATCH, &item_at), &costs(at, 0)).await);
+
+        let names = json!(world.ledger.bill_names(&world.alice).await.unwrap());
+        let mut of = names["items"].as_array().unwrap().iter();
+        let of = of.find(|one| one["item"] == json!(plan[1])).unwrap();
+        // Another each time, so that the one before is gone.
+        let words = ["nobody", "somebody"][at % 2];
+        let name = json!({"words": words, "sells_more": false, "state": "confirmed"});
+        let says = json!({"item": plan[1], "revision": of["revision"], "names": [name]});
+        let says = json!({"operations": [says]});
+        let uri = "/api/v1/bill-names";
+        times[2].push(sent(&app, &token, (Method::PUT, uri), &says).await);
+
+        let gone = format!("/api/v1/plan-items/{}", plan.pop().unwrap());
+        times[3].push(sent(&app, &token, (Method::DELETE, &gone), &Value::Null).await);
+
+        let hers = serde_json::from_value(json!({"notes": format!("Shoes {at}")})).unwrap();
+        let (ledger, alice) = (&world.ledger, &world.alice);
+        let started = Instant::now();
+        let edit = ledger.update_transaction(alice, bought.id, hers).await;
+        times[4].push(started.elapsed());
+        edit.unwrap();
+        let hers = serde_json::from_value(costs(at, 1)).unwrap();
+        let started = Instant::now();
+        let edit = ledger.update_planned_item(alice, plan[0], hers).await;
+        times[5].push(started.elapsed());
+        edit.unwrap();
+    }
+    let [filed, costs, named, deleted, hers, her_costs] = times.map(median);
+    println!(
+        "an agent files {filed:.2?}, plans {costs:.2?}, names {named:.2?}, deletes {deleted:.2?}; \
+         a member writes a note {hers:.2?}, plans {her_costs:.2?}"
+    );
 }
 
 /// A note right after a member wrote something, as then the bills are read again, and one after that;

@@ -15,7 +15,6 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 
 use super::whole::list;
-use crate::changes::rows_changed;
 use crate::convert::{int, parsed, parsed_opt, text, time};
 use crate::{SaidBy, StoreError, StoreTx};
 
@@ -54,6 +53,13 @@ impl Reaching {
 }
 
 impl StoreTx {
+    /// `item` is deleted, and the triggers' note of it with it.
+    pub(crate) fn note_deleted(&mut self, item: PlannedItemId) {
+        if let Some(reaching) = &mut self.reaching {
+            reaching.note(Some(item), None);
+        }
+    }
+
     /// This is a write that `actor` asked for at `now`. What was matched so far is none of it.
     pub(crate) fn asked_by(&mut self, actor: &Actor, now: Timestamp) {
         let by = SaidBy {
@@ -76,7 +82,15 @@ impl StoreTx {
         let Some(matcher) = self.matcher.get().cloned() else {
             return Ok(());
         };
-        if self.tx.only_reads() || rows_changed(&mut self.tx).await? == self.changed_before {
+        if reaching.items.is_empty() && reaching.payments.is_empty() {
+            return Ok(());
+        }
+        // A link that went noted its item, so a payment that is linked to nothing now, beside no item
+        // noted, was linked to nothing before.
+        let mut items = self
+            .items_beside(&reaching.items, &reaching.payments)
+            .await?;
+        if items.is_empty() {
             return Ok(());
         }
         let is_agents = reaching.asked.is_some_and(|(by, _)| by.agent.is_some());
@@ -84,24 +98,17 @@ impl StoreTx {
             return Ok(());
         }
         let mut before = self.before().await?;
-        // Nothing is noted of an item that is deleted.
-        let there: BTreeSet<_> = self.bill_item_ids().await?.rows.into_iter().collect();
-        let had = before.bill_item_ids().await?.rows.into_iter();
-        let mut items = reaching.items;
-        items.extend(had.filter(|item| !there.contains(item)));
         // What a payment pays of one bill rests on what else it is linked to, now or before.
-        while !(items.is_empty() && reaching.payments.is_empty()) {
-            let mut beside = self.items_beside(&items, &reaching.payments).await?;
-            beside.extend(before.items_beside(&items, &reaching.payments).await?);
+        loop {
+            let mut beside = before.items_beside(&items, &reaching.payments).await?;
+            beside.extend(self.items_beside(&items, &reaching.payments).await?);
             if beside == items {
                 break;
             }
             items = beside;
         }
-        if !items.is_empty() {
-            let noted = matcher.note_lowered(self, &mut before, &items, reaching.asked);
-            noted.await?;
-        }
+        let noted = matcher.note_lowered(self, &mut before, &items, reaching.asked);
+        noted.await?;
         before.commit().await
     }
 

@@ -325,6 +325,26 @@ impl StoreTx {
         Readable::of(&rows, |row| parsed(row, "id"))
     }
 
+    /// Those of `items` that are there and aren't goals, by id.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bill_items_among(
+        &mut self,
+        items: &BTreeSet<PlannedItemId>,
+    ) -> Result<Vec<PlannedItemId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id FROM planned_items WHERE id IN (SELECT value FROM json_each(?)) \
+             AND item_type <> 'goal' ORDER BY id",
+        )
+        .bind(super::whole::list(items))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
+    }
+
     /// [`Self::item_bills`] of every item, by id: all or nothing, in a few reads.
     ///
     /// # Errors

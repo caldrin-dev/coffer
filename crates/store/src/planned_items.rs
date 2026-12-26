@@ -475,7 +475,9 @@ impl StoreTx {
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        expect_one(result.rows_affected())
+        expect_one(result.rows_affected())?;
+        self.note_deleted(id);
+        Ok(())
     }
 
     /// Fetch a planned item as it stands in `month`, as seen by this transaction.

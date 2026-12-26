@@ -118,12 +118,14 @@ impl Side {
         day: Date,
     ) -> Result<Self, StoreError> {
         let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
-        let mut there = tx.bill_item_ids().await?.rows;
-        there.retain(|item| items.contains(item));
+        let there = tx.bill_items_among(items).await?;
         let touched = tx.bills_touched().await?;
         let mut read = if there.len() <= ONE_BY_ONE {
             input::read_each(tx, there, month, &touched).await?
         } else {
+            // Mostly a write that frees payments for any item: whether an account counts, a biller's
+            // name that was confirmed and changes, an item deleted. The triggers of migration 0052
+            // note every item then. A few large reads are faster than many small ones.
             let mut every = input::read_items(tx, month, &touched).await?.0;
             every.retain(|one| items.contains(&item(one)));
             every
