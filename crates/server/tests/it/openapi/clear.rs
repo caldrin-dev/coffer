@@ -433,7 +433,8 @@ impl World {
     /// The answer to what has to succeed.
     pub(super) async fn done(&self, method: Method, uri: &str, body: Option<Value>) -> Value {
         let (status, answer) = self.ask(method, uri, body.as_ref()).await;
-        assert!(status.is_success(), "{uri} {body:?}: {answer}");
+        // Not what was sent: CodeQL takes an account's name in a message for a secret in a log.
+        assert!(status.is_success(), "{status}");
         answer
     }
 
@@ -633,7 +634,8 @@ async fn null_clears_what_the_document_says_and_nothing_else() {
             let kept = !KEPT_NOWHERE.contains(&field.as_str()) && field != "orders";
             assert!(
                 !kept || !set[&field].is_null(),
-                "{id}: no value for {field}"
+                "{}: no value for {field}",
+                operation["operationId"]
             );
             world.done(method.clone(), &uri, Some(set.clone())).await;
             let before = world.done(Method::GET, &read, None).await;

@@ -151,7 +151,7 @@ test('a write token reviews, and the answer is the transaction as it now is', as
   const { body: seen } = await api.get(`/transactions/${id}`);
   expect(seen.review).toBe('reviewed');
   expect(short.items).toEqual([{ id, revision: seen.revision }]);
-  expect(whole).toEqual({ items: [seen] });
+  expect(whole).toEqual({ view: 'full', items: [seen] });
   for (const answer of [short, whole]) {
     expect(problemsOf('POST', '/transactions/batch', answer)).toEqual([]);
   }
