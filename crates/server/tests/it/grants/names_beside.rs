@@ -1,7 +1,9 @@
-//! A category's name stands beside its id wherever a purchase or a rule is answered, so that
-//! nobody has to match two ids by eye: ids made in the same instant differ in a few characters.
+//! A category's name stands beside its id wherever a purchase, a rule or a planned item is
+//! answered, so that nobody has to match two ids by eye: ids made in the same instant differ in a
+//! few characters.
 
 use coffer_server::ledger::categories::CategoryPatch;
+use coffer_server::testkit::count_statements;
 
 use super::state::{ask, state_of, world_with_passkey};
 use super::*;
@@ -9,6 +11,8 @@ use crate::mcp::{Answer, tool};
 
 const LISTING: &str = "/api/v1/transactions";
 const BATCH: &str = "/api/v1/transactions/batch";
+const PLAN: &str = "/api/v1/plan-items";
+const RULES: &str = "/api/v1/rules";
 
 struct Filed {
     world: World,
@@ -207,6 +211,116 @@ async fn a_rule_and_what_it_would_do_name_its_category() {
     assert_eq!(tried["changes"][0]["category_name"], "Food");
 }
 
+/// Budgets `category` by the month.
+fn budget(category: CategoryId) -> Value {
+    json!({"name": "House", "category": category, "direction": "outflow", "spending": "budget",
+           "amount": {"minor_units": 40_000, "currency": "USD"},
+           "schedule": {"type": "recurring", "every": 1, "unit": "months",
+                        "anchor_on": "2026-01-01"}})
+}
+
+/// A planned item in the wrong category counts money in the wrong budget. It names the category of
+/// this month and of each version, one that waits included, also to the token that reads least.
+#[tokio::test]
+async fn a_planned_item_names_the_category_of_each_of_its_versions() {
+    let filed = filed_in(world().await).await;
+    let write = filed.world.token(Scope::Write, Vec::new()).await.1;
+    let least = vec![on(filed.account, AccountLevel::Transactions)];
+    let least = filed.world.token(Scope::Read, least).await.1;
+    let names = |item: &Value| {
+        let versions = item["versions"].as_array().unwrap().iter();
+        let each = versions.chain([item]);
+        let each = each.map(|one| (one["category"].clone(), one["category_name"].clone()));
+        each.collect::<Vec<_>>()
+    };
+    let called = |category, name: &str| (json!(category), json!(name));
+
+    let body = budget(filed.groceries);
+    let made = filed
+        .world
+        .call(Method::POST, PLAN, &write, Some(body))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED);
+    let now = called(filed.groceries, "Groceries");
+    assert_eq!(names(&made.1), [now.clone(), now.clone()]);
+
+    let uri = format!("{PLAN}/{}", made.1["id"].as_str().unwrap());
+    let body = json!({"category": filed.repairs, "effective_from": "next_month"});
+    let changed = filed
+        .world
+        .call(Method::PATCH, &uri, &write, Some(body))
+        .await;
+    assert_eq!(changed.0, StatusCode::OK);
+    let waits = called(filed.repairs, "Repairs");
+    assert_eq!(names(&changed.1), [now.clone(), waits, now]);
+
+    filed.change(filed.groceries, Some("Food"), None).await;
+    filed
+        .change(filed.repairs, Some("Upkeep"), Some(true))
+        .await;
+    let now = called(filed.groceries, "Food");
+    let expected = [now.clone(), called(filed.repairs, "Upkeep"), now];
+    assert_eq!(names(&filed.read(&uri, &least).await), expected);
+    let listed = filed.read(PLAN, &least).await;
+    assert_eq!(names(&listed["items"][0]), expected);
+}
+
+/// However many purchases, rules and planned items are listed, each in a category of its own, their
+/// names are asked for once.
+#[tokio::test]
+async fn a_longer_list_asks_the_database_no_more_often() {
+    let filed = filed_in(world().await).await;
+    let write = filed.world.token(Scope::Write, Vec::new()).await.1;
+    let post = async |uri: &str, body: Value| {
+        let (status, _) = filed
+            .world
+            .call(Method::POST, uri, &write, Some(body))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{uri}");
+    };
+    let fill = async |category: CategoryId| {
+        post(PLAN, budget(category)).await;
+        let rule = json!({"match_kind": "contains", "pattern": "x", "category": category});
+        post(RULES, rule).await;
+        let bought = filed.world.transaction(filed.account, 3, "Shelf").await;
+        let splits = json!({"splits": [{"category": category, "minor_units": -1000}]});
+        let patch = serde_json::from_value(splits).unwrap();
+        let ledger = &filed.world.server.ledger;
+        let done = ledger.update_transaction(&filed.world.alice, bought, patch);
+        done.await.unwrap();
+    };
+    let compact = format!("{LISTING}?view=compact");
+    let count = async || {
+        let mut counted = Vec::new();
+        for uri in [LISTING, &compact, PLAN, RULES] {
+            let (listed, asked) = count_statements(filed.read(uri, &write)).await;
+            counted.push((listed["items"].as_array().unwrap().len(), asked.ran));
+        }
+        counted
+    };
+
+    fill(filed.groceries).await;
+    let few = count().await;
+    let ledger = &filed.world.server.ledger;
+    let tree = ledger.list_categories(&filed.world.alice).await.unwrap();
+    let group = tree.items[0].id;
+    for number in 0..6 {
+        let input = CategoryInput {
+            group,
+            name: format!("Shelf {number}"),
+            kind: CategoryKind::Expense,
+            position: None,
+        };
+        let made = ledger.create_category(&filed.world.alice, input, None);
+        fill(made.await.unwrap().id).await;
+    }
+
+    for (few, many) in few.into_iter().zip(count().await) {
+        assert!(few.1 > 0, "the database is asked");
+        assert_eq!(many, (few.0 + 6, few.1), "rows and statements");
+    }
+}
+
 /// A rename moves the state, or the phone would show the old name, and no purchase's revision,
 /// or every change decided before it would be refused.
 #[tokio::test]
@@ -217,6 +331,12 @@ async fn a_rename_moves_the_state_and_no_revision() {
     let write = filed.world.token(Scope::Write, Vec::new()).await.1;
     let uri = format!("{LISTING}/{}", filed.divided);
     let before = filed.read(&uri, &write).await;
+    let body = budget(filed.repairs);
+    let planned = filed
+        .world
+        .call(Method::POST, PLAN, &write, Some(body))
+        .await;
+    assert_eq!(planned.1["category_name"], "Repairs");
     let state = state_of(&filed.world, &phone).await;
 
     filed.change(filed.repairs, Some("Upkeep"), None).await;
@@ -227,6 +347,9 @@ async fn a_rename_moves_the_state_and_no_revision() {
     let shown = ask(&filed.world, Method::GET, &uri, &phone, &held, None).await;
     assert_eq!(shown.status, StatusCode::OK);
     assert_eq!(named(&shown.json())[1].1, "Upkeep");
+    let shown = ask(&filed.world, Method::GET, PLAN, &phone, &held, None).await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert_eq!(shown.json()["items"][0]["category_name"], "Upkeep");
 
     let after = filed.read(&uri, &write).await;
     assert_eq!(after["revision"], before["revision"]);

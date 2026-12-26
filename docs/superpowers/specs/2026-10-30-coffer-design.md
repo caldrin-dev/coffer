@@ -604,8 +604,8 @@ Decisions made while building it (issue 74). Where they differ from the above, t
   answer the token would get, so it can't show more, and its `left_out` says what is missing and
   how to get it. The API answers `full` by default; `list_transactions`, `list_review_queue` and
   `review_transactions` answer `compact`. A test holds the list, a page and a batch to a size.
-- **A category's name stands beside its id** in every transaction and rule answered, what a change
-  answers included. Ids made in the same instant differ in a few characters, and a model matching
+- **A category's name stands beside its id** in every transaction, rule and planned item answered (each of
+  its versions too), what a change answers included. Ids made in the same instant differ in a few characters, and a model matching
   them by eye named the wrong category. The short view has the names in `filed`, in the order of `splits`, whose shape stays
   the one a patch takes. Every token that reads transactions may list the categories, so none is told more.
 - **First tools: reads, and review.** `whoami`, settings, members, accounts and balances,

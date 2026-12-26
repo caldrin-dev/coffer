@@ -1025,7 +1025,8 @@ short:
   A field sent counts from then on, even when
   it says what is already in force, so it drops what waits for a later month: send only what the
   member asked to change. A field left out keeps what waits. The item answers its `versions`, and
-  its `schedules` by month.
+  its `schedules` by month. It and each version name their category in `category_name`, in what
+  creating or changing it answers too: check there that the id you sent is the category you meant.
 - `PUT` and `DELETE /api/v1/plan-items/{id}/settlements/{month}` mark one month of a
   bill or one-off `paid` or `skipped`, for one paid with no transaction to
   categorize; the forecast then counts it as nothing and lists it in `settled`.
