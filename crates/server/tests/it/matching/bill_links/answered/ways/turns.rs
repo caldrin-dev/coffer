@@ -32,6 +32,15 @@ fn days_of(schedule: &Value) -> Vec<Date> {
     days.take_while(|on| *on <= last).collect()
 }
 
+/// Those of `days` that `item` has a bill on: those of a month when it is a budget are no bill's.
+fn of_bills(item: &coffer_store::PlannedItemRecord, days: &[Date]) -> Vec<Date> {
+    let is_a_bill = |on: &Date| {
+        let month = coffer_domain::plan::CalendarMonth::of(*on).unwrap();
+        json!(item.values_in(month).spending) == "bill"
+    };
+    days.iter().copied().filter(is_a_bill).collect()
+}
+
 /// Where the bill of `on` went as the days of `before` became those of `after`: the first of a month
 /// to its first, the second to its second. `None` for one that has no day of its own any more: what
 /// was said of it is about no other bill, even one that comes to its day. What was said of a day
@@ -287,6 +296,14 @@ impl Household {
             .iter()
             .flat_map(|month| schedules.occurrences_in(*month));
         days.collect()
+    }
+
+    /// The days the rent has a bill on, paused or not.
+    async fn bill_days(&self) -> Vec<Date> {
+        let mut tx = self.rent.world.server.store.begin().await.unwrap();
+        let month = NOVEMBER_MONTH.parse().unwrap();
+        let item = tx.get_planned_item(id(&self.rent.item), month).await;
+        of_bills(&item.unwrap(), &self.days)
     }
 
     /// The months that are settled, by whomever.
@@ -578,7 +595,8 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let second = jiff::SignedDuration::from_secs(1);
         home.rent.world.server.clock.advance(second);
         let before = home.words().await;
-        let by = if one.by_agent { &agent } else { &alice };
+        let had_bills = home.bill_days().await;
+        let by= if one.by_agent { &agent } else { &alice };
         let on = home.day(one);
         let is_of_the_end = [ENDS, GOES_ON].contains(&one.kind);
         let settled = if is_of_the_end {
@@ -625,7 +643,9 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             home.days = home.planned_days().await;
         }
         home.keeps_the_days_of(&settled, &had);
-        let went = |on| went(on, &had, &home.days);
+        // What was said of a day waits on it while the rent is a budget, wherever its days go.
+        let has_bills = home.bill_days().await;
+        let went = |on| went(on, &had_bills, &has_bills);
         listed.after(&home, one, done.is_ok()).await;
         // Only her own change leaves a bill she answered for without a day. Then none is as it was.
         let moved = given.into_iter();

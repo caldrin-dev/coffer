@@ -64,6 +64,29 @@ async fn an_answer_never_stands_for_the_bill_that_comes_to_its_day() {
     members_words_stand(true, false, turns).await;
 }
 
+/// Alice skips the rent of December and ends the rent in November, so her word waits on 5 December. An
+/// agent has the rent fall on the 8th, makes a budget of it, and has that fall on the 5th: a budget has
+/// no bill to take the day, so her word is there still as the rent is a bill again.
+#[tokio::test]
+async fn an_answer_waits_on_its_day_while_the_rent_is_a_budget() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 0,
+        on,
+        by_agent,
+    };
+    let (skips_the_month, on_the_8th, on_the_5th) = (9, 15, 16);
+    let turns = vec![
+        turn(skips_the_month, 1, false),
+        turn(ENDS_IN_NOVEMBER, 0, false),
+        turn(on_the_8th, 0, true),
+        turn(IS_A_BUDGET, 0, true),
+        turn(on_the_5th, 0, true),
+        turn(IS_A_BILL, 0, true),
+    ];
+    members_words_stand(false, false, turns).await;
+}
+
 /// Alice says that what paid the rent was all of it, and leaves the account out, so nothing that
 /// counts pays it. An agent says that it is paid outside, before or after that, and takes it back:
 /// the bill may open again, as only the agent had closed it.

@@ -156,13 +156,8 @@ impl State {
             let cost = (values.amount, values.direction, values.spending);
             (month.first_day(), format!("{cost:?}"))
         });
-        // The days of a budget are no bill's.
-        let is_a_bill = |on: &Date| {
-            let month = coffer_domain::plan::CalendarMonth::of(*on).unwrap();
-            json!(record.values_in(month).spending) == "bill"
-        };
         Self {
-            days: days.iter().copied().filter(is_a_bill).collect(),
+            days: of_bills(&record, days),
             bills,
             said,
             is_paused: !item.active,
