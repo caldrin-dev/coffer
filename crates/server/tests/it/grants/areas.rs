@@ -66,10 +66,14 @@ fn refusal(area: Option<WriteArea>) -> &'static str {
         Some(WriteArea::Balances) => "this token isn't allowed to record balances",
         Some(WriteArea::Sync) => "this token isn't allowed to ask for a sync",
         Some(WriteArea::Buyers) => "this token isn't allowed to say who bought",
-        Some(WriteArea::Reports) => "this token isn't allowed to leave reports",
+        Some(WriteArea::Reports) => "this token isn't allowed to leave reports or ask questions",
         None => "this token isn't allowed to do this",
     }
 }
+
+/// The writes that only a person makes, whatever a token holds. The walks here are made with
+/// tokens, so each has tests of its own: that every token is refused, that it moves the state.
+const BY_PEOPLE_ALONE: [&str; 1] = ["answerAgentQuestion"];
 
 #[tokio::test]
 async fn every_write_is_listed_with_its_area() {
@@ -86,6 +90,7 @@ async fn every_write_is_listed_with_its_area() {
     declared.sort_unstable();
     let writes = writes(&world).await;
     let mut listed: Vec<&str> = writes.iter().map(|row| row.operation).collect();
+    listed.extend(BY_PEOPLE_ALONE);
     listed.sort_unstable();
     assert_eq!(
         listed, declared,

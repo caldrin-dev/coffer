@@ -31,7 +31,8 @@ fn expected(actor: &Actor, action: Action) -> Result<(), DenyReason> {
         | Action::ManageOwnPreferences
         | Action::WriteHousehold
         | Action::ManageConnections
-        | Action::ImportStatements => Ok(()),
+        | Action::ImportStatements
+        | Action::AnswerAgent => Ok(()),
         Action::RemoveConnection { owner } if owner == actor.member => Ok(()),
         Action::RemoveConnection { .. } | Action::ManageHousehold => needs_admin,
         // Never the app's, whatever its member's role: these stay on coffer's own pages.
@@ -78,12 +79,37 @@ fn only_an_agent_with_the_area_leaves_a_report() {
     assert!(authorize_change(&both, action, WriteArea::Plan).is_err());
 }
 
+/// No agent answers for the household, whatever its member, scope and areas.
+#[test]
+fn only_a_person_answers_an_agent() {
+    let action = Action::AnswerAgent;
+    for role in [Role::Member, Role::Admin] {
+        for person in [session(role), app(role)] {
+            assert_eq!(authorize(&person, action), Ok(()), "{role:?}");
+        }
+        let reason = DenyReason::SessionRequired;
+        let denied = Err(Denied { action, reason });
+        for scope in [Scope::Read, Scope::Write, Scope::Admin] {
+            let every = TokenAreas::only(WriteArea::ALL);
+            for areas in [TokenAreas::NONE, every, TokenAreas::Everything] {
+                let agent = super::agent_with(role, scope, areas);
+                assert_eq!(authorize(&agent, action), denied, "{role:?} {scope:?}");
+                for area in WriteArea::ALL {
+                    let named = authorize_change(&agent, action, area);
+                    assert_eq!(named, denied, "{role:?} {scope:?} {area:?}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn an_app_session_does_what_its_member_may_less_credentials_and_members() {
     for role in [Role::Member, Role::Admin] {
         let actor = app(role);
         let other = MemberId::new();
         for action in [
+            Action::AnswerAgent,
             Action::WriteAgentReport,
             Action::ReadHousehold,
             Action::ManageOwnCredentials,

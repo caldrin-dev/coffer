@@ -170,7 +170,7 @@ pub(super) async fn create(
         body: &bytes,
     };
     let authorize = async || {
-        state.ledger.authorize_agent_report(&actor).await?;
+        state.ledger.authorize_agent_words(&actor).await?;
         Ok(())
     };
     let input = AgentReportInput {

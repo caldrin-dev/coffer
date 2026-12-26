@@ -1,29 +1,21 @@
 //! The reports agents leave the household (app API design §7.5): an agent's own words, which only
-//! an agent's token writes and nobody changes.
-//!
-//! People read them all. A token reads only its own, and nothing answers it differently for there
-//! being others: one agent's words must not reach another agent, which may have wider rights and
-//! take them for the household's. The audit log, which other tokens read, has a report's id alone.
+//! an agent's token writes and nobody changes. Who reads whose is in [`super::agent_words`].
 
-use axum::http::StatusCode;
 use coffer_domain::agent_reports::{MAX_A_DAY, ReportError, ReportWords};
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::identity::{Actor, Via};
-use coffer_domain::ids::{AgentReportId, AgentTokenId};
-use coffer_domain::policy::{
-    AccountLevel, Action, Denied, DenyReason, WriteArea, authorize, authorize_change,
-};
+use coffer_domain::identity::Actor;
+use coffer_domain::ids::AgentReportId;
 use coffer_store::{AgentReportRecord, NewAgentReport, StoreError};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::agent_activity::{AgentNameView, check_period, end_of, start_of};
+use super::agent_activity::{AgentNameView, check_period};
+use super::agent_words::{Reads, WriteDay, cursor, day_is_full, refused_words};
 use super::{Ledger, LedgerError, audit, complete_created};
 use crate::http::idempotency::IdempotencySlot;
-use crate::http::problem::{Outcome, Problem, ProblemCode};
-use crate::sync::retry_seconds;
+use crate::http::problem::Problem;
 
 const ACTION: &str = "agent_report.create";
 const ENTITY: &str = "agent_report";
@@ -104,53 +96,21 @@ impl From<AgentReportError> for Problem {
         let message = err.to_string();
         match err {
             AgentReportError::Ledger(err) => Self::from(err),
-            AgentReportError::Words(_) => Self::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                ProblemCode::Invalid,
-                "Invalid value",
-            )
-            .with_detail(message),
-            AgentReportError::DailyLimit { retry_after } => Self::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                ProblemCode::Busy,
-                "Too many reports",
-            )
-            .with_detail(message)
-            .with_retry_after(retry_seconds(retry_after))
-            // They are counted in the transaction that would store it, before it does.
-            .with_outcome(Outcome::NotStarted),
+            AgentReportError::Words(_) => refused_words(message),
+            AgentReportError::DailyLimit { retry_after } => {
+                day_is_full("Too many reports", message, retry_after)
+            }
         }
     }
 }
 
 impl Ledger {
-    /// The token `actor` may leave a report with. Decided before a create reserves its
-    /// idempotency key.
-    ///
-    /// # Errors
-    ///
-    /// [`LedgerError::Denied`] for a person, and for a token without `write`, the `reports` area
-    /// or every account at `transactions`; a failure to resolve access.
-    pub async fn authorize_agent_report(&self, actor: &Actor) -> Result<AgentTokenId, LedgerError> {
-        let action = Action::WriteAgentReport;
-        authorize_change(actor, action, WriteArea::Reports)?;
-        self.authorize_every_account_access(actor, AccountLevel::Transactions)
-            .await?;
-        match actor.via {
-            Via::Agent { token, .. } => Ok(token),
-            Via::Session(_) | Via::App(_) => Err(LedgerError::Denied(Denied {
-                action,
-                reason: DenyReason::AgentRequired,
-            })),
-        }
-    }
-
     /// Stores a report. With `slot`, the idempotency key is completed with the response in the
     /// same transaction.
     ///
     /// # Errors
     ///
-    /// Those of [`Self::authorize_agent_report`]; [`LedgerError::Invalid`] for a period reversed,
+    /// Those of [`Self::authorize_agent_words`]; [`LedgerError::Invalid`] for a period reversed,
     /// too long, out of range or not over, today included in it at the latest;
     /// [`AgentReportError::Words`]; [`AgentReportError::DailyLimit`]; storage failures.
     pub async fn create_agent_report(
@@ -159,23 +119,22 @@ impl Ledger {
         input: AgentReportInput,
         slot: Option<IdempotencySlot>,
     ) -> Result<AgentReportView, AgentReportError> {
-        let agent = self.authorize_agent_report(actor).await?;
+        let agent = self.authorize_agent_words(actor).await?;
         let AgentReportInput { from, to, .. } = input;
         check_period(from, to)?;
         let words =
             ReportWords::new(input.text, input.findings).map_err(AgentReportError::Words)?;
 
         let mut tx = self.store.begin_for(actor, self.clock.now()).await?;
-        // Read once its turn came, however long it waited: everything below is of this instant.
-        let here = self.time.now_seen_by(&mut tx).await?;
-        let (now, today, zone) = (here.timestamp(), here.date(), here.time_zone());
-        if to > today {
+        // Everything below is of this instant.
+        let day = WriteDay::seen_by(&self.time, &mut tx).await?;
+        if to > day.today {
             return Err(LedgerError::Invalid(NOT_OVER).into());
         }
-        let (start, end) = (start_of(today, zone)?, end_of(today, zone)?);
         // Under the write lock, so two at once can't both take the last place.
-        if tx.count_agent_reports(agent, start, end).await? >= MAX_A_DAY {
-            let retry_after = end.duration_since(now);
+        let left = tx.count_agent_reports(agent, day.start, day.end).await?;
+        if left >= MAX_A_DAY {
+            let retry_after = day.left();
             return Err(AgentReportError::DailyLimit { retry_after });
         }
         let new = NewAgentReport {
@@ -184,47 +143,37 @@ impl Ledger {
             from,
             to,
             words,
-            created_at: now,
+            created_at: day.now,
         };
         let view = AgentReportView::from(tx.insert_agent_report(&new).await?);
         // Nothing of the report but its id: tokens that may not read it read the audit log.
         let nothing = AuditChanges::new();
-        audit(&mut tx, now, actor, ACTION, ENTITY, new.id, nothing).await?;
+        audit(&mut tx, day.now, actor, ACTION, ENTITY, new.id, nothing).await?;
         complete_created(&mut tx, slot, &view).await?;
         tx.commit().await?;
         Ok(view)
     }
 
-    /// The reports `actor` may read, newest first, and the cursor of the next page.
-    ///
-    /// A person reads all of them. A token reads its own, whatever its areas are now, and none
-    /// once it no longer sees every account at `transactions`, since they may speak of any. It
-    /// is answered an empty list then, the same as when it left none, so a list never says that
-    /// there is anything it can't read.
+    /// The reports `actor` may read, newest first, and the cursor of the next page: a person
+    /// reads all, a token its own ([`Self::reads_agent_words`]).
     ///
     /// # Errors
     ///
-    /// [`LedgerError::Denied`] without [`Action::ReadHousehold`]; an invalid cursor for one that
-    /// isn't written as a cursor is; storage failures.
+    /// Those of [`Self::reads_agent_words`]; an invalid cursor for one that isn't written as a
+    /// cursor is; storage failures.
     pub async fn list_agent_reports(
         &self,
         actor: &Actor,
         after: Option<&str>,
         limit: u32,
     ) -> Result<(Vec<AgentReportView>, Option<String>), LedgerError> {
-        authorize(actor, Action::ReadHousehold)?;
-        let after = after
-            .map(str::parse::<AgentReportId>)
-            .transpose()
-            .map_err(|_| LedgerError::Store(StoreError::InvalidCursor))?;
-        let own = match actor.via {
-            Via::Agent { token, .. } => Some(token),
-            Via::Session(_) | Via::App(_) => None,
+        let reads = self.reads_agent_words(actor).await?;
+        let after = cursor(after)?;
+        let own = match reads {
+            Reads::Everyones => None,
+            Reads::Own(token) => Some(token),
+            Reads::Nothing => return Ok((Vec::new(), None)),
         };
-        let access = self.access.resolve(actor).await?;
-        if !access.sees_every_account(AccountLevel::Transactions) {
-            return Ok((Vec::new(), None));
-        }
         let page = self.store.list_agent_reports(own, after, limit).await?;
         let items = page.items.into_iter().map(AgentReportView::from).collect();
         Ok((items, page.next))

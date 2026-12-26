@@ -38,8 +38,13 @@ async fn since(
 }
 
 /// The operations whose call in the walk doesn't count one change, each with how many, and why.
-const NOT_ONE: [(&str, u64, &str); 5] = [
+const NOT_ONE: [(&str, u64, &str); 6] = [
     ("whatIfForecast", 0, "it stores nothing"),
+    (
+        "createAgentQuestion",
+        0,
+        "it is what an agent asks, and changes nothing of the household's",
+    ),
     (
         "createAgentReport",
         0,

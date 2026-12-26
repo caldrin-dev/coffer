@@ -147,6 +147,13 @@ async fn area_writes(
             "POST agent-reports",
             json!({"from": "2026-10-01", "to": "2026-10-07", "text": "A quiet week."}),
         ),
+        row(
+            "createAgentQuestion",
+            Area(WriteArea::Reports),
+            "POST agent-questions",
+            json!({"question": "One purchase?", "answers": ["Yes", "No"],
+                   "if_unanswered": "Nothing", "last_day": "2027-01-20"}),
+        ),
     ];
     rows.extend(buyer_writes(world, full, account, connection).await);
     rows.extend(plan_writes(world, full, category).await);

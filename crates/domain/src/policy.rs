@@ -357,9 +357,12 @@ pub enum Action {
     ReleaseHeldCursor {
         owner: MemberId,
     },
-    /// Leave the household a report. It is an agent's word, shown as one, so only an agent
-    /// token writes it: never a person, signed in or from the app.
+    /// Leave the household a report, or ask it a question. It is an agent's word, shown as one,
+    /// so only an agent token writes it: never a person, signed in or from the app.
     WriteAgentReport,
+    /// Answer a question an agent asked the household. Any member may, signed in or from the
+    /// app: never an agent token, whatever it holds, which would answer for them.
+    AnswerAgent,
 }
 
 /// Why an action was denied.
@@ -456,8 +459,12 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
             Requirement::Scope(Scope::Write)
         }
         Action::RemoveConnection { .. } => Requirement::Scope(Scope::Admin),
-        Action::ImportStatements if actor.is_person() => Requirement::Scope(Scope::Write),
-        Action::ImportStatements => Requirement::Never(DenyReason::SessionRequired),
+        Action::ImportStatements | Action::AnswerAgent if actor.is_person() => {
+            Requirement::Scope(Scope::Write)
+        }
+        Action::ImportStatements | Action::AnswerAgent => {
+            Requirement::Never(DenyReason::SessionRequired)
+        }
         Action::ForgetConnection { owner } if owner == actor.member => {
             Requirement::SessionWithScope(Scope::Write)
         }

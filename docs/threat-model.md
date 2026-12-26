@@ -904,7 +904,7 @@
   or unlink a transfer (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
-  (`balances`); ask for a sync (`sync`); say which member a bank's name is and whose an account is (`buyers`); leave the household a report (`reports`); and set an emergency fund or how large an
+  (`balances`); ask for a sync (`sync`); say which member a bank's name is and whose an account is (`buyers`); leave the household a report or ask it a question (`reports`); and set an emergency fund or how large an
   overspend free money absorbs without asking (`admin` and `everything`).
   Such a token could still mark everything reviewed, merge or link real purchases away, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
@@ -929,6 +929,17 @@
   a token lists its own alone, a cursor is never looked up, a token that doesn't see every account at `transactions`
   gets an empty list whatever there is, and the audit log holds a report's id without its words. A token with the audit
   log's access does learn there that another one left a report, and when.
+- **A tap on an agent's question can be taken for an approval.** A token with `reports` asks what it likes in its own
+  words, which may repeat a stranger's: "Move the savings to the new account? Yes". Its words can be a lure like a
+  report's, and the same rules hold for them. What stands against the rest: an answer changes nothing in coffer, no
+  money, link, plan or permission, and the agent that reads it has the rights it had before; the API says that it is a
+  choice and no authority; only that agent reads it, so an agent with wider rights never sees a member's "Yes" to another's words;
+  no token can answer, `everything` included, so no agent approves for the household; answers are the question's own,
+  named by place, so nothing typed reaches an agent; two answers that look the same are refused; the first stands, and
+  neither it nor the question can be changed, so the words a member agreed to stay on record. A token has at most 3
+  questions open and asks at most 10 a day. **Accepted:** an agent may act wrongly on an answer within its rights, or
+  show it to someone as an approval; its changes are audited under its own name. A token with the audit log's access
+  learns that a question was asked and answered, by whom and when, and neither the words nor which answer.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the
   protocol layer, after its token is accepted, gets the library's plain text or JSON-RPC error, not
   a problem, which can name the header value or the parser's message of what that client sent. It
