@@ -57,12 +57,12 @@ const WAYS: [(Way, bool); 16] = [
 ];
 
 /// A bank that feeds Checking.
-struct Bank {
+pub(super) struct Bank {
     connection: ConnectionId,
-    fed: ProviderAccountId,
+    pub(super) fed: ProviderAccountId,
 }
 
-async fn bank(rent: &Rent) -> Bank {
+pub(super) async fn bank(rent: &Rent) -> Bank {
     let now = rent.world.server.clock.now();
     let mut tx = rent.world.server.store.begin().await.unwrap();
     let new = NewConnection {
@@ -90,13 +90,24 @@ async fn bank(rent: &Rent) -> Bank {
 }
 
 /// The bank lists a purchase, which gets a transaction of its own.
-async fn lists(rent: &Rent, bank: &Bank, name: &str, on: Date, amount: i64) -> TransactionId {
+pub(super) async fn lists(
+    rent: &Rent,
+    bank: &Bank,
+    name: &str,
+    on: Date,
+    amount: i64,
+) -> TransactionId {
     let before = every_id(rent).await;
-    let store = &rent.world.server.store;
-    let provider_account = store.get_provider_account(bank.fed).await.unwrap();
-    let account = store.get_account(rent.checking).await.unwrap();
-    let mut tx = store.begin().await.unwrap();
-    let listed = NormalizedTransaction {
+    fetches(rent, bank, vec![record(name, on, amount)], &[]).await;
+    let new = every_id(rent).await;
+    let mut new = new.difference(&before);
+    let listed = *new.next().unwrap();
+    assert_eq!(new.next(), None);
+    listed
+}
+
+pub(super) fn record(name: &str, on: Date, amount: i64) -> NormalizedTransaction {
+    NormalizedTransaction {
         provider_id: name.into(),
         posted_on: on,
         date_reported: true,
@@ -110,12 +121,26 @@ async fn lists(rent: &Rent, bank: &Bank, name: &str, on: Date, amount: i64) -> T
         pending: false,
         replaces_provider_id: None,
         dating: None,
-    };
+    }
+}
+
+/// The bank lists `transactions` and says that those of the names `removed` are gone.
+pub(super) async fn fetches(
+    rent: &Rent,
+    bank: &Bank,
+    transactions: Vec<NormalizedTransaction>,
+    removed: &[&str],
+) {
+    let store = &rent.world.server.store;
+    let provider_account = store.get_provider_account(bank.fed).await.unwrap();
+    let account = store.get_account(rent.checking).await.unwrap();
+    let mut tx = store.begin().await.unwrap();
+    let removed = removed.iter().map(|name| (*name).to_owned());
     let batch = AccountBatch {
         provider_account,
         account: Some(account),
-        transactions: vec![listed],
-        removed: Vec::new(),
+        transactions,
+        removed: removed.collect(),
         coverage: Coverage::Window {
             start: date(2026, 11, 7),
         },
@@ -126,11 +151,6 @@ async fn lists(rent: &Rent, bank: &Bank, name: &str, on: Date, amount: i64) -> T
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let new = every_id(rent).await;
-    let mut new = new.difference(&before);
-    let listed = *new.next().unwrap();
-    assert_eq!(new.next(), None);
-    listed
 }
 
 async fn every_id(rent: &Rent) -> BTreeSet<TransactionId> {

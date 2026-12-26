@@ -18,7 +18,7 @@ use super::{Payments, Plan};
 use crate::auth::{AccessResolver, AuthError};
 
 /// Up to how many items are read one by one. For more, every item at once is as fast.
-const ONE_BY_ONE: usize = 12;
+pub(super) const ONE_BY_ONE: usize = 12;
 
 impl Matcher {
     /// Every bill that a member closed so, or only those of the items `among`, with what pays it on
@@ -146,7 +146,7 @@ fn opened(before: &[WholeBill], after: &[WholeBill]) -> Vec<WholeBill> {
     opened
 }
 
-fn item(read: &ReadItem) -> PlannedItemId {
+pub(super) fn item(read: &ReadItem) -> PlannedItemId {
     match read {
         ReadItem::Whole(bills) => bills.item.id,
         ReadItem::Failing { item, .. } => item.item,

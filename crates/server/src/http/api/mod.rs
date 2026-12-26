@@ -12,6 +12,7 @@ mod buckets;
 mod buyers;
 mod categories;
 mod changes;
+mod coming;
 pub(crate) mod connections;
 mod covers;
 mod currencies;
@@ -162,6 +163,7 @@ fn routes() -> ApiRouter {
         .op(Report, routes!(buckets::get))
         .op(Report, routes!(needs_a_look::get))
         .op(Report, routes!(projection::get))
+        .op(Report, routes!(coming::get))
         .op(Report, routes!(future::get))
         .op(Write, routes!(future::update_settings))
         .op(Report, routes!(reports::plan_vs_actual))

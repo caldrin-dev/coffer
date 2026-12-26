@@ -49,6 +49,7 @@ use self::kept::{LinkKey, Standing, is_coffers};
 use self::standing::Beside;
 use crate::tasks::{Backoff, pause, supervise};
 
+pub(crate) use self::input::bill_days;
 pub(crate) use self::kept::PlanBefore;
 pub(crate) use self::said::{ItemSaid, Matched, SaidOfBills};
 
@@ -83,8 +84,7 @@ impl BillMatcher for Matcher {
     }
 
     fn day(&self, zone: Option<&IanaZone>) -> Date {
-        let zone = zone.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
-        self.clock.now().to_zoned_datetime(zone).date()
+        self.clock.now().to_zoned_datetime(self.zone(zone)).date()
     }
 
     fn whole_bills<'t>(
@@ -104,6 +104,16 @@ impl BillMatcher for Matcher {
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
         Box::pin(self.still_whole(tx, agent, day, before))
     }
+
+    fn note_lowered<'t>(
+        &'t self,
+        tx: &'t mut StoreTx,
+        before: &'t mut StoreTx,
+        items: &'t BTreeSet<PlannedItemId>,
+        asked: Option<(coffer_store::SaidBy, Timestamp)>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(self.write_lowered(tx, before, items, asked))
+    }
 }
 
 impl Matcher {
@@ -112,6 +122,11 @@ impl Matcher {
             clock,
             default_zone,
         }
+    }
+
+    /// The zone that applies given what the household chose.
+    fn zone(&self, chosen: Option<&IanaZone>) -> TimeZone {
+        chosen.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone())
     }
 
     /// Matches what is noted, or changes no link. An error when half a matching can't be taken

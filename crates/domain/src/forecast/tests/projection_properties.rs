@@ -142,7 +142,7 @@ fn rising_and_falling() -> impl Strategy<Value = ForecastInput> {
 }
 
 /// Any household, and deposits for some of its income of the week after `as_of`.
-fn paid_early() -> impl Strategy<Value = ForecastInput> {
+pub(super) fn paid_early() -> impl Strategy<Value = ForecastInput> {
     let deposits = collection::vec((0_i64..8, any::<bool>()), 12);
     (input(), deposits).prop_map(|(mut input, deposits)| {
         for (item, (days, came)) in input.items.iter().zip(deposits) {

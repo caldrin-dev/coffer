@@ -219,7 +219,12 @@ impl Ledger {
         let speaker = Speaker::of(actor);
         let on = item.schedules.occurrences_in(month);
         let answers = tx.bill_answers_in(id, month).await?;
-        let is_new_word = answers.iter().any(|one| speaker.takes_over(one.by))
+        // A member speaks of every bill the item had in the month, those whose day is gone too, so
+        // what is listed of them as left owed for less by agents ends.
+        let days = month.first_day()..=month.first_day().last_of_month();
+        let ends_a_line = speaker.is_member() && tx.end_lowered_bills(id, days, now).await?;
+        let is_new_word = ends_a_line
+            || answers.iter().any(|one| speaker.takes_over(one.by))
             || current.is_some_and(|one| speaker.takes_over(one.by()));
         // An answer it gave may have been taken back, or replaced, since.
         if let Some(same) = current

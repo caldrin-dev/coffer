@@ -19,6 +19,7 @@ use crate::{Store, StoreError, StoreTx};
 
 mod first;
 mod left_out;
+pub(crate) mod lowered;
 mod matching;
 mod naming;
 mod noted;
@@ -36,7 +37,7 @@ pub use matching::{
 };
 pub use naming::{BillMarkRecord, BillMarkState, LATEST_REFUSED, RefusedBillName};
 pub use noted::BillsTouched;
-pub use pauses::{BillPauseRecord, TakenUpToTry};
+pub use pauses::{BillPauseAct, BillPauseRecord, TakenUpToTry};
 pub use ways::BillWayRecord;
 
 const PROPOSED: &str = "proposed";

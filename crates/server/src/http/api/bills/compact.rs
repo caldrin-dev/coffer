@@ -16,7 +16,7 @@ use crate::http::api::transactions::compact::{
 use crate::ledger::bills::{
     AutopayWords, BillAnswerView, BillCandidates, BillPage, BillPaidBy, BillStatus, BillView,
     BilledItemView, ClosedByAgents, HowPaid, IdleLinks, ItemEnded, ItemPaidOutside, ItemsByAgents,
-    LastPaidFromView, PaidFromView, PaidFromWords, RefusedPayments,
+    LastPaidFromView, LoweredByAgents, PaidFromView, PaidFromWords, RefusedPayments,
 };
 
 /// What a compact page leaves out, and how to get it.
@@ -27,7 +27,8 @@ const LEFT_OUT: &str = "Each bill also has its `category`, and each of its `paym
     else that isn't here is false, null, 0 or empty: `approximate`, `paid`, `left`, `held`, \
     `answer`, `payments` and `may_be_paid_by` of a bill, `paused`, `matching_failed`, \
     `links_not_counted`, `refused_payments`, `ended` and `paid_outside` of a planned item, and on \
-    the first page `closed_by_agents` and `items_by_agents`, which no later page has.";
+    the first page `closed_by_agents`, `items_by_agents` and `lowered_by_agents`, which no later \
+    page has.";
 
 /// The listing's `view`.
 pub(super) fn page_view() -> Object {
@@ -264,6 +265,10 @@ pub struct CompactBillPage {
     /// and what one said of how an item is paid. Only on the first page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_by_agents: Option<ItemsByAgents>,
+    /// Each time in the last 30 days that an agent left a bill owed for less, by more than payments
+    /// paid, until the bill comes to as much again or a member speaks of it. Only on the first page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lowered_by_agents: Option<LoweredByAgents>,
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
     pub next: Option<String>,
@@ -282,6 +287,7 @@ pub(super) fn viewed(page: BillPage, view: AnswerView) -> ViewedBills {
         plan_items,
         closed_by_agents: closed,
         items_by_agents: said,
+        lowered_by_agents: lowered,
         next,
     } = page;
     Viewed::Compact(CompactBillPage {
@@ -291,6 +297,7 @@ pub(super) fn viewed(page: BillPage, view: AnswerView) -> ViewedBills {
         plan_items: plan_items.into_iter().map(Into::into).collect(),
         closed_by_agents: (!closed.shown.is_empty() || closed.others > 0).then_some(closed),
         items_by_agents: (!said.shown.is_empty() || said.others > 0).then_some(said),
+        lowered_by_agents: (!lowered.shown.is_empty() || lowered.others > 0).then_some(lowered),
         next,
     })
 }

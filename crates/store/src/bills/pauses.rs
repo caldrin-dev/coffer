@@ -10,10 +10,18 @@ use jiff::Timestamp;
 use sqlx::SqliteConnection;
 use sqlx::sqlite::SqliteRow;
 
+use super::SaidBy;
 use super::whole::list;
 use crate::changes::rows_changed;
-use crate::convert::{parsed, parsed_opt};
+use crate::convert::{parsed, parsed_opt, time_opt};
 use crate::{PlannedItemChanges, StoreError, StoreTx};
+
+/// Who paused an item or took it up again, and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BillPauseAct {
+    pub by: SaidBy,
+    pub at: Timestamp,
+}
 
 /// One time an item was paused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +32,11 @@ pub struct BillPauseRecord {
     pub paused_in: CalendarMonth,
     /// `None` while it is paused.
     pub resumed_in: Option<CalendarMonth>,
+    /// `None` when nobody is known to have paused it: it was created paused, or this is of before
+    /// coffer kept who.
+    pub paused: Option<BillPauseAct>,
+    /// `None` while it is paused, and when who took it up isn't known.
+    pub resumed: Option<BillPauseAct>,
 }
 
 impl BillPauseRecord {
@@ -81,7 +94,7 @@ impl StoreTx {
         self.savepoint("SAVEPOINT taken_up").await?;
         for row in &rows {
             let item: PlannedItemId = parsed(row, "id")?;
-            match self.end_bill_pause(item, month).await {
+            match self.end_bill_pause(item, month, None).await {
                 Ok(_) => {}
                 Err(error) if error.is_database_fault() => return Err(error),
                 Err(_) => continue,
@@ -111,26 +124,47 @@ impl StoreTx {
 }
 
 pub(super) fn from_row(row: &SqliteRow) -> Result<BillPauseRecord, StoreError> {
+    let act = |member: &str, agent: &str, at: &str| {
+        let (member, at) = (parsed_opt(row, member)?, time_opt(row, at)?);
+        let agent = parsed_opt(row, agent)?;
+        let act = member.zip(at).map(|(member, at)| BillPauseAct {
+            by: SaidBy { member, agent },
+            at,
+        });
+        Ok::<_, StoreError>(act)
+    };
     Ok(BillPauseRecord {
         item: parsed(row, "item_id")?,
         paused_in: parsed(row, "paused_in")?,
         resumed_in: parsed_opt(row, "resumed_in")?,
+        paused: act("paused_by_member", "paused_by_agent", "paused_at")?,
+        resumed: act("resumed_by_member", "resumed_by_agent", "resumed_at")?,
     })
 }
 
-/// Writes that `item` is paused since `month`. A pause of that month that ended in it covered
-/// nothing, and goes on.
+/// Writes that `item` is paused since `month`, by `act` if somebody did. A pause of that month that
+/// ended in it covered nothing, and goes on as the one of whoever paused it last.
 pub(crate) async fn begin(
     conn: &mut SqliteConnection,
     item: PlannedItemId,
     month: CalendarMonth,
+    act: Option<BillPauseAct>,
 ) -> Result<(), StoreError> {
+    let agent = act.and_then(|act| act.by.agent);
     sqlx::query(
-        "INSERT INTO planned_item_pauses (item_id, paused_in) VALUES (?, ?) \
-         ON CONFLICT (item_id, paused_in) DO UPDATE SET resumed_in = NULL",
+        "INSERT INTO planned_item_pauses \
+         (item_id, paused_in, paused_by_member, paused_by_agent, paused_at) \
+         VALUES (?, ?, ?, ?, ?) \
+         ON CONFLICT (item_id, paused_in) DO UPDATE SET resumed_in = NULL, \
+         paused_by_member = excluded.paused_by_member, \
+         paused_by_agent = excluded.paused_by_agent, paused_at = excluded.paused_at, \
+         resumed_by_member = NULL, resumed_by_agent = NULL, resumed_at = NULL",
     )
     .bind(item.to_string())
     .bind(month.to_string())
+    .bind(act.map(|act| act.by.member.to_string()))
+    .bind(agent.map(|agent| agent.to_string()))
+    .bind(act.map(|act| act.at.as_millisecond()))
     .execute(conn)
     .await
     .map_err(StoreError::from_sqlx)?;
@@ -138,7 +172,8 @@ pub(crate) async fn begin(
 }
 
 impl StoreTx {
-    /// Writes that `item`, active until now, is paused in `month`, the household's current one.
+    /// Writes that `item`, active until now, is paused in `month`, the household's current one, by
+    /// `act`.
     ///
     /// Returns the pause of an earlier month that was still open, as if it had ended in `month`.
     /// Something that writes no pauses took the item up again, and since when it was active isn't
@@ -151,6 +186,7 @@ impl StoreTx {
         &mut self,
         item: PlannedItemId,
         month: CalendarMonth,
+        act: BillPauseAct,
     ) -> Result<Option<BillPauseRecord>, StoreError> {
         let left_open = sqlx::query(
             "UPDATE planned_item_pauses SET resumed_in = paused_in \
@@ -161,7 +197,7 @@ impl StoreTx {
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        begin(&mut self.tx, item, month).await?;
+        begin(&mut self.tx, item, month, Some(act)).await?;
         let left_open = left_open.as_ref().map(from_row).transpose()?;
         Ok(left_open.map(|pause| BillPauseRecord {
             resumed_in: Some(month),
@@ -169,9 +205,9 @@ impl StoreTx {
         }))
     }
 
-    /// Writes that `item`, paused until now, is taken up again in `month`, and returns the pause
-    /// that ends. `None` when none is written, as something that writes no pauses paused the item:
-    /// since when isn't known, so no month is forgiven.
+    /// Writes that `item`, paused until now, is taken up again in `month`, by `act` unless it is
+    /// only tried, and returns the pause that ends. `None` when none is written, as something that
+    /// writes no pauses paused the item: since when isn't known, so no month is forgiven.
     ///
     /// # Errors
     ///
@@ -180,12 +216,18 @@ impl StoreTx {
         &mut self,
         item: PlannedItemId,
         month: CalendarMonth,
+        act: Option<BillPauseAct>,
     ) -> Result<Option<BillPauseRecord>, StoreError> {
+        let agent = act.and_then(|act| act.by.agent);
         let row = sqlx::query(
-            "UPDATE planned_item_pauses SET resumed_in = ? \
+            "UPDATE planned_item_pauses SET resumed_in = ?, resumed_by_member = ?, \
+             resumed_by_agent = ?, resumed_at = ? \
              WHERE item_id = ? AND resumed_in IS NULL RETURNING *",
         )
         .bind(month.to_string())
+        .bind(act.map(|act| act.by.member.to_string()))
+        .bind(agent.map(|agent| agent.to_string()))
+        .bind(act.map(|act| act.at.as_millisecond()))
         .bind(item.to_string())
         .fetch_optional(&mut *self.tx)
         .await

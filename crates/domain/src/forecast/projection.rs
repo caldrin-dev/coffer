@@ -280,9 +280,7 @@ fn add_outflow<'a>(
         }
         return Ok(());
     }
-    let late = adjustment.bills.iter();
-    let late = late.filter(|bill| bill.is_held && bill.id.on < days.as_of);
-    let late = late.map(|bill| Claim {
+    let late = adjustment.late(days.as_of).map(|bill| Claim {
         at: 0,
         on: bill.id.on,
         amount: i128::from(bill.held_minor),

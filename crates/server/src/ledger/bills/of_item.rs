@@ -8,13 +8,15 @@ use std::iter;
 use coffer_domain::ids::{CategoryId, PlannedItemId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending};
-use coffer_store::{BillItemAnswer, BillItemSaid, PlannedItemRecord};
+use coffer_store::{BillItemAnswer, BillItemSaid, BillPauseAct, PlannedItemRecord};
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::ways::PaidFromView;
 use super::{Asked, IsRecent, cut};
+use crate::bills::stored::{PausedByAgent, StoredBills};
 use crate::ledger::bill_names::BillSaidBy;
 
 /// That an item ended.
@@ -44,6 +46,9 @@ pub enum ItemWord {
     Ended,
     /// It is paid where coffer can't see. `paid_outside_from: null` of `answerBills` takes it back.
     PaidOutside,
+    /// It was paused: no money is held for it until `active: true` of `updatePlannedItem`, and nobody
+    /// owes its bills of the whole months between.
+    Paused,
     /// Whether it is on autopay: `autopay` says which, and `null` that it isn't known. `how_paid` of
     /// `answerBills` says something else.
     Autopay,
@@ -64,6 +69,10 @@ pub struct ItemByAgent {
     /// Whether the schedule of an item that `ended` was changed since: only another change of its
     /// `schedule` undoes that.
     pub schedule_changed_since: bool,
+    /// The day an agent took an item that was `paused` up again, when that skipped bills: `said_by`
+    /// is then who did. `null` while it is paused.
+    #[schema(value_type = Option<String>, format = Date, required)]
+    pub taken_up_on: Option<Date>,
     /// What was said of `autopay`; `null` for anything else, and when it was said not to be known.
     #[schema(required)]
     pub autopay: Option<bool>,
@@ -82,16 +91,25 @@ pub struct ItemsByAgents {
 }
 
 impl ItemsByAgents {
-    /// Those of `said` that an agent said lately, and `ways`, what agents said lately of how items
-    /// are paid, as far as `asked` takes their items.
-    pub(super) fn of<'a>(
-        said: impl Iterator<Item = &'a BillItemAnswer>,
-        ways: impl Iterator<Item = ItemByAgent>,
+    /// What agents said lately of the items of `stored`, their pauses of them, by the days of the
+    /// zone, and `ways`, what they said lately of how items are paid, as far as `asked` takes the
+    /// items.
+    pub(super) fn of(
+        stored: &StoredBills,
+        ways: Vec<ItemByAgent>,
         asked: &Asked<'_>,
-        is_recent: IsRecent<'_>,
+        (is_recent, zone): (IsRecent<'_>, &TimeZone),
     ) -> Self {
-        let of_agents = said.filter(|one| one.by.agent.is_some() && is_recent(one.at));
-        let shown = of_agents.map(by_agent).chain(ways);
+        let said = stored.said_of_items();
+        let said = said.filter(|one| one.by.agent.is_some() && is_recent(one.at));
+        let pauses = stored.items().flat_map(|bills| {
+            let pauses = bills.records.pauses.iter();
+            pauses.filter_map(move |pause| {
+                let pause = PausedByAgent::of(bills, pause, stored.day(), is_recent)?;
+                Some(paused_by_agent(bills.item.id, &pause, zone))
+            })
+        });
+        let shown = said.map(by_agent).chain(pauses).chain(ways);
         let mut shown: Vec<ItemByAgent> = shown.filter(|one| asked.is_of(one.item)).collect();
         shown.sort_by_key(|one| Reverse(one.said_by.at));
         Self {
@@ -183,6 +201,22 @@ fn by_agent(one: &BillItemAnswer) -> ItemByAgent {
         from: one.from,
         said_by: BillSaidBy::new(one.by, one.at),
         schedule_changed_since,
+        taken_up_on: None,
+        autopay: None,
+        paid_from: None,
+    }
+}
+
+fn paused_by_agent(item: PlannedItemId, pause: &PausedByAgent, zone: &TimeZone) -> ItemByAgent {
+    let day = |act: BillPauseAct| act.at.to_zoned_datetime(zone.clone()).date();
+    let last = pause.last();
+    ItemByAgent {
+        item,
+        said: ItemWord::Paused,
+        from: day(pause.paused),
+        said_by: BillSaidBy::new(last.by, last.at),
+        schedule_changed_since: false,
+        taken_up_on: pause.taken_up.map(day),
         autopay: None,
         paid_from: None,
     }

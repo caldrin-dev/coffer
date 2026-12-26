@@ -15,21 +15,26 @@ use coffer_domain::bills::{
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
-use coffer_store::{BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, StoreError};
+use coffer_store::{
+    BillAnswerRecord, BillPaymentRecord, ItemBills, LinkMadeBy, LoweredBill, StoreError,
+};
 use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use self::of_item::{PlanAsRead, said_of_item};
 use self::ways::Ways;
-use super::bill_names::{BillSaidBy, is_listed_since, month_of};
+use super::bill_names::{BillSaidBy, is_listed_since, listed_from, month_of};
 use super::{Ledger, LedgerError, digest_of};
 use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
 
+mod lowered;
 mod of_item;
 pub(crate) mod ways;
 
+pub use self::lowered::{LoweredByAgent, LoweredByAgents};
 pub use self::of_item::{ItemByAgent, ItemEnded, ItemPaidOutside, ItemWord, ItemsByAgents};
 pub use self::ways::{
     AutopayWord, AutopayWords, HowPaid, LastPaidFromView, PaidFromAccount, PaidFromView,
@@ -377,6 +382,11 @@ pub struct BillPage {
     /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see,
     /// and what one said of how an item is paid that holds today or waits. Only on the first page.
     pub items_by_agents: ItemsByAgents,
+    /// The bills that an agent left owed for less in the last 30 days, by more than payments paid,
+    /// whichever way: it lowered the amount, took the bill's date away, deleted the item or closed
+    /// the bill by its word, which is then in `closed_by_agents` too. One goes once the bill comes to
+    /// as much again, and once a member speaks of it. Only on the first page.
+    pub lowered_by_agents: LoweredByAgents,
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
     pub next: Option<String>,
@@ -510,6 +520,18 @@ fn answer_view(record: &BillAnswerRecord) -> BillAnswerView {
 
 /// How long ago what an agent said is still listed.
 type IsRecent<'a> = &'a dyn Fn(Timestamp) -> bool;
+
+/// What says which of the things agents did are listed.
+struct Listed<'a> {
+    is_recent: IsRecent<'a>,
+    /// Whose days those are.
+    zone: &'a TimeZone,
+    /// The lines of bills left owed for less that nothing ended.
+    lowered: Vec<(i64, LoweredBill)>,
+}
+
+/// What agents did, as the first page has it.
+type ByAgents = (ClosedByAgents, ItemsByAgents, LoweredByAgents);
 
 /// The bills with what is stored of each, to be shown.
 struct Shown<'a> {
@@ -714,17 +736,23 @@ impl<'a> Shown<'a> {
         }
     }
 
-    fn items_by_agents(&self, asked: &Asked<'_>, is_recent: IsRecent<'_>) -> ItemsByAgents {
-        let (stored, ways) = (self.stored, self.ways);
-        let ways = ways.by_agents(&stored.one_offs(), stored.day(), is_recent);
-        ItemsByAgents::of(stored.said_of_items(), ways.into_iter(), asked, is_recent)
+    /// What agents did, for the first page.
+    fn by_agents(&self, asked: &Asked<'_>, listed: Listed<'_>) -> ByAgents {
+        let is_recent = listed.is_recent;
+        let ways = self.ways;
+        let ways = ways.by_agents(&self.stored.one_offs(), self.stored.day(), is_recent);
+        (
+            self.closed_by_agents(asked, is_recent),
+            ItemsByAgents::of(self.stored, ways, asked, (is_recent, listed.zone)),
+            LoweredByAgents::of(listed.lowered, asked),
+        )
     }
 
     fn page(
         &self,
         filter: &BillFilter,
         after: Option<BillId>,
-        is_recent: IsRecent<'_>,
+        listed: Listed<'_>,
     ) -> Result<BillPage, LedgerError> {
         let paid_from = filter.paid_from;
         let paid_from = paid_from.map(|one| self.ways.paid_from(one, self.stored.day()));
@@ -732,11 +760,13 @@ impl<'a> Shown<'a> {
         let bills = self.stored.bills.iter();
         let bills = bills.filter(|bill| asked.takes(bill)).map(|bill| bill.id);
         let mut places: BTreeSet<BillId> = bills.collect();
-        let listed: BTreeSet<PlannedItemId> = places.iter().map(|bill| bill.item).collect();
+        let with_bills: BTreeSet<PlannedItemId> = places.iter().map(|bill| bill.item).collect();
         let others = self.idle.keys().copied().chain(self.stored.unreadable());
-        let others = others.chain(filter.item);
+        // One that is deleted has a line of what agents did and no place among the items.
+        let one = filter.item.filter(|item| self.items.contains_key(item));
+        let others = others.chain(one);
         let others = others.chain(asked.paid_from.iter().flatten().copied());
-        let others = others.filter(|item| asked.is_of(*item) && !listed.contains(item));
+        let others = others.filter(|item| asked.is_of(*item) && !with_bills.contains(item));
         places.extend(others.map(place_of));
 
         let left = places.into_iter();
@@ -746,12 +776,11 @@ impl<'a> Shown<'a> {
         let next = found.last().filter(|_| !is_last);
         let of: BTreeSet<PlannedItemId> = found.iter().map(|place| place.item).collect();
         let bills = found.iter().filter_map(|bill| self.stored.bills.get(*bill));
-        // Both are on the first page only.
-        let (closed_by_agents, items_by_agents) = if after.is_none() {
-            let closed = self.closed_by_agents(asked, is_recent);
-            (closed, self.items_by_agents(asked, is_recent))
+        // They are on the first page only.
+        let (closed_by_agents, items_by_agents, lowered_by_agents) = if after.is_none() {
+            self.by_agents(asked, listed)
         } else {
-            Default::default()
+            ByAgents::default()
         };
         Ok(BillPage {
             next: next.map(|place| cursor_of(*place)),
@@ -762,6 +791,7 @@ impl<'a> Shown<'a> {
                 .collect::<Result<_, _>>()?,
             closed_by_agents,
             items_by_agents,
+            lowered_by_agents,
         })
     }
 }
@@ -786,9 +816,17 @@ impl Ledger {
         let zone = self.time.applying(tx.household_zone().await?.as_ref());
         let today = self.time.today_in(&zone);
         let month = month_of(today)?;
-        // By its id alone, as an item that can't be read is answered for too.
+        let is_first = after.is_none();
+        let lowered = if is_first {
+            tx.lowered_bills(listed_from(today, &zone)?).await?
+        } else {
+            Vec::new()
+        };
+        // By its id alone, as an item that can't be read is answered for too, and one that is gone as
+        // long as something is listed of it.
         if let Some(item) = filter.item
             && !tx.bill_item_ids().await?.rows.contains(&item)
+            && !lowered.iter().any(|(_, one)| one.bill.item == item)
         {
             return Err(LedgerError::NotFound);
         }
@@ -799,7 +837,11 @@ impl Ledger {
         }
         let stored = StoredBills::read(&mut tx, today, month).await?;
         drop(tx);
-        let is_recent = is_listed_since(today, zone);
-        Shown::new(&stored, &ways).page(filter, after, &is_recent)
+        let listed = Listed {
+            is_recent: &is_listed_since(today, zone.clone()),
+            zone: &zone,
+            lowered,
+        };
+        Shown::new(&stored, &ways).page(filter, after, listed)
     }
 }

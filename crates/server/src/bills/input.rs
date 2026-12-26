@@ -10,7 +10,7 @@ use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanItemType, PlanSchedule, PlanSpending};
 use coffer_store::{
     BillAnswerRecord, BillItemAnswer, BillNameState, BillPauseRecord, BillPaymentRecord, ItemBills,
-    PaymentRow, StoreError, StoreTx,
+    PaymentRow, PlannedItemRecord, StoreError, StoreTx,
 };
 use jiff::Span;
 use jiff::civil::Date;
@@ -140,8 +140,25 @@ pub(super) fn last_day(bills: &ItemBills, day: Date) -> Date {
 /// The month whose values the bills of `month` are read at on `day`, by the plan's own rule: a
 /// one-off that is past, or that moves to a month before, stays what was last said of it.
 pub(super) fn read_in(bills: &ItemBills, month: CalendarMonth, day: Date) -> CalendarMonth {
+    item_read_in(&bills.item, month, day)
+}
+
+fn item_read_in(item: &PlannedItemRecord, month: CalendarMonth, day: Date) -> CalendarMonth {
     let asked = CalendarMonth::of(day).unwrap_or(month);
-    bills.item.schedule.read_in(month, asked)
+    item.schedule.read_in(month, asked)
+}
+
+/// The days of the bills that `item` has in `month`, in order, as its plan alone says them on `day`.
+/// The days of a budget are none.
+pub(crate) fn bill_days(item: &PlannedItemRecord, month: CalendarMonth, day: Date) -> Vec<Date> {
+    let values = item.values_in(item_read_in(item, month, day));
+    let is_one_off = item.schedule.item_type() == PlanItemType::OneOff;
+    let is_bill = is_one_off || values.spending == Some(PlanSpending::Bill);
+    if is_bill && values.direction == PlanDirection::Outflow {
+        item.schedules.occurrences_in(month)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The bills of an item from the month of `first` up to `until`, as the plan alone says them on
@@ -153,24 +170,18 @@ pub(super) fn dates_between(
     until: Date,
     day: Date,
 ) -> Vec<DueDate> {
-    let item = &bills.item;
-    let is_one_off = item.schedule.item_type() == PlanItemType::OneOff;
     let mut dates = Vec::new();
     let Ok(mut month) = CalendarMonth::of(first) else {
         return dates;
     };
     while month.first_day() <= until {
-        let read_in = read_in(bills, month, day);
-        let values = item.values_in(read_in);
-        let is_bill = is_one_off || values.spending == Some(PlanSpending::Bill);
-        if is_bill && values.direction == PlanDirection::Outflow {
-            let due = item.schedules.occurrences_in(month).into_iter();
-            // A plan's amount is above 0: the store reads no other.
-            dates.extend(due.filter_map(|on| {
-                let approximate = bills.is_approximate();
-                DueDate::new(on, values.amount, Some(values.category), approximate).ok()
-            }));
-        }
+        let values = bills.item.values_in(read_in(bills, month, day));
+        let due = bill_days(&bills.item, month, day).into_iter();
+        // A plan's amount is above 0: the store reads no other.
+        dates.extend(due.filter_map(|on| {
+            let approximate = bills.is_approximate();
+            DueDate::new(on, values.amount, Some(values.category), approximate).ok()
+        }));
         let next = month.next();
         if next <= month {
             break;

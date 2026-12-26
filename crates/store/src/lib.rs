@@ -85,10 +85,11 @@ use bell::Bells;
 pub use bill_items::{BillItemAnswer, BillItemSaid};
 pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
-    BillMatcher, BillNameRecord, BillNameState, BillPauseRecord, BillPaymentRecord,
+    BillMatcher, BillNameRecord, BillNameState, BillPauseAct, BillPauseRecord, BillPaymentRecord,
     BillPaymentScope, BillRecords, BillRefusalRecord, BillWayRecord, BillsTouched, BriefPayment,
     ItemBills, LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills,
     RefusedBillName, SaidBy, TakenUpToTry, WhyJudged,
+    lowered::LoweredBill,
     whole::{OpenedBills, WholeBill},
 };
 pub use busy::{AtOnce, Busiest, BusyCredential, Credential, Going};
@@ -183,6 +184,8 @@ const MAX_PAGE_LIMIT: u32 = 200;
 #[derive(Debug, Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
+    /// One connection that only reads, for [`StoreTx::before`].
+    before: SqlitePool,
     write_line: WriteLine,
     /// The file whose lock says who is running a net worth rebuild.
     rebuild_claim: Arc<Path>,
@@ -202,10 +205,13 @@ type Matcher = Arc<OnceLock<Arc<dyn BillMatcher>>>;
 #[derive(Debug)]
 pub struct StoreTx {
     pub(crate) tx: OpenTx,
+    before: SqlitePool,
     writer: Writer,
     matcher: Matcher,
     /// Set for an agent's transaction, while there are bills that members closed.
     before_agent: Option<bills::whole::BeforeAgent>,
+    /// Set for an agent's transaction: what it reached of the bills.
+    reaching: Option<bills::lowered::Reaching>,
     must_match_bills: bool,
     bells: Bells,
     /// What [`changes::rows_changed`] said when it began.
@@ -263,6 +269,10 @@ impl Store {
             // has no writable temporary directory, and household-scale data
             // keeps them small.
             .pragma("temp_store", "memory");
+        // Opened by the first write that asks for it.
+        let before = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(options.clone().pragma("query_only", "ON"));
         let pool = pool
             .connect_with(options)
             .await
@@ -275,6 +285,7 @@ impl Store {
         rebuild_claim.push(".rebuild-lock");
         Ok(Self {
             pool,
+            before,
             write_line: WriteLine::new(),
             rebuild_claim: Path::new(&rebuild_claim).into(),
             matcher: Matcher::default(),

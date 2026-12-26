@@ -73,8 +73,15 @@ pub struct BillListQuery {
                    agent's word closed beyond what was paid, with what is missing. One stays \
                    listed when the item is paused or changed so that it has no such bill, with \
                    why in `no_bill`. `items_by_agents` lists for 30 days the items that an agent \
-                   said ended or are paid where coffer can't see, and what an agent said of how \
-                   one is paid that holds today or waits.\n\n\
+                   said ended or are paid where coffer can't see, those it paused, and what an \
+                   agent said of how one is paid that holds today or waits. `lowered_by_agents` has \
+                   a line for each time in the last 30 days that an agent left a bill owed for \
+                   less, by more than payments paid, whichever way: with a lower amount, another \
+                   date, an answer or by deleting the item. `before` and `after` are what payments \
+                   paid of the bill and what was left to pay. A line goes sooner once the bill \
+                   comes to as much as `before` again, or once a member speaks of the bill. A bill \
+                   that an agent's answer closed is in `closed_by_agents` too: show the two as one \
+                   if you like.\n\n\
                    *How a bill is paid.* `autopay` and `paid_from` of a bill are what somebody \
                    said for its date: whether the money is taken without anybody doing anything, \
                    and the account or card that pays. `null` is that nobody knows, never no. \

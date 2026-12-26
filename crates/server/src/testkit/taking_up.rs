@@ -7,17 +7,48 @@ use std::sync::Arc;
 
 use coffer_domain::bills::BillState;
 use coffer_domain::identity::Actor;
+use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::{Clock as _, ManualClock};
-use coffer_store::{BillMatcher as _, WholeBill};
+use coffer_store::{BillMatcher as _, FoundDatabase, PlannedItemChanges, Store, WholeBill};
 use jiff::Timestamp;
+use tempfile::TempDir;
 
 use super::TestServer;
+use crate::auth::AccessResolver;
 use crate::bills::Matcher;
 use crate::bills::stored::StoredBills;
+use crate::ledger::Ledger;
 use crate::ledger::plan_items::take_up_for_tests;
 
 impl TestServer {
+    /// A ledger over a copy of the database in which `item` isn't paused and all else is as it was:
+    /// no payment is matched for that. The copy lasts as long as the directory.
+    ///
+    /// # Panics
+    ///
+    /// If the database can't be copied or written.
+    pub async fn ledger_without_pause(&self, item: PlannedItemId) -> (Ledger, TempDir) {
+        let dir = TempDir::new().expect("a directory");
+        let path = dir.path().join("copy.db");
+        let found = FoundDatabase::open(&self.config.database_path()).await;
+        let copied = found.expect("the database").copy_to(&path).await;
+        copied.expect("a copy");
+        let store = Store::open(&path).await.expect("the copy");
+        let now = self.clock.now();
+        let mut tx = store.begin().await.expect("a write transaction");
+        let active = PlannedItemChanges {
+            active: Some(true),
+            ..PlannedItemChanges::default()
+        };
+        let written = tx.update_planned_item(item, active, now).await;
+        written.expect("the item taken up");
+        tx.commit().await.expect("a commit");
+        let access = Arc::new(AccessResolver::new(store.clone()));
+        let clock = Arc::new(ManualClock::new(now));
+        (Ledger::new(store, clock, access, &self.config), dir)
+    }
+
     /// How the bills that members closed stand by the trial, and how they do once `actor` took
     /// their paused items up again, were it `at` now. Writes nothing.
     ///
@@ -42,6 +73,10 @@ impl TestServer {
         let tried = matcher.whole_bills(&mut tx, day).await.expect("a trial");
 
         let said = tx.bills_said_whole().await.expect("the bills");
+        if said.is_empty() {
+            // Of no bill, there is nothing to say however the items are taken up.
+            return [tried, Vec::new()];
+        }
         let items: BTreeSet<_> = said.iter().map(|bill| bill.item).collect();
         for item in items {
             let record = tx.get_planned_item(item, month).await.expect("an item");

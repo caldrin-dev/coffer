@@ -105,6 +105,23 @@ impl Rent {
         bills.find(|one| one["due_on"] == on).unwrap()["state"].clone()
     }
 
+    /// What an agent that marks the rent approximate, or takes that back, is answered.
+    async fn marks(&self, approximate: bool) -> StatusCode {
+        let names = read(self, "/api/v1/bill-names").await;
+        let mut of = names["items"].as_array().unwrap().iter();
+        let of = of.find(|one| one["item"] == self.item).unwrap();
+        // The names it has stay.
+        let has = of["names"].as_array().unwrap().iter().map(|one| {
+            json!({"words": one["words"], "sells_more": one["sells_more"], "state": one["state"]})
+        });
+        let has: Vec<Value> = has.collect();
+        let body = json!({"operations": [{"item": self.item, "revision": of["revision"],
+            "names": has, "approximate": approximate}]});
+        let (uri, admin) = ("/api/v1/bill-names", &self.world.admin);
+        let sent = self.world.send(Method::PUT, uri, admin, Some(&body));
+        sent.await.0
+    }
+
     /// What the forecast says is there, needed and left. Without a number it would compare nothing.
     async fn forecast(&self) -> Value {
         let forecast = read(self, "/api/v1/forecast").await;
