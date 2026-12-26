@@ -11,7 +11,7 @@ use jiff::Span;
 use jiff::civil::Date;
 
 use super::links::person;
-use super::outcome::is_closed_by_payments;
+use super::outcome::{is_closed_by_payments, is_paid_by_hand};
 use super::refused::a_few;
 use super::writer::Writer;
 use super::{BillAnswerInput, NO_BILL};
@@ -157,9 +157,24 @@ impl Writer<'_> {
         Err(LedgerError::PaysOtherBills { on, dates })
     }
 
-    /// Answers for `bill`. It was read after this request's payments were written if the answer is
-    /// "paid another way", which asks for its candidates. Whether the bill is then as the answer
-    /// says is for [`Outcome`](super::outcome::Outcome) to see.
+    /// Whether this request says that a payment paid the bill of `on`.
+    fn links_payment(&self, on: Date) -> bool {
+        self.made.contains_key(&self.bill(on))
+    }
+
+    /// Whether what `asked` does rests on the bill as this request's payments leave it: "paid
+    /// another way" asks for its candidates, and "that was all of it" whether they pay it whole.
+    pub(super) fn rests_on_payments(&self, asked: &BillAnswerInput) -> bool {
+        match asked.said {
+            BillSaid::PaidAnotherWay => true,
+            BillSaid::PaidInFull => self.links_payment(asked.due_on),
+            BillSaid::StillOwed | BillSaid::Skipped => false,
+        }
+    }
+
+    /// Answers for `bill`. It was read after this request's payments were written if the answer
+    /// [rests on them](Self::rests_on_payments). Whether the bill is then as the answer says is for
+    /// [`Outcome`](super::outcome::Outcome) to see.
     pub(super) async fn answer(
         &mut self,
         asked: &BillAnswerInput,
@@ -188,6 +203,10 @@ impl Writer<'_> {
                         others: may_be.others,
                     });
                 }
+            }
+            // The payments it is said beside pay all of it, so there is nothing to keep.
+            BillSaid::PaidInFull if self.links_payment(on) && is_paid_by_hand(bill) => {
+                return Ok(());
             }
             // The links that were all of it are taken over once the payments are matched.
             BillSaid::PaidInFull | BillSaid::Skipped => {}

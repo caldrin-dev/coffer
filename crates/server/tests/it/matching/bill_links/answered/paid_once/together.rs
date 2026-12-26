@@ -2,6 +2,8 @@
 //! says, whatever else the request says, or nothing is written. The member asks with the phone app's
 //! token and the agent with its own, and what became of the bills is read as anybody reads it.
 
+mod whole;
+
 use coffer_domain::identity::AppLabel;
 use coffer_server::secrets::{SecretToken, TokenKind, mint};
 use coffer_store::NewAppSession;
@@ -444,8 +446,10 @@ fn paid_of(bill: &Value) -> (i64, bool) {
 fn is_as_said(said: &str, bill: &Value, before: &Value) -> bool {
     let (paid, is_paid) = paid_of(bill);
     let state = bill["state"].as_str().unwrap();
+    // "All of it" isn't kept beside payments that pay the whole bill, as it is true without it.
     let is_answer = bill["answer"]["said"] == said;
-    is_answer
+    let needs_none = said == "paid_in_full" && bill["answer"].is_null() && is_paid;
+    (is_answer || needs_none)
         && match said {
             "paid_in_full" => state == "paid" && paid > 0,
             "paid_another_way" => state == "paid" && !is_paid,
