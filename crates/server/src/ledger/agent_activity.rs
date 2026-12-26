@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use coffer_domain::agent_activity::{
-    ActivityKind, Counted, actions_naming_bills, bills_named, counted,
-};
+use coffer_domain::agent_activity::{ActivityKind, Counted, actions_to_read, counted, counted_in};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AgentTokenId, MemberId};
 use coffer_domain::plan::validate_as_of;
@@ -139,13 +137,8 @@ impl Ledger {
         let mut tx = self.store.begin_read().await?;
         let zone = self.time.applying(tx.household_zone().await?.as_ref());
         let (start, end) = (start_of(from, &zone)?, end_of(to, &zone)?);
-        let entries = tx.entries_of_agents(start, end).await?;
-        let answers = tx.changes_of_agents((start, end), actions_naming_bills());
-        let answers = answers.await?;
-        drop(tx);
-
         let mut agents = BTreeMap::new();
-        for one in entries {
+        for one in tx.entries_of_agents(start, end).await? {
             let (_, counts) = agents.entry(one.agent).or_insert_with(|| {
                 let agent = AgentNameView {
                     id: one.agent,
@@ -158,11 +151,15 @@ impl Ledger {
                 *counts.entry(kind).or_default() += one.entries;
             }
         }
-        for (agent, changes) in answers {
-            if let Some((_, counts)) = agents.get_mut(&agent) {
-                *counts.entry(ActivityKind::Bills).or_default() += bills_named(&changes);
+        tx.each_change_of_agents((start, end), actions_to_read(), |agent, action, changes| {
+            if let Some((_, counts)) = agents.get_mut(&agent)
+                && let Some((kind, changes)) = counted_in(action, changes)
+            {
+                *counts.entry(kind).or_default() += changes;
             }
-        }
+        })
+        .await?;
+        drop(tx);
         let mut agents: Vec<AgentActivityView> = agents
             .into_values()
             .filter_map(|(agent, counts)| view(agent, counts))

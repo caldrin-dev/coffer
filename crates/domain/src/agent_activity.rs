@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::audit::{AuditChanges, AuditValue};
+use crate::bills::BillSaid;
+use crate::plan::strict_date;
 
 /// A kind of change. More may be added: read one you don't know as `other`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -15,7 +16,7 @@ use crate::audit::{AuditChanges, AuditValue};
 pub enum ActivityKind {
     /// Transactions filed, split, reviewed, assigned or edited, by a rule that the agent ran too.
     Transactions,
-    /// Transactions entered by hand or deleted.
+    /// Transactions entered by hand or deleted, but for those that go with an unbound account.
     Entries,
     /// Transfers linked or unlinked.
     Transfers,
@@ -44,6 +45,9 @@ pub enum ActivityKind {
 pub enum Counted {
     /// One change.
     One(ActivityKind),
+    /// One change, or none when its changes have this field, which says that it only goes with
+    /// another change.
+    OneWithout(ActivityKind, &'static str),
     /// One change for each bill that its changes name: see [`bills_named`].
     EachBill,
     /// None: another entry of the same change counts, or it changed nothing of the household's.
@@ -56,7 +60,7 @@ const TABLE: &[(&str, Counted)] = {
         Accounts, Balances, Buyers, Categories, Duplicates, Entries, Other, Plan, Rules,
         Transactions, Transfers,
     };
-    use Counted::{EachBill, Not, One};
+    use Counted::{EachBill, Not, One, OneWithout};
     &[
         ("transaction.update", One(Transactions)),
         ("transaction.rule_applied", One(Transactions)),
@@ -65,9 +69,14 @@ const TABLE: &[(&str, Counted)] = {
         ("rule.apply", Not),
         ("rule.undo", Not),
         ("transaction.create", One(Entries)),
-        ("transaction.delete", One(Entries)),
+        // An unbinding that deletes what a bank brought names the bank's account.
+        (
+            "transaction.delete",
+            OneWithout(Entries, "provider_account"),
+        ),
         ("transfer_link.create", One(Transfers)),
-        ("transfer_link.remove", One(Transfers)),
+        // A merge that discards the duplicate's link names the purchase it goes into.
+        ("transfer_link.remove", OneWithout(Transfers, "merged_into")),
         ("transaction.merge", One(Duplicates)),
         ("transaction.unmerge", One(Duplicates)),
         ("transaction.dismiss_duplicate", One(Duplicates)),
@@ -142,31 +151,68 @@ pub fn counted(action: &str) -> Counted {
     named(action).unwrap_or(Counted::One(ActivityKind::Other))
 }
 
-/// The actions that count one change for each bill, whose changes have to be read.
-pub fn actions_naming_bills() -> impl Iterator<Item = &'static str> {
-    TABLE
-        .iter()
-        .filter(|(_, counted)| *counted == Counted::EachBill)
-        .map(|(action, _)| *action)
+/// The actions whose entries count by what their changes say, so they have to be read.
+pub fn actions_to_read() -> impl Iterator<Item = &'static str> {
+    let read = TABLE.iter().filter(|(_, counted)| match counted {
+        Counted::OneWithout(..) | Counted::EachBill => true,
+        Counted::One(_) | Counted::Not => false,
+    });
+    read.map(|(action, _)| *action)
+}
+
+/// How many changes of which kind an entry with `action` and `changes` is, if it is any.
+#[must_use]
+pub fn counted_in(action: &str, changes: &AuditChanges) -> Option<(ActivityKind, u64)> {
+    match counted(action) {
+        Counted::One(kind) => Some((kind, 1)),
+        Counted::OneWithout(kind, says_so) => {
+            let goes_with_another = changes.iter().any(|(field, _)| field == says_so);
+            (!goes_with_another).then_some((kind, 1))
+        }
+        Counted::EachBill => Some((ActivityKind::Bills, bills_named(changes))),
+        Counted::Not => None,
+    }
 }
 
 /// How many bills `changes` of an answer name, by their dates. One that names none is about the
 /// whole item, and is one change.
-#[must_use]
-pub fn bills_named(changes: &AuditChanges) -> u64 {
-    let fields = ["bill_answers", "bill_links", "bill_links_removed"];
-    let values = changes
-        .iter()
-        .filter(|(field, _)| fields.contains(field))
-        .flat_map(|(_, change)| [&change.before, &change.after]);
+///
+/// Each field lists its records with commas, and each record has its date in one place:
+/// `<said> <date>` for an answer, `<payment> <date> <amount>` for a link. What is said once of the
+/// item is among the answers, and its day is no bill's. A link removed from a payment that is linked
+/// anew only made room for the new one, which names the bill.
+fn bills_named(changes: &AuditChanges) -> u64 {
     let mut dates = BTreeSet::new();
-    for value in values {
-        if let AuditValue::Text(text) = value {
-            let words = text.split([' ', ',']);
-            dates.extend(words.filter_map(|word| word.parse::<Date>().ok()));
+    for [said, date] in records(changes, "bill_answers") {
+        if said.parse::<BillSaid>().is_ok() {
+            dates.extend(strict_date::parse(date));
+        }
+    }
+    let mut linked = BTreeSet::new();
+    for [payment, date] in records(changes, "bill_links") {
+        linked.insert(payment);
+        dates.extend(strict_date::parse(date));
+    }
+    for [payment, date] in records(changes, "bill_links_removed") {
+        if !linked.contains(payment) {
+            dates.extend(strict_date::parse(date));
         }
     }
     u64::try_from(dates.len()).unwrap_or(u64::MAX).max(1)
+}
+
+/// The first two words of each record that `field` lists, before and after.
+fn records<'a>(changes: &'a AuditChanges, field: &str) -> impl Iterator<Item = [&'a str; 2]> {
+    let of_field = changes.iter().filter(move |(name, _)| *name == field);
+    let values = of_field.flat_map(|(_, change)| [&change.before, &change.after]);
+    let texts = values.filter_map(|value| match value {
+        AuditValue::Text(text) => Some(text.as_str()),
+        AuditValue::Null | AuditValue::Bool(_) | AuditValue::Int(_) => None,
+    });
+    texts.flat_map(|text| text.split(',')).filter_map(|record| {
+        let mut words = record.split(' ');
+        Some([words.next()?, words.next()?])
+    })
 }
 
 #[cfg(test)]

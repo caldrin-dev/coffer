@@ -448,8 +448,11 @@ its work. It needs the audit log's own access.
 
 As built: at most 92 days of the household's, in the zone it has now. One table, `coffer_domain::agent_activity`, says
 what each of the log's actions counts as, and tests fail for one it doesn't name. A batch counts each thing it changed,
-and an answer each bill it names. What goes with a change (the other side of a merge, a question it settles) counts
-nothing, nor does what coffer or a person did.
+and an answer each bill it names, or 1 for what it says of the whole item. What goes with a change counts nothing when
+its entry says so: the other side of a merge, the transfer link a merge ends, a question it settles, the purchases an
+unbinding deletes. Where no entry says so, two count: an answer that changes the plan too, and an account created for a
+bank's account and bound to it. What coffer or a person did isn't counted. A test makes every API write as an agent and
+fails for a call that counts more than the one thing it changed.
 
 **The weekly report is new.** `createAgentReport`: the period, up to 600 characters of plain text and up to 5 findings
 of 200. `listAgentReports` reads them.

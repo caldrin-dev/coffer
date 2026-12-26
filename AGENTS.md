@@ -21,7 +21,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
 - `coffer-domain` (`crates/domain`): pure domain types (ids, identity, policy,
   audit entry types, money, transactions, matching, sync run
   triggers and statuses, clock; `agent_activity`, the one table of what each audit action counts as in what the agents did: a new
-  action is named there, or among those no agent causes in `tests/it/grants/agent_activity.rs`; `text`, which characters text from outside may hold; `accounts`, with whose money an account is
+  action is named there, or among those no agent causes in `tests/it/grants/agent_activity.rs`, and `tests/it/grants/areas/counted.rs` holds every write to one change for one thing; `text`, which characters text from outside may hold; `accounts`, with whose money an account is
   (`belonging.rs`) and the guess at a kind from a provider's name (`suggest.rs`); `plan` (planned items, schedules and, in `plan/schedules.rs`, which one each month reads, goals,
   the one rule for which currency of a goal's spending counts (`plan/goal_spending.rs`),
   forecast settings, the emergency fund target per currency, and in `plan/thresholds.rs` the amount
