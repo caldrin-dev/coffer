@@ -34,6 +34,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   that repeats less often than monthly),
   `settled_pools.rs` says what a settled bill leaves its category's budgets, and `projection.rs` the cash
   projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
+  `coming.rs` lists the dates those lines count and the late ones, one by one, with the goals due, and works out none itself;
   `todays_bills.rs` is the one builder of `bills::Bills` by today's rules, which everything here that asks
   what became of a bill reads, `bills_paid.rs` says from it what paid each occurrence of a bill, `income_arrived.rs` which planned
   income already arrived and which may have (spec R9d),
@@ -186,6 +187,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   for those in use and changed by an admin, both with the forecast's access), the `forecast` and
   its what-if (`forecast/items.rs` turns stored items, with what goals spent, into its input),
   the `spending` report and `spending_comparison`, the same against earlier years (the forecast's access),
+  `coming` (each bill, income and one-off by date, from the forecast's input, with what is said of each, all in one read),
   `free_money` and `projection` (the 3-month cash projection), both with the forecast's read,
   input and access, `buckets` (a month's, from that input and access and, for budgets that repeat
   less often than monthly, the months of their periods, all from the store's one read in

@@ -235,12 +235,21 @@ impl Ways {
 
     /// `bill` with how it is paid by the words of its own date.
     pub(super) fn say(&self, mut bill: BillView) -> BillView {
-        let on = |fact| self.on(bill.item, fact, bill.due_on);
+        (bill.autopay, bill.paid_from) = self.paid_on(bill.item, bill.due_on);
+        bill
+    }
+
+    /// Whether the bill of `item` due on `day` is on autopay and what pays it, by the words of that
+    /// day.
+    pub(in crate::ledger) fn paid_on(
+        &self,
+        item: PlannedItemId,
+        day: Date,
+    ) -> (Option<bool>, Option<PaidFromView>) {
+        let on = |fact| self.on(item, fact, day);
         let autopay = on(BillFact::Autopay).and_then(|one| self.values(&one.way).0);
         let paid_from = on(BillFact::PaidFrom).and_then(|one| self.values(&one.way).1);
-        bill.autopay = autopay;
-        bill.paid_from = paid_from;
-        bill
+        (autopay, paid_from)
     }
 
     pub(super) fn how_paid(&self, item: PlannedItemId, today: Date) -> HowPaid {
