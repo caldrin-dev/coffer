@@ -70,7 +70,7 @@ async fn a_cut_under_a_pause_is_of_whoever_made_it() {
 }
 
 /// One agent pauses the item in November and another takes it up in February: that skipped December
-/// and January, and the line of the pause says so for as long as the item is there.
+/// and January, and each has its line beside that of the pause.
 #[tokio::test]
 async fn the_months_skipped_are_of_whoever_took_the_item_up() {
     let rent = rent().await;
@@ -78,7 +78,8 @@ async fn the_months_skipped_are_of_whoever_took_the_item_up() {
     rent.patched_by(&first, pause()).await;
     rent.days_go_by(80);
     rent.patched_by(&second, take_up()).await;
-    rent.lists(&[], "the pause says it").await;
+    let skipped = [(DECEMBER, 1_000, 0, second), (JANUARY, 1_000, 0, second)];
+    rent.lists(&skipped, "taken up").await;
 
     rent.deleted_by(&first).await;
 

@@ -109,7 +109,10 @@ fn plan_changes() -> [Value; 11] {
 fn turns() -> impl Strategy<Value = Vec<Move>> {
     let all = ALLOWS_ALL_OF_IT;
     let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
-    let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, 23, all, all];
+    // 16 and 17 take the end off a monthly schedule and give it one.
+    let mut members = vec![
+        0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 16, 17, 18, 21, 23, all, all,
+    ];
     members.extend(of_item);
     members.extend([FILES, SHARES, SHARES]);
     members.extend(FILES_BACK..=LAST);

@@ -356,9 +356,9 @@ pub struct BillPage {
     /// Only on the first page.
     pub items_by_agents: ItemsByAgents,
     /// The bills that an agent left owed for less in the last 30 days, by more than payments paid,
-    /// where neither of the other two lists says so: it lowered the amount, took the bill's date
-    /// away or deleted the item. One goes once the bill comes to as much again, and once a member
-    /// speaks of it. Only on the first page.
+    /// whichever way: it lowered the amount, took the bill's date away, deleted the item or closed
+    /// the bill by its word, which is then in `closed_by_agents` too. One goes once the bill comes to
+    /// as much again, and once a member speaks of it. Only on the first page.
     pub lowered_by_agents: LoweredByAgents,
     /// The cursor of the next page; `null` on the last.
     #[schema(required)]
@@ -756,8 +756,7 @@ impl Ledger {
         if is_first {
             let (closed, said) = (&mut page.closed_by_agents, &mut page.items_by_agents);
             *said = ItemsByAgents::of(&stored, &zone, filter, &is_recent);
-            let others = (&closed.shown[..], &said.shown[..]);
-            page.lowered_by_agents = LoweredByAgents::of(lowered, &stored, filter, others);
+            page.lowered_by_agents = LoweredByAgents::of(lowered, filter);
             closed.others = cut(&mut closed.shown, filter.limit());
             said.others = cut(&mut said.shown, filter.limit());
         }

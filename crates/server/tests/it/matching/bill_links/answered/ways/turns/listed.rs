@@ -169,8 +169,16 @@ impl State {
         counted.chain(idle).collect()
     }
 
-    /// All that somebody said of the bill of `line` and of the item from its day on.
-    fn words(&self, line: &Line) -> Vec<String> {
+    /// The day that the bill of `line` has once a turn left the item as it `is`: that of the same bill
+    /// of its month, or the one it had until then if the turn took it away. One that was gone before
+    /// keeps the day of its line.
+    fn day_now(&self, is: &Self, line: &Line) -> Date {
+        let of = |days: &[Date]| in_month(days, line.on).get(line.place).copied();
+        of(&is.days).or_else(|| of(&self.days)).unwrap_or(line.on)
+    }
+
+    /// All that somebody said of the bill of `line` and of the item from `on`, its day now, or before.
+    fn words(&self, line: &Line, on: Date) -> Vec<String> {
         let bills = self.bills.iter().filter(|(on, _)| self.is_of(line, **on));
         let answers = bills.map(|(_, bill)| &bill.shown["answer"]);
         let answers = answers.filter(|answer| !answer.is_null());
@@ -181,7 +189,7 @@ impl State {
         let of_item = [("ended", "on"), ("paid_outside", "from")].into_iter();
         let of_item = of_item.filter_map(|(word, from)| {
             let one = &self.said[word];
-            let is_of_it = !one.is_null() && day(&one[from]) <= line.on;
+            let is_of_it = !one.is_null() && day(&one[from]) <= on;
             is_of_it.then(|| format!("{word} {} {}", one[from], one["said_by"]))
         });
         // An agent's answer for a day that has no bill any more is shown among those alone.
@@ -223,14 +231,15 @@ impl State {
         let links = self.links(line);
         let costs = self.costs.iter().zip(&is.costs);
         let mut costs = costs.filter(|(was, is)| was != is);
+        let on = self.day_now(is, line);
         is.is_deleted()
-            || self.words(line) != is.words(line)
+            || self.words(line, on) != is.words(line, on)
             || refused.any(|no| {
                 let mut links = links.iter();
                 links.any(|link| link["transaction"] == no["transaction"])
             })
             || costs.any(|((from, _), _)| *from <= line.on)
-            || (self.schedules != is.schedules && line.on >= since)
+            || (self.schedules != is.schedules && on >= since)
     }
 }
 
@@ -394,18 +403,7 @@ impl Listed {
         self.lines = lines;
     }
 
-    /// Whether another list shows the very write that made `line`.
-    fn is_shown_beside(&self, line: &Line, page: &Value) -> bool {
-        let is_its =
-            |one: &Value| one["item"] == json!(line.item) && one["said_by"]["at"] == json!(line.at);
-        let mut closed = all(&page["closed_by_agents"]["shown"]).iter();
-        let mut of_item = all(&page["items_by_agents"]["shown"]).iter();
-        closed.any(|one| is_its(one) && self.is(line.item).is_of(line, day(&one["due_on"])))
-            || of_item
-                .any(|one| is_its(one) && (one["said"] == "paused" || day(&one["from"]) <= line.on))
-    }
-
-    /// The list has each line once and nothing else.
+    /// The list has each line once and nothing else, whatever the other lists say.
     fn check(&self, page: &Value) {
         let shown = all(&page["lowered_by_agents"]["shown"]).iter();
         let shown = shown.map(|one| {
@@ -413,9 +411,7 @@ impl Listed {
             let [before, after] = [&one["before"], &one["after"]].map(minor);
             json!([one["item"], on, before, after, by["agent"], by["at"]]).to_string()
         });
-        let lines = self.lines.iter();
-        let lines = lines.filter(|line| !self.is_shown_beside(line, page));
-        let lines = lines.map(|line| {
+        let lines = self.lines.iter().map(|line| {
             let (before, after) = (line.before, line.after);
             json!([line.item, line.on, before, after, self.agent, line.at]).to_string()
         });

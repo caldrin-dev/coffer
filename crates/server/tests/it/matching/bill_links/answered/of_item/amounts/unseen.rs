@@ -1,11 +1,13 @@
 //! Whatever an agent's write leaves closed, or owed for less, beyond what payments paid, a member
-//! sees on one of the lists of what agents did. The rent of 1,000 is due on 5 November, and today is
-//! 15 November.
+//! sees on the list of lowered bills, whatever the other lists of what agents did say. The rent of
+//! 1,000 is due on 5 November, and today is 15 November.
 
+mod both;
 mod days;
 mod history;
 mod one_offs;
 mod pauses;
+mod spoken;
 
 use super::super::super::reached::{bank, lists};
 use super::*;
@@ -75,7 +77,7 @@ async fn an_amount_lowered_to_what_was_paid_is_listed_for_30_days() {
 }
 
 /// The agent says that Alice's 400 were all of it, plans 400, pauses the item and takes its answer
-/// back. Resumed, the bill is closed at 400.
+/// back. Resumed, the bill is closed at 400. One line says so all along.
 #[tokio::test]
 async fn no_pause_hides_that_a_part_became_all_of_a_bill() {
     let rent = rent().await;
@@ -88,7 +90,7 @@ async fn no_pause_hides_that_a_part_became_all_of_a_bill() {
     let page = read(&rent, "/api/v1/bills").await;
     let closed = &page["closed_by_agents"]["shown"][0]["unpaid"];
     assert_eq!(closed["minor_units"], 600);
-    assert_eq!(rent.lowered().await, [], "it is listed already");
+    assert_eq!(rent.lowered().await, november(1_000, 400), "it is in both");
     rent.agent_patches(json!({"active": false})).await;
 
     assert_eq!(rent.agent_undoes(NOVEMBER).await.0, 200);
@@ -118,7 +120,7 @@ async fn a_payment_taken_back_under_paid_outside_is_listed() {
 }
 
 /// One request says that 500 were all of the first bill and what each costs now, and links 500 to
-/// the second. The first is listed with what the agent said; the others of the month come to 500.
+/// the second. All four bills of the month come to 500, and each has its line.
 #[tokio::test]
 async fn a_request_that_pays_and_shrinks_a_bill_at_once_is_listed() {
     let rent = Rent::weekly().await;
@@ -133,12 +135,12 @@ async fn a_request_that_pays_and_shrinks_a_bill_at_once_is_listed() {
     assert_eq!(rent.stands(SECOND).await, json!(["paid", 500, 0]));
     let mut listed = rent.lowered().await;
     listed.sort();
-    let days = [SECOND, THIRD, "2026-11-26"];
+    let days = [FIRST, SECOND, THIRD, "2026-11-26"];
     assert_eq!(listed, days.map(|on| (on.to_owned(), 1_000, 500)));
 }
 
-/// Whatever takes the unpaid bill of this month away is listed, once: by the list of what agents said
-/// where that shows it, else here. The entry of a deleted item outlives it.
+/// Whatever takes the unpaid bill of this month away is listed, once, also where the list of what
+/// agents said shows it too. The entry of a deleted item outlives it.
 #[tokio::test]
 async fn a_bill_that_goes_away_unpaid_is_listed_once() {
     let begins_later = json!({"schedule": monthly(DECEMBER)});
@@ -154,7 +156,7 @@ async fn a_bill_that_goes_away_unpaid_is_listed_once() {
         assert_eq!(rent.lowered().await, november(1_000, 0), "{case}");
     }
 
-    // What is said of the item or of its month has its own list, until the item goes.
+    // What is said of the item or of its month has its own list too, until the item goes.
     for case in ["outside", "skipped", "settled"] {
         let rent = rent().await;
         let sent = match case {
@@ -169,14 +171,17 @@ async fn a_bill_that_goes_away_unpaid_is_listed_once() {
             }
         };
         assert_eq!(sent, 200, "{case}");
-        assert_eq!(rent.lowered().await, [], "{case}: it is listed already");
+        assert_eq!(rent.lowered().await, november(1_000, 0), "{case}");
         let deleted = rent.agent_asks(Method::DELETE, None).await;
         assert!(deleted.0.is_success(), "{case}");
         assert_eq!(rent.lowered().await, november(1_000, 0), "{case}");
     }
     let rent = Rent::weekly().await;
     assert_eq!(rent.agent_tells(ended(SECOND)).await.0, 200);
-    assert_eq!(rent.lowered().await, [], "ended: it is listed already");
+    let mut listed = rent.lowered().await;
+    listed.sort();
+    let days = [SECOND, THIRD, "2026-11-26"];
+    assert_eq!(listed, days.map(|on| (on.to_owned(), 1_000, 0)), "ended");
 }
 
 /// A one-off that is due goes to January.
@@ -257,8 +262,9 @@ impl Rent {
 }
 
 /// An agent's pause is one line for the item from that day on, for 30 days. Taken up again by an agent
-/// in February, December and January are owed by nobody, which is listed for 30 days more. Then the
-/// item is deleted, and the line with it: each bill that nobody paid is listed.
+/// in February, December and January are owed by nobody, which the line of the pause says for 30 days
+/// more, and so does one of each bill. Then the item is deleted, and the line of the pause with it:
+/// each bill that nobody paid is listed.
 #[tokio::test]
 async fn an_agents_pause_is_listed_and_so_is_what_it_skipped() {
     let rent = rent().await;
@@ -279,14 +285,17 @@ async fn an_agents_pause_is_listed_and_so_is_what_it_skipped() {
     assert_eq!(rent.pauses().await, skipped);
     let months = rent.months_with_a_bill().await;
     assert_eq!(months[..2], ["2026-11", "2027-02"]);
-    assert_eq!(rent.lowered().await, []);
+    let days = [NOVEMBER, DECEMBER, "2027-01-05", "2027-02-05"];
+    let gone = days.map(|on| (on.to_owned(), 1_000, 0));
+    let mut listed = rent.lowered().await;
+    listed.sort();
+    assert_eq!(listed, gone[1..3], "what it skipped");
 
     let deleted = rent.agent_asks(Method::DELETE, None).await;
     assert!(deleted.0.is_success());
     let mut listed = rent.lowered().await;
     listed.sort();
-    let days = [NOVEMBER, DECEMBER, "2027-01-05", "2027-02-05"];
-    assert_eq!(listed, days.map(|on| (on.to_owned(), 1_000, 0)));
+    assert_eq!(listed, gone);
 }
 
 /// The line of a pause goes when a member speaks of the item or takes it up, and when an agent takes

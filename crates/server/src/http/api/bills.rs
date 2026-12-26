@@ -72,8 +72,9 @@ pub struct BillListQuery {
                    why in `no_bill`. `items_by_agents` lists for 30 days the items that an agent \
                    said ended or are paid where coffer can't see, and those it paused. \
                    `lowered_by_agents` lists for 30 days the bills that an agent left owed for \
-                   less in any other way, by more than payments paid, with what each came to \
-                   `before` and `after`.\n\n\
+                   less, by more than payments paid, with what each came to `before` and \
+                   `after`. A bill that an answer closed is in both it and `closed_by_agents`: \
+                   show them as one if you like.\n\n\
                    `getForecast` counts that an item `ended`, as its schedule says so. It doesn't \
                    read the links, the answers and `paid_outside` yet: it goes by the payments it \
                    finds and by the months that were settled, so the two may differ. What settling \

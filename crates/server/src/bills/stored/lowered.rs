@@ -13,21 +13,21 @@
 use std::collections::BTreeSet;
 use std::mem::discriminant;
 
-use coffer_domain::bills::{Bill, BillId, Bills, DueDate, Weight};
+use coffer_domain::bills::{Bill, BillId, BillLink, Bills, DueDate, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
 use coffer_domain::plan::{CalendarMonth, PlanItemType};
 use coffer_store::{
-    BillItemSaid, BillMatcher, BillPauseRecord, BillPaymentScope, ItemBills, LinkMadeBy,
-    LoweredBill, SaidBy, StoreError, StoreTx,
+    BillItemSaid, BillPauseRecord, BillPaymentScope, ItemBills, LinkMadeBy, LoweredBill, SaidBy,
+    StoreError, StoreTx,
 };
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{Span, Timestamp};
 
 use super::super::input::{self, ReadItem};
 use super::super::{Household, Matcher};
 use super::whole::{ONE_BY_ONE, item};
-use super::{Payments, Plan, StoredBills, is_open, whole};
+use super::{Payments, Plan, is_open, whole};
 use crate::ledger::bill_names::listed_from;
 
 /// The days an item has bills on.
@@ -55,6 +55,11 @@ impl<'a> Days<'a> {
         (!self.is_one_off).then(|| on.first_of_month())
     }
 
+    /// The day that the bill of `on` has here, which was one of its month by its `place`.
+    fn now(self, on: Date, place: i64) -> Option<Date> {
+        self.beside(on).nth(usize::try_from(place).ok()?)
+    }
+
     /// Those in the month of `on`, in order.
     fn beside(self, on: Date) -> impl Iterator<Item = Date> {
         let days = self.dates.iter().map(DueDate::on);
@@ -76,12 +81,6 @@ impl<'a> Days<'a> {
         } else {
             of == on
         }
-    }
-}
-
-impl StoredBills {
-    pub(crate) fn is_bill_of(&self, entry: &LoweredBill, on: Date) -> bool {
-        Days::of(&self.household, entry.bill.item).is_of(entry, on)
     }
 }
 
@@ -112,12 +111,12 @@ struct Side {
 }
 
 impl Side {
+    /// As the bills are on `day`.
     async fn read(
-        matcher: &Matcher,
         tx: &mut StoreTx,
         items: &BTreeSet<PlannedItemId>,
+        day: Date,
     ) -> Result<Self, StoreError> {
-        let day = matcher.day(tx.household_zone().await?.as_ref());
         let month = CalendarMonth::of(day).map_err(|_| StoreError::Invalid("no such month"))?;
         let mut there = tx.bill_item_ids().await?.rows;
         there.retain(|item| items.contains(item));
@@ -161,8 +160,7 @@ impl Side {
     /// The bill that has now the `place` that of `was` had in its month, by its day. A one-off due by
     /// the end of this month that is put off to a later one isn't owed as it was.
     fn same(&self, was: BillId, place: i64) -> Option<BillId> {
-        let mut days = self.days(was.item).beside(was.on);
-        let on = days.nth(usize::try_from(place).ok()?)?;
+        let on = self.days(was.item).now(was.on, place)?;
         let is_later = |day: Date| day.first_of_month() > self.day.first_of_month();
         let is_put_off = is_later(on) && !is_later(was.on);
         (!is_put_off).then_some(BillId { on, ..was })
@@ -177,17 +175,8 @@ impl Side {
         })
     }
 
-    /// What payments paid of `bill` and what is left to pay, whoever's word closed it. What a mark
-    /// "approximate" frees as a payment pays is no loss where the item `was_approximate` before.
-    fn comes_to(&self, bill: &Bill, was_approximate: bool) -> Money {
-        let is_freed = was_approximate
-            && bill.is_approximate
-            && bill.paid_minor > 0
-            && !bill.is_said_owed
-            && !is_open(bill);
-        if is_freed {
-            return bill.amount;
-        }
+    /// What payments paid of `bill` and what is left to pay, whoever's word closed it.
+    fn comes_to(&self, bill: &Bill) -> Money {
         let of_item = self.item(bill.id.item).into_iter();
         let mut of_item = of_item.flat_map(|bills| &bills.of_item);
         // It lets go of a bill to come too, as no write marks the day that closes it.
@@ -205,8 +194,8 @@ impl Side {
     }
 
     /// What was said of the bill of `entry` that a person can say: the answer, the payments linked by
-    /// hand, and what is said of the whole item from its day on or before.
-    fn words(&self, entry: &LoweredBill) -> Vec<(String, SaidBy, Timestamp)> {
+    /// hand, and what is said of the whole item from the day `on` or before, which the bill has now.
+    fn words(&self, entry: &LoweredBill, on: Date) -> Vec<(String, SaidBy, Timestamp)> {
         let Some(bills) = self.item(entry.bill.item) else {
             return Vec::new();
         };
@@ -221,7 +210,7 @@ impl Side {
             LinkMadeBy::Name | LinkMadeBy::Exact => None,
         });
         let of_item = bills.of_item.iter();
-        let of_item = of_item.filter(|one| one.from <= entry.bill.on);
+        let of_item = of_item.filter(|one| one.from <= on);
         let of_item = of_item.map(|one| {
             let said = format!("{:?} {}", discriminant(&one.said), one.from);
             (said, one.by, one.at)
@@ -254,10 +243,34 @@ fn paid_of(bill: &Bill) -> Money {
     }
 }
 
+/// Whether a member spoke of the bill of `entry` in the write between `was` and `is`. What is said of
+/// the whole item is about the day that the bill has, or had until this write took it away. Only one
+/// that was gone already has the day of the entry.
+fn is_spoken_of(was: &Side, is: &Side, entry: &LoweredBill) -> bool {
+    let of = entry.bill;
+    let mut days = [is, was].into_iter().map(|side| side.days(of.item));
+    let on = days.find_map(|days| days.now(of.on, entry.place));
+    let on = on.unwrap_or(of.on);
+    is.item(of.item).is_none()
+        || was.words(entry, on) != is.words(entry, on)
+        || is.refuses_a_link(was, entry)
+}
+
+/// Whether the mark "approximate" that stood before closed the bill as a payment came to pay it: what
+/// that didn't pay is no loss.
+fn is_freed(was: &Bill, now: &Bill) -> bool {
+    let had = |link: &BillLink| was.payments.iter().any(|one| is_same_payment(one, link));
+    now.is_approximate && !now.is_said_owed && !is_open(now) && !now.payments.iter().all(had)
+}
+
+fn is_same_payment(one: &BillLink, other: &BillLink) -> bool {
+    one.transaction == other.transaction
+}
+
 /// Which bill of its month `bill` of before is, and what it came to and comes to, if the write that
 /// left `is` took something off it.
 fn lowered(was: &Side, is: &Side, bill: &Bill) -> Option<(i64, Money, Money)> {
-    let (id, before) = (bill.id, was.comes_to(bill, false));
+    let (id, before) = (bill.id, was.comes_to(bill));
     let had = was.item(id.item)?;
     let place = was.days(id.item).place(id.on);
     let now = is.same(id, place);
@@ -272,7 +285,13 @@ fn lowered(was: &Side, is: &Side, bill: &Bill) -> Option<(i64, Money, Money)> {
     }
     // One that is gone is as paid as it was.
     let after = now.and_then(|now| is.stand.get(now));
-    let after = after.map_or(paid_of(bill), |now| is.comes_to(now, had.is_approximate()));
+    let after = after.map_or(paid_of(bill), |now| {
+        if had.is_approximate() && is_freed(bill, now) {
+            now.amount
+        } else {
+            is.comes_to(now)
+        }
+    });
     let is_less = after.currency != before.currency || after.minor_units < before.minor_units;
     (is_less && before.minor_units > 0).then_some((place, before, after))
 }
@@ -294,14 +313,17 @@ impl Matcher {
     ) -> Result<(), StoreError> {
         let zone = self.zone(tx.household_zone().await?.as_ref());
         let today = self.clock.now().to_zoned_datetime(zone.clone()).date();
-        let since = listed_from(today, &zone).map_err(|_| StoreError::Invalid("no such day"))?;
+        // In another zone, one that is too old to be shown here may still be.
+        let since = listed_from(today.saturating_sub(Span::new().days(2)), &zone);
+        let since = since.map_err(|_| StoreError::Invalid("no such day"))?;
         let entries = tx.lowered_bills_of(items, since).await?;
         let by_agent = asked.filter(|(by, _)| by.weight() != Weight::Member);
         if entries.is_empty() && by_agent.is_none() {
             return Ok(());
         }
-        let was = Side::read(self, before, items).await?;
-        let is = Side::read(self, tx, items).await?;
+        // Of one day in one zone, so that what the calendar alone changes is on both sides.
+        let was = Side::read(before, items, today).await?;
+        let is = Side::read(tx, items, today).await?;
         let at = asked.map_or_else(|| self.clock.now(), |(_, at)| at);
         let is_members = asked.is_some() && by_agent.is_none();
 
@@ -313,20 +335,15 @@ impl Matcher {
             }
             let bill = (item, is.days(item).month(entry.bill.on), entry.place);
             let now = is.same(entry.bill, entry.place);
-            let now = now.and_then(|now| is.stand.get(now)).map(|now| {
-                let was_approximate = was.item(item).is_some_and(ItemBills::is_approximate);
-                is.comes_to(now, was_approximate)
-            });
+            let now = now.and_then(|now| is.stand.get(now));
+            let now = now.map(|now| is.comes_to(now));
             let is_back = now.is_some_and(|now| {
                 now.currency == entry.before.currency && now.minor_units >= entry.before.minor_units
             });
             if is_back {
                 back.insert(bill);
             }
-            let is_known = is_members
-                && (is.item(item).is_none()
-                    || was.words(&entry) != is.words(&entry)
-                    || is.refuses_a_link(&was, &entry));
+            let is_known = is_members && is_spoken_of(&was, &is, &entry);
             // Every later entry of a bill that is back ends too.
             if is_known || back.contains(&bill) {
                 tx.end_lowered_bill(seq, at).await?;

@@ -1,6 +1,8 @@
 //! Changing a planned item within a transaction somebody opened: the one way its plan changes,
 //! whether a patch asks for it or what is said of its bills (bill matching design §6).
 
+use std::collections::BTreeSet;
+
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{
@@ -91,15 +93,12 @@ pub(in crate::ledger) async fn change_in(
         audited = pauses::record(tx, id, (this_month, act), active, audited).await?;
     }
     if speaker.is_member() {
-        // What the bills cost and their days are this member's word from then on.
+        // What the bills cost is this member's word from then on.
         let says_cost = |(month, new): &(CalendarMonth, PlanValues)| {
             let cost = |values: &PlanValues| (values.amount, values.direction, values.spending);
             (cost(new) != cost(&current.values_in(*month))).then_some(month.first_day())
         };
-        let since = versions.iter().filter_map(says_cost);
-        let days = schedule.as_ref();
-        let days = days.map(|new| first_spoken_of(&current.schedules, new));
-        let since = since.chain(days).min();
+        let since = versions.iter().filter_map(says_cost).min();
         // A one-off has one bill, whatever month it was in.
         let is_one_off = current.schedule.item_type() == PlanItemType::OneOff;
         let is_every = changes.schedule.is_some() || (is_one_off && since.is_some());
@@ -108,6 +107,8 @@ pub(in crate::ledger) async fn change_in(
             tx.end_lowered_bills(id, from..=Date::MAX, now).await?;
         }
     }
+    let new_days = schedule.as_ref();
+    let new_days = new_days.map(|new| first_spoken_of(&current.schedules, new));
     tx.update_planned_item(id, changes, now).await?;
     if let Some(new) = schedule {
         let from = EffectiveFrom::Month(new.asked);
@@ -127,6 +128,11 @@ pub(in crate::ledger) async fn change_in(
         audited = before.keep(tx, now, speaker, audited).await?;
     }
     let record = tx.get_planned_item(id, this_month).await?;
+    if let Some(from) = new_days.filter(|_| speaker.is_member()) {
+        // One that an end takes away is spoken of by the day it had until then.
+        let schedules = [&record.schedules, &current.schedules];
+        end_lines_from(tx, id, schedules, (from, now)).await?;
+    }
     // A settlement was made on what its month then owed and when, so a change to either ends
     // it. It errs toward counting, and the member can settle again.
     let (settlements, ended) =
@@ -158,6 +164,31 @@ fn first_spoken_of(had: &PlanSchedules, new: &NewSchedule) -> Date {
     let after_the_end = ends.min().and_then(|end| end.tomorrow().ok());
     let after_the_end = after_the_end.filter(|_| is_an_end);
     after_the_end.unwrap_or_else(|| new.asked.first_day())
+}
+
+/// Ends at `now` what is listed as left owed for less by agents of the bills of `id` from the day
+/// `from` on: by the day that each has now, which the first of `schedules` to have it says, whatever
+/// day it had when an agent did that. One that none has keeps the day it had then.
+async fn end_lines_from(
+    tx: &mut StoreTx,
+    id: PlannedItemId,
+    schedules: [&PlanSchedules; 2],
+    (from, now): (Date, Timestamp),
+) -> Result<(), LedgerError> {
+    let of_item = BTreeSet::from([id]);
+    for (seq, entry) in tx.lowered_bills_of(&of_item, Timestamp::MIN).await? {
+        let had = entry.bill.on;
+        let month = CalendarMonth::of(had).map_err(invalid_month)?;
+        let place = usize::try_from(entry.place).ok();
+        let on = place.and_then(|place| {
+            let mut days = schedules.iter().map(|one| one.occurrences_in(month));
+            days.find_map(|days| days.get(place).copied())
+        });
+        if on.unwrap_or(had) >= from {
+            tx.end_lowered_bill(seq, now).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Takes `item` up again as a patch asks for it, in a transaction that a test opened.

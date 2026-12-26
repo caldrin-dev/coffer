@@ -1,6 +1,6 @@
 //! The bills that agents left owed for less, or closed, beyond what payments paid, as a reader is
-//! served them (bill matching design §6): the entries that `crate::bills::stored` wrote as each write
-//! was committed, but for those that another list of what agents did shows by the very same write.
+//! served them (bill matching design §6): every entry that `crate::bills::stored` wrote as each write
+//! was committed and that nothing ended, whatever the other lists of what agents did say.
 
 use std::cmp::Reverse;
 
@@ -11,8 +11,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{BillFilter, ClosedByAgent, ItemByAgent, ItemWord, cut};
-use crate::bills::stored::StoredBills;
+use super::{BillFilter, cut};
 use crate::ledger::bill_names::BillSaidBy;
 
 /// A bill that an agent left owed for less.
@@ -44,25 +43,10 @@ pub struct LoweredByAgents {
 }
 
 impl LoweredByAgents {
-    /// Those of `entries` that `filter` takes, but for what `closed` or `said`, all there is on the
-    /// other two lists, shows of the same write.
-    pub(super) fn of(
-        entries: Vec<(i64, LoweredBill)>,
-        stored: &StoredBills,
-        filter: &BillFilter,
-        (closed, said): (&[ClosedByAgent], &[ItemByAgent]),
-    ) -> Self {
-        let is_shown = |entry: &LoweredBill| {
-            let (item, at) = (entry.bill.item, entry.at);
-            closed.iter().any(|one| {
-                (one.item, one.said_by.at) == (item, at) && stored.is_bill_of(entry, one.due_on)
-            }) || said.iter().any(|one| {
-                (one.item, one.said_by.at) == (item, at)
-                    && (one.said == ItemWord::Paused || one.from <= entry.bill.on)
-            })
-        };
+    /// Those of `entries` that `filter` takes.
+    pub(super) fn of(entries: Vec<(i64, LoweredBill)>, filter: &BillFilter) -> Self {
         let entries = entries.into_iter().map(|(_, entry)| entry);
-        let entries = entries.filter(|entry| filter.is_of(entry.bill.item) && !is_shown(entry));
+        let entries = entries.filter(|entry| filter.is_of(entry.bill.item));
         let shown = entries.map(|entry| LoweredByAgent {
             item: entry.bill.item,
             name: entry.item_name,

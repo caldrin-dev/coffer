@@ -87,8 +87,8 @@ async fn a_payment_that_two_bills_share_hides_nothing() {
     assert_eq!(listed, [gone]);
 }
 
-/// 700 are planned, the 700 are skipped, and the item becomes a budget. The list of what agents closed
-/// says that the 700 were skipped, and nothing of the 300 before.
+/// 700 are planned, the 700 are skipped, and the item becomes a budget. The 300 and the 700 have a line
+/// each, whatever the list of what agents closed says.
 #[tokio::test]
 async fn a_cut_stays_listed_beside_an_answer_whose_bill_is_gone() {
     let rent = rent().await;
@@ -96,12 +96,13 @@ async fn a_cut_stays_listed_beside_an_answer_whose_bill_is_gone() {
     rent.a_second_goes_by();
     let skipped = rent.agent_tells(answer(NOVEMBER, "skipped")).await;
     assert_eq!(skipped.0, 200);
-    assert_eq!(rent.lowered().await, november(1_000, 700));
+    let both = [november(700, 0), november(1_000, 700)].concat();
+    assert_eq!(rent.lowered().await, both);
     rent.a_second_goes_by();
 
     rent.agent_patches(json!({"spending": "budget"})).await;
 
-    assert_eq!(rent.lowered().await, november(1_000, 700));
+    assert_eq!(rent.lowered().await, both);
 }
 
 /// What a member said ends an entry for good, though it is taken back, though the item goes, and
@@ -220,8 +221,7 @@ async fn that_the_item_ended_is_no_word_on_the_bills_before() {
 
 /// The agent links 900 of 16 November and says that they were all of it. It moves the household to
 /// where that day hasn't come and back: the bill comes to 1,000 and to 900 again by the day alone,
-/// which is nobody's write. The one line is of what the agent said, for as long as the list of what
-/// agents closed doesn't show that.
+/// which is nobody's write. The one line is of what the agent said.
 #[tokio::test]
 async fn a_change_of_the_zone_lists_nothing() {
     let rent = rent().await;
@@ -231,13 +231,12 @@ async fn a_change_of_the_zone_lists_nothing() {
     let said = all_of_it(paid_by(NOVEMBER, paid), NOVEMBER);
     assert_eq!(rent.agent_tells(said).await.0, 200);
     let (agent, ledger) = (rent.agent().await, rent.world.server.app_state().ledger);
-    let west = json!({"timezone": "UTC"});
-    for (zone, lines) in [(west, november(1_000, 900)), (east, Vec::new())] {
+    for zone in [json!({"timezone": "UTC"}), east] {
         rent.a_second_goes_by();
         let patch = serde_json::from_value(zone.clone()).unwrap();
         let moved = ledger.update_forecast_settings(&agent, patch).await;
         moved.unwrap();
-        assert_eq!(rent.lowered().await, lines, "{zone}");
+        assert_eq!(rent.lowered().await, november(1_000, 900), "{zone}");
     }
 }
 
