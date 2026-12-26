@@ -337,6 +337,33 @@ async fn the_links_of_a_transaction_never_add_up_to_more_than_it() {
     }
 }
 
+/// coffer's own link is of the whole payment, also beside a person's of a part of it. What was
+/// coffer's becomes a person's only as far as it fits beside that.
+#[tokio::test]
+async fn coffers_link_stays_whole_beside_a_persons() {
+    let world = world().await;
+    let people = people(&world).await;
+    let item = world.insert(world.new_item(weekly())).await;
+    let paid = transaction(&world, DUE, -10_000).await;
+    let on = |day, amount, by| link(paid, item, date(2027, 3, day), amount, by);
+    let by_hand = LinkMadeBy::Person(people.member);
+
+    put_link(&world, &on(1, 10_000, LinkMadeBy::Name))
+        .await
+        .unwrap();
+    put_link(&world, &on(8, 4_000, by_hand)).await.unwrap();
+
+    let too_much = [
+        on(15, 6_001, by_hand),
+        on(1, 6_001, by_hand),
+        on(1, 10_001, LinkMadeBy::Name),
+    ];
+    for refused in &too_much {
+        assert!(put_link(&world, refused).await.is_err());
+    }
+    put_link(&world, &on(1, 6_000, by_hand)).await.unwrap();
+}
+
 /// SQLite turns a sum past its integers into a rounded float, which lets a little too much by.
 #[tokio::test]
 async fn links_up_to_the_largest_amount_are_added_up_exactly() {
@@ -381,8 +408,10 @@ async fn a_link_can_be_lowered_after_the_bank_lowered_its_payment() {
         .unwrap();
     put_link(&world, &on(1, 6_000, member)).await.unwrap();
     for (what, refused) in [
-        ("raised", on(8, 3_001, LinkMadeBy::Name)),
-        ("added", on(15, 1, LinkMadeBy::Name)),
+        // Beside a person's, coffer's own is bounded by the payment alone.
+        ("raised", on(8, 8_001, LinkMadeBy::Name)),
+        ("a person's raised", on(1, 8_001, member)),
+        ("added", on(15, 2_001, member)),
     ] {
         assert!(put_link(&world, &refused).await.is_err(), "{what}");
     }

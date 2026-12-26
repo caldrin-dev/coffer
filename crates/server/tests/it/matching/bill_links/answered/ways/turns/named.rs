@@ -292,6 +292,78 @@ async fn an_approximate_bill_of_which_a_bank_leaves_too_little_opens_whatever_is
     }
 }
 
+/// Alice says that the 500 paid the rent and are what it costs, and plans 1,200 since. Once she takes
+/// that back nothing closes the bill, so it costs what is planned before any payment is matched. The
+/// same 500 are linked to it again then, now by coffer, and don't close it at the 500 of before.
+#[tokio::test]
+async fn a_word_taken_back_opens_a_bill_that_the_same_payment_is_linked_to_again() {
+    let turn = |kind| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent: false,
+    };
+    let plans_1_200 = 13;
+    let turns = [
+        (turn(COSTS_NOW), "paid", [500, 500, 0]),
+        (turn(plans_1_200), "paid", [500, 500, 0]),
+        (turn(TAKES_BACK), "open", [1_200, 800, 400]),
+    ];
+    let home = Household::new(false).await;
+    for (one, state, amounts) in &turns {
+        home.takes(one).await;
+        let name = format!("the turn of kind {}", one.kind);
+        home.shows(&name, NOVEMBER, state, *amounts).await;
+    }
+    let turns = turns.map(|(one, ..)| one);
+    members_words_stand(false, false, turns.into()).await;
+}
+
+/// The rent cost 1,000, and 500 and 300 closed it as it is approximate. The bank makes the 300 a 200,
+/// and the 500 paid the storage: the 200 left are under a quarter. While the rent is paused coffer's
+/// link stays, whichever of the two came first and whatever the bank corrects for the storage. The bill
+/// opens once Alice takes the rent up again, at the 1,200 planned now.
+#[tokio::test]
+async fn a_paused_bill_of_which_a_bank_left_too_little_opens_as_the_rent_is_taken_up() {
+    let turn = |kind, payment, on| Move {
+        kind,
+        payment,
+        on,
+        by_agent: false,
+    };
+    let (plans_1_200, by_2, by_100) = (13, 1, 3);
+    let makes_it_200 = turn(bank::CORRECTS, 1, by_100);
+    let of_the_storage = turn(bank::CORRECTS, 0, by_2);
+    let bank_first = vec![
+        makes_it_200,
+        turn(PAUSES, 0, 0),
+        turn(PAYS_STORAGE, 0, 0),
+        of_the_storage,
+    ];
+    let mut word_first = bank_first.clone();
+    word_first.swap(0, 2);
+    for order in [bank_first, word_first] {
+        let begins = [turn(MARKS, 0, 0), turn(plans_1_200, 0, 0)];
+        let mut turns = [&begins[..], &order].concat();
+        let home = Household::new(false).await;
+        for one in &turns {
+            home.takes(one).await;
+        }
+        let (rent, second) = (id(&home.rent.item), home.payments[1]);
+        let links = home.rent.stored().await.payments;
+        let links = links.iter().filter(|link| link.bill.item == rent);
+        let links = links.map(|link| (link.transaction, link.amount_minor));
+        assert_eq!(links.collect::<Vec<_>>(), [(second, 200)]);
+
+        let takes_up = turn(RESUMES, 0, 0);
+        home.takes(&takes_up).await;
+        home.shows("taken up", NOVEMBER, "open", [1_200, 0, 1_200])
+            .await;
+        turns.push(takes_up);
+        members_words_stand(false, false, turns).await;
+    }
+}
+
 /// The rent was paid until the bank took 2 off a payment of it, so it goes on costing the 800 it was
 /// paid at, whatever is planned since. An agent pauses it, and Alice says that this payment didn't pay
 /// it. coffer's link stays until the rent is taken up again and pays nothing from then on, so the bill
@@ -314,6 +386,68 @@ async fn a_payment_refused_while_the_rent_is_paused_pays_nothing_beside_its_link
         turn(RESUMES, 0, false),
     ];
     members_words_stand(false, false, turns).await;
+}
+
+/// The turns of the first four cases saved in `turns.txt`, which a seed draws no more since the ways to
+/// draw turns changed: the rent is approximate and paused as a payment is shared; what a payment paid is
+/// the cost, until that is taken back; and, twice, 50 of a payment paid the rent and the rest the
+/// storage, once the name is off. Nobody kept which rent each was drawn for, so each is tried with all
+/// four.
+#[tokio::test]
+async fn the_turns_saved_before_others_were_drawn_hold() {
+    let turn = |(kind, payment, on, by_agent)| Move {
+        kind,
+        payment,
+        on,
+        by_agent,
+    };
+    // As they were saved: the kind, the payment, the day, and whether an agent takes the turn.
+    let approximate_and_paused = vec![
+        (COSTS_ABOUT_WHAT_IS_PAID, 1, 0, false),
+        (bank::CORRECTS, 1, 3, false),
+        (13, 1, 0, false),
+        (PAUSES, 0, 0, false),
+        (MARKS, 0, 0, false),
+        (TAKES_BACK, 0, 0, false),
+        (SHARES, 0, 0, true),
+        (PAYS_STORAGE, 0, 0, false),
+        (bank::CORRECTS, 0, 1, false),
+        (DELETES, 0, 0, true),
+    ];
+    let paid_is_the_cost = vec![
+        (COSTS_ABOUT_WHAT_IS_PAID, 0, 0, false),
+        (bank::CORRECTS, 0, 1, false),
+        (13, 0, 0, false),
+        (COSTS_NOW, 0, 0, false),
+        (15, 0, 0, true),
+        (COSTS_EUROS, 0, 0, true),
+        (COSTS_DOLLARS, 0, 0, false),
+        (TAKES_BACK, 0, 2, false),
+    ];
+    let shared_without_a_name = vec![
+        (TAKES_THE_NAME_OFF, 0, 0, true),
+        (40, 1, 0, false),
+        (SHARES, 0, 0, true),
+        (PAYS_STORAGE, 0, 0, false),
+        (bank::CORRECTS, 0, 1, false),
+        (DELETES, 0, 0, true),
+    ];
+    let shared_beside_a_new_payment = vec![
+        (40, 1, 0, false),
+        (TAKES_THE_NAME_OFF, 0, 0, true),
+        (SHARES, 0, 0, false),
+    ];
+    for turns in [
+        approximate_and_paused,
+        paid_is_the_cost,
+        shared_without_a_name,
+        shared_beside_a_new_payment,
+    ] {
+        for (is_weekly, is_over) in [(false, false), (false, true), (true, false), (true, true)] {
+            let turns = turns.iter().copied().map(turn).collect();
+            members_words_stand(is_weekly, is_over, turns).await;
+        }
+    }
 }
 
 /// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and

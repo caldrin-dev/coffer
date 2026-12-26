@@ -75,6 +75,18 @@ payment take 450 off the budget: 500, never under any reading's need. With sever
 paid by one of them at most, so lowering the ones it lowers most covers every reading. It goes by category because the
 bill may be any one's: a film ticket of 10 is held, and 30 in groceries or 31 in clothes may have paid it. Both take 10.
 
+What a payment paid of each bill comes out of what is filed in that bill's category. Only once every bill has had its
+own does what isn't filed there come out of the payment's other categories. 100 are 50 of groceries and 50 of clothes, and
+paid a grocery bill of 10 and a coat of 40: 40 were spent on groceries and 10 on clothes. A split in question goes the same
+way: 280 of groceries and 200 of clothes may be a grocery bill of 300. The budgets lose 300 of the 480, and the other 180
+come out of the groceries first: 100 of groceries and 200 of clothes. Were it one of several bills, the one that holds least says
+which category is first.
+
+A split can give money back. Groceries of 150 with 50 of clothes taken back are a payment of 100, and may be a bill of
+100. If it was the bill's, no budget has any of it and the groceries' 150 are still needed. So the 150 are lowered to the
+100 that the payment can pay of the bill, and the 50 given back count in full. Once all of a payment is linked, what it
+gave back is no budget's either.
+
 ## 3. Why these signals
 
 - **Payee.** The strongest signal, and unused. A shop's payment isn't the electricity bill, however near the amount.
@@ -220,7 +232,7 @@ doesn't count for now still closes it (§7), and a bill whose date is gone keeps
 
 **A bank that corrects a payment never undoes what it paid.** It is the same payment, so coffer's link stays and is of the new amount, and a link
 that somebody made stays at the amount they gave, for at most the payment. A bill that was paid goes on costing what it was planned at then: only what the bank took off is left to pay.
-1,000 were planned and paid, and 1,200 is planned since. Corrected to 1,002, the bill is still paid. Corrected to 998, 2 are left. `bill_payments.bank_took_minor` holds what was taken off, and
+1,000 were planned and paid, and 1,200 is planned since. Corrected to 1,002, the bill is still paid. Corrected to 998, 2 are left. What the bank gives back later it takes off no more, whatever somebody said meanwhile of how much of the payment paid the bill. `bill_payments.bank_took_minor` holds what was taken off, and
 `corrected_source` the bank's record that was corrected: it goes with that record when a merge is undone. An unbinding, or a bank that takes one of its records back, parts no purchase: while the purchase keeps
 another record and its amount, what was taken off goes on with that record. A bill that was never paid whole costs what is planned, as any open one.
 Somebody can say since that what the payment paid is what its bill costs (`becomes_planned`, §6). Then nothing more is owed for what the bank took off: made 400 of 1,000, the bill costs 400 and is paid, and a later correction counts
@@ -233,12 +245,12 @@ another of its records, as it may after an unbinding. So a writer that says noth
   it was paid if what its payments pay and what banks took off them come to its amount. No more is taken off than the bill costs. It is forgotten once the bill is open for another reason.
 - **One sync can take off one payment and add to another.** Of a bill that wasn't paid before, nothing is noted then, as the two together would say that it was: 500 and 300 of 1,000 become 400 and 600, and the bill is paid now, not before.
 - **An approximate bill asks what all its payments pay together.** While that is at least 25% of the bill, the least by which coffer closes one by itself, it stays closed: 700 and 200 of 1,000 paid it, and the 200 become 1. Under it coffer's own links
-  are judged again, as those of a new payment. The 25% are of the amount the bill was paid at, whatever is planned since: 300 closed one of 1,000, and once they are 240 it opens, at the 100 or the 1,300 planned now. "That was all of it" stands whatever is left, as it is somebody's word and not the amount's. A bill for which nothing is left of its payments is open, whoever linked them.
+  are judged again, as those of a new payment, or once the item is taken up again if it is paused. The 25% are of the amount the bill was paid at, whatever is planned since: 300 closed one of 1,000, and once they are 240 it opens, at the 100 or the 1,300 planned now. "That was all of it" stands whatever is left, as it is somebody's word and not the amount's. A bill for which nothing is left of its payments is open, whoever linked them.
 - **A correction that can't be worked out,** as of an amount too large to hold, has that payment's links judged again. It is logged, and holds up no other payment and no sync.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
-can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it: the
-table refuses one that would. A bank that lowers the amount later changes no link, and only what is left of it counts. A link
+can be linked: one debit for two policies is two links. The links that people and agents made of a transaction never add up to more than it, nor do coffer's own: the
+table refuses one that would. The two together may, as coffer's is of the whole payment, and then it counts only for what the others leave. A bank that lowers the amount later changes no link, and only what is left of it counts. A link
 that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
 links take all of it, the date is gone, or the bill is in another currency.
 
@@ -351,8 +363,17 @@ can't read the forecast.
   its bills of the dates named, and every other bill, of any item, whose state or payments the write changed, each as the list shows it. So whoever takes a payment from another item's bill is told.
   A link by hand takes the place of coffer's links of that payment and of a refusal, `skipped` or `paid_another_way` of no heavier word. It never takes that of another
   link by hand: that is a 409 that names the bills it pays.
-  coffer's own links on the bill give way too, as far as it would be paid more than it asks, the smaller first, and their payments are matched again at once: 600 and 400
-  paid 1,000 by name, and 400 more linked by hand take the place of the 400. A paid bill that this leaves with less costs what is planned now, which cof-1bz.41 is to change. Links by hand that would pay a bill more than it asks together are a 409 that names the
+  coffer's own links on the bill give way too, but only while the bill is paid whole without them, the smaller first, and their payments are matched again at once: 600 and 400
+  paid 1,000 by name, and 400 more linked by hand take the place of the 400. **A bill that is paid stays paid, at the amount it was paid at, while its payments come to all of it, the new one included.** 500 and 300 paid 800, and 50 of another
+  payment did too: the bill is paid by 500, 250 and 50, whatever is planned since. coffer's link is of its whole payment, and beside a link by hand it counts for what the bill still asks, the largest first. So taking the 50 back
+  leaves 500 and 300. A link that did give way isn't kept anywhere, and that is a limit: 400 by hand took the place of coffer's 400 beside 600, 1,200 is planned since, and the 400 by hand are taken back. The bill is open
+  at the 1,200, and coffer's 400 are matched again as a new payment. The other 50 of the 300 are spending meanwhile: they are offered for other bills, and coffer links them to none by itself. A bill that was open is paid by the same rule once the payments come to all of it.
+  What a bill's payments can pay is counted anew for each word, all of a payment but what words give to other bills, never what was needed of it before: 40 of the 500 paid the insurance then, and the bill is paid by 460, 290 and 50. Several words in one request do what they do one by one.
+  "Still owed" takes all of coffer's links off the bill, those that count for nothing too, as they would pay it again. After the upgrade, a bill that a link by hand and coffer's own paid for more than it asks shows the surplus as spending.
+  coffer's link of the payment that is spoken of stays on another bill too, if that is paid whole with the rest: 1,500 paid a bill of 1,000, and 500 of them paid the insurance. Had it been 501, the first bill would be open, at what is planned now.
+  Whether that bill is paid is asked as everywhere else (§5, §7): had the banks corrected none of its payments, would they pay it? 1,100 paid 800 and the bank made them 800. With 300 of them for the insurance the bill keeps its 800, and 300 are left to pay. With 301 it opens, at what is planned now.
+  A payment that may be a duplicate or is a transfer counts there too, and so does a bill whose item is paused. What a bank took off stays with the payment's link when somebody says how much of the payment paid the bill. A link gives way to one by hand only for what the others are of now, so nothing is left to pay of a bill that had nothing left.
+  A merge says nothing about a bill: coffer's link stays with the payment kept, even where that no longer pays the bill whole, and an approximate bill it closed stays closed. It goes where a link by hand is to the same bill, which then has what a bank took off it, and where links by hand to other bills take all of the payment, unless a bank took some of it and the bill is paid still with that. Links by hand that would pay a bill more than it asks together are a 409 that names the
   others and what is left. One payment alone may be more than the bill. An approximate bill is paid by one payment: all of coffer's links give way to one by hand, and a second by hand is that 409.
   What an answer does to payments is decided from the bill as the request found it, and once all is written and matched, each bill answered is held against its answer: "that was all of it" is paid by a payment
   that counts, "skipped" and "paid another way" are closed by that word, "still owed" is open, with nothing paid if payments had closed it, and each payment linked pays what was said. If one isn't so, as when coffer would have
@@ -462,7 +483,7 @@ the plan says something else of it.
 | The bank withdraws the transaction | coffer's link goes and the bill is open again. One made by hand counts for nothing until a record is back |
 | A linked transaction is deleted by hand | Its link goes, the bill is open again, and the page that asks and the API's answer say so. An agent is refused when the link is a member's |
 | Its account is unbound, or the bank's record goes | A transaction with a member's or an agent's link or refusal is someone's, so it stays, as a reviewed one does. Step 4 makes it so, before anything writes a link. If it keeps another bank's record and its amount, nothing changes for its bill, what a bank took off included (§5) |
-| A merge | The one kept keeps its link, or takes the other's, coffer's own included however the one kept is filed: only another amount has that judged again. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received. A refusal that "still owed" made goes on going with that answer. If the other payment was refused by itself, or for another date, the one refusal that is left stands by itself, until somebody says that the payment may pay again |
+| A merge | The one kept keeps its link, or takes the other's, coffer's own included however the one kept is filed: only another amount has that judged again. If both have one by hand, one is refused for the other's item, or the one kept pays less than the links say, it is a `merge_conflict`: an agent never drops a member's word, a token without `everything` drops nobody's, and anyone else has to say that it is discarded. What fits is kept, and the entry of the one kept says what it received. Whichever is kept, coffer's link stays beside one by hand to another bill, for what that leaves of the payment. If it can't stay, the audit log has a `bill.unlink`. A refusal that "still owed" made goes on going with that answer. If the other payment was refused by itself, or for another date, the one refusal that is left stands by itself, until somebody says that the payment may pay again |
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
 | It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile. coffer links no other payment for what that one paid: told apart, the two would pay the bill twice |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again once the payment is filed to other categories or goals, not for another edit of its splits |
@@ -509,7 +530,8 @@ more than the date still holds. That is chosen when it is made, and the upgrade 
 - *The date is paid, skipped, or its 60 days are over:* the cover stays. "Still owed" then holds what is left of the
   bill, less its cover.
 - *The date ends,* by "it ended on this day" or by a schedule that no longer has it, *or its amount falls:* the cover
-  shrinks to what the date still holds. The freed part goes back, so the bucket it had covered is over again by that
+  shrinks to what the date costs now, nothing once it is gone. Of 80 lent by a bill that now costs 50, 50 are lent, and
+  paying the bill afterwards takes nothing more back. The freed part goes back, so the bucket it had covered is over again by that
   much, and the answer lists it. Example: the cleaner's 80 on 28 October lent 30 to groceries, and the cleaner ended on
   the 20th. The 80 are no longer owed, 30 of them pay for the groceries, and 50 are newly free.
 
@@ -541,7 +563,7 @@ in the API. A wrong charge of a quarter of the plan or more closes the bill by i
 
 I5 was tried on its arithmetic, with covers, part payments and dates that end: 400,000 random categories, up to six
 answers in a row each. None failed. The tests of the code have two budgets and payments split between them, and passed
-with 100,000 households each, and I3 with 1,000,000. Six things can raise the need, because they bring something new:
+with 100,000 households each, and I3 with 1,000,000. Seven things can raise the need, because they bring something new:
 
 - "still owed" after the 60 days;
 - any other answer about a bill no longer held;
@@ -553,7 +575,11 @@ with 100,000 households each, and I3 with 1,000,000. Six things can raise the ne
 - "not this payment", when coffer then links it to an older bill. A rent and a roof are both 1,000, the roof is no
   longer held, and 1,000 were paid. If that wasn't the rent, it was the roof. The rent is really still owed, and the
   need goes from 1,000 to 2,000;
-- a date that ends, when its payment is then in question for another bill.
+- a date that ends, when its payment is then in question for another bill;
+- a split that gave money back and is no longer linked whole, because its date ends or a link by hand leaves less of the
+  bill to coffer's own. This raises the need by no more than the split gave back. Groceries of 82 with 27 of clothes
+  taken back are 55, which coffer linked to a bill of 60 by its name. The date ends, so they are spending again, and the
+  clothes have 27 more to spend. Had a person linked them, the date couldn't end (§7).
 
 ## 9. Measured
 

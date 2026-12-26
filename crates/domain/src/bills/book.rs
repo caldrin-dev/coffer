@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::Date;
 
 use super::names::BillName;
+use super::state::ClosedBy;
 use super::types::{
     BillId, BillItem, BillLink, BillPayment, BillSaid, BillsInput, DueDate, LinkNotCounted, Weight,
     WhyNotCounted,
 };
 use super::{EARLY_DAYS, LATE_DAYS, SAME_AMOUNT_DAYS};
-use crate::ids::{PlannedItemId, TransactionId};
+use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 
 /// How many days `later` is after `on`, negative when it is before.
@@ -41,11 +42,32 @@ pub fn shares(paid_minor: i64, links: &[BillLink]) -> BTreeMap<BillId, i64> {
     shares.collect()
 }
 
-/// How a bill was closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Closed {
-    Paid,
-    Skipped,
+/// How much less than their payments could pay coffer's own links count for, of `links`, all of one
+/// bill that asks for `asks` and each at what its payment can pay of it. Beside what somebody linked,
+/// coffer's count only for what the bill still asks, the largest first. An approximate bill asks for no
+/// amount, so this isn't for one.
+#[must_use]
+pub fn more_than_asked(asks: i64, links: &[BillLink]) -> BTreeMap<TransactionId, i64> {
+    let sum = |links: &[&BillLink]| -> i128 {
+        let links = links.iter();
+        links.map(|link| i128::from(link.amount_minor)).sum()
+    };
+    let (mut coffers, by_hand): (Vec<&BillLink>, Vec<&BillLink>) = links
+        .iter()
+        .partition(|link| link.basis.weight() == Weight::Coffer);
+    let mut left = (i128::from(asks) - sum(&by_hand)).max(0);
+    if by_hand.is_empty() || sum(&coffers) <= left {
+        return BTreeMap::new();
+    }
+    coffers.sort_by_key(|link| (Reverse(link.amount_minor), link.transaction));
+    let less = coffers.into_iter().map(|link| {
+        // What is more than the whole payment leaves nothing of it over.
+        let pays =
+            i64::try_from(left).map_or(link.amount_minor, |left| left.min(link.amount_minor));
+        left -= i128::from(pays);
+        (link.transaction, link.amount_minor - pays)
+    });
+    less.filter(|(_, less)| *less > 0).collect()
 }
 
 /// One bill as the links and answers leave it.
@@ -76,14 +98,21 @@ impl Standing<'_> {
         from.is_some_and(|from| self.due.on >= from) && self.said != Some(BillSaid::StillOwed)
     }
 
-    /// Whether links or an answer closed it (rule 1).
-    pub fn closed(&self) -> Option<Closed> {
+    /// What links or an answer closed it (rule 1). Links come first, whatever was said beside them.
+    pub fn closed(&self) -> Option<ClosedBy> {
         if self.is_paid_by(|_| true) {
-            return Some(Closed::Paid);
+            let is_whole = |link: &BillLink| link.closes;
+            return Some(if self.paid_minor >= self.amount() {
+                ClosedBy::FullPayment
+            } else if self.due.is_approximate || self.links.iter().any(is_whole) {
+                ClosedBy::ApproximatePayment
+            } else {
+                ClosedBy::SaidPaidInFull
+            });
         }
         match self.said? {
-            BillSaid::PaidAnotherWay => Some(Closed::Paid),
-            BillSaid::Skipped => Some(Closed::Skipped),
+            BillSaid::PaidAnotherWay => Some(ClosedBy::SaidPaidAnotherWay),
+            BillSaid::Skipped => Some(ClosedBy::SaidSkipped),
             BillSaid::PaidInFull | BillSaid::StillOwed => None,
         }
     }
@@ -124,6 +153,9 @@ pub(super) struct Paid<'a> {
     /// What it is linked to, and by whose word.
     pub links: Vec<(BillId, Weight)>,
     linked_minor: i128,
+    /// What of that is linked to the bills of each category, history too. What is linked to a date
+    /// that is gone is in none.
+    pub linked_in: BTreeMap<Option<CategoryId>, i128>,
 }
 
 impl Paid<'_> {
@@ -151,8 +183,8 @@ pub(super) struct Book<'a> {
     pub payments: Vec<Paid<'a>>,
     /// The links that count for nothing, the heaviest word first.
     pub not_counted: Vec<LinkNotCounted>,
-    /// Dates that owe nothing any more. What paid one stays linked to it.
-    history: BTreeSet<BillId>,
+    /// Dates that owe nothing any more, with their categories. What paid one stays linked to it.
+    history: BTreeMap<BillId, Option<CategoryId>>,
     /// The heaviest word that refused each payment for an item.
     refused: BTreeMap<(TransactionId, PlannedItemId), Weight>,
     /// The place of each payment in `payments`.
@@ -168,12 +200,20 @@ impl<'a> Book<'a> {
 
     /// Reads each item's dates from the day that `first` gives.
     pub fn since(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
+        let mut book = Self::uncut(input, first);
+        book.count_what_bills_ask();
+        book
+    }
+
+    /// Does so with coffer's own links counted for all that their payments can pay, whatever their
+    /// bills ask beside links by hand.
+    pub fn uncut(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
         let answers: BTreeMap<_, _> = input.answers.iter().map(|a| (a.bill, a.said)).collect();
         let mut book = Self {
             bills: BTreeMap::new(),
             payments: payments(input),
             not_counted: Vec::new(),
-            history: BTreeSet::new(),
+            history: BTreeMap::new(),
             refused: BTreeMap::new(),
             places: BTreeMap::new(),
             by_amount: BTreeMap::new(),
@@ -186,7 +226,7 @@ impl<'a> Book<'a> {
                     on: due.on,
                 };
                 if due.on < first {
-                    book.history.insert(id);
+                    book.history.insert(id, due.category);
                     continue;
                 }
                 let standing = Standing {
@@ -232,6 +272,34 @@ impl<'a> Book<'a> {
         }
     }
 
+    /// Has coffer's own links count for no more than their bills [ask](more_than_asked). The rest of
+    /// their payments is spending, which coffer links to nothing by itself.
+    fn count_what_bills_ask(&mut self) {
+        for bill in self.bills.values_mut() {
+            if bill.paid_minor <= bill.amount() || bill.due.is_approximate {
+                continue;
+            }
+            let less = more_than_asked(bill.due.amount.minor_units, &bill.links);
+            for link in &mut bill.links {
+                let Some(&less) = less.get(&link.transaction) else {
+                    continue;
+                };
+                bill.paid_minor -= i128::from(less);
+                if let Some(&at) = self.places.get(&link.transaction) {
+                    let paid = &mut self.payments[at];
+                    paid.linked_minor -= i128::from(less);
+                    *paid.linked_in.entry(bill.due.category).or_default() -= i128::from(less);
+                }
+                if less == link.amount_minor {
+                    let why = WhyNotCounted::NothingLeft;
+                    self.not_counted.push(LinkNotCounted { link: *link, why });
+                }
+                link.amount_minor -= less;
+            }
+            bill.links.retain(|link| link.amount_minor > 0);
+        }
+    }
+
     /// Why `link` is read as if it weren't there.
     fn why_not(&self, link: &BillLink, at: usize) -> Option<WhyNotCounted> {
         let weight = link.basis.weight();
@@ -258,9 +326,13 @@ impl<'a> Book<'a> {
             return Some(WhyNotCounted::NothingLeft);
         }
         let Some(bill) = self.bills.get_mut(&link.bill) else {
-            let is_history = self.history.contains(&link.bill);
-            return (!is_history).then_some(WhyNotCounted::DateGone);
+            let Some(category) = self.history.get(&link.bill) else {
+                return Some(WhyNotCounted::DateGone);
+            };
+            *paid.linked_in.entry(*category).or_default() += amount;
+            return None;
         };
+        *paid.linked_in.entry(bill.due.category).or_default() += amount;
         if bill.due.amount.currency != paid.payment.amount.currency {
             return Some(WhyNotCounted::OtherCurrency);
         }
@@ -339,6 +411,7 @@ fn payments(input: &BillsInput) -> Vec<Paid<'_>> {
             named: named(payment),
             links: Vec::new(),
             linked_minor: 0,
+            linked_in: BTreeMap::new(),
         })
         .collect();
     payments.sort_by_key(|paid| (paid.payment.posted_on, paid.payment.transaction));

@@ -129,15 +129,15 @@ impl Household {
         self.days[one.on % self.days.len()]
     }
 
-    /// Says that a payment paid the storage instead.
-    async fn pays_storage(&self, by: &Actor, on: &str, paid: TransactionId) -> Said {
+    /// Says that a payment paid the storage with all that is left of it, or with `minor_units`.
+    async fn pays_storage(&self, by: &Actor, mut body: Value, minor_units: Option<i64>) -> Said {
         let ledger = self.rent.world.server.app_state().ledger;
         let filter = BillFilter {
             item: Some(self.storage),
             ..BillFilter::default()
         };
         let list = ledger.list_bills(by, &filter).await?;
-        let mut body = paid_by(on, paid);
+        body["paid_by"][0]["minor_units"] = json!(minor_units);
         body["revision"] = json!(list.plan_items[0].revision);
         ledger.answer_bills(by, self.storage, &input(&body)).await
     }
@@ -194,9 +194,11 @@ impl Household {
             }
             10 => ledger.unsettle_planned_item(by, item, month).await,
             // Of a payment that is shared, it takes what the rent leaves.
-            PAYS_STORAGE | SHARES => {
+            PAYS_STORAGE | SHARES | PAYS_A_PART => {
                 let on = [NOVEMBER, DECEMBER][usize::from(is_december)];
-                self.pays_storage(by, on, payment).await.map(|_| ())
+                let part = (one.kind == PAYS_A_PART).then_some(50);
+                let said = self.pays_storage(by, paid_by(on, payment), part).await;
+                said.map(|_| ())
             }
             FILES | FILES_BACK..=LAST | MARKS | UNMARKS => self.reach(one, by).await,
             DELETES => ledger.delete_planned_item(by, item).await,

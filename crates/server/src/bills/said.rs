@@ -5,15 +5,19 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::audit::AuditChanges;
+use coffer_domain::audit::{AuditChanges, AuditValue};
 use coffer_domain::bills::{BillFact, BillId, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
     BillMarkRecord, BillMarkState, BillNameState, BillPaymentRecord, BillRecords,
-    BillRefusalRecord, RefusedBillName, StoreError, StoreTx, TransactionRecord, WhyJudged,
+    BillRefusalRecord, RefusedBillName, StoreError, StoreTx, TakenByBank, TransactionRecord,
+    WhyJudged,
 };
+use jiff::Timestamp;
 use jiff::civil::Date;
 
+use super::kept::is_still_paid;
 use super::whose::About;
 use crate::ledger::bills::ways::{audit_field, audit_list};
 
@@ -171,7 +175,9 @@ impl SaidOfBills {
 }
 
 impl Carried {
-    /// Gives it to `target`, and records that in `changes`.
+    /// Gives it to `kept`, as it is after the merge, and records that in `changes`. coffer's own links
+    /// of `kept` stay beside a person's as long as those leave something of it, each for what they
+    /// leave: only one to a bill that a person's link pays goes.
     ///
     /// # Errors
     ///
@@ -179,21 +185,23 @@ impl Carried {
     pub(crate) async fn give(
         self,
         tx: &mut StoreTx,
-        target: TransactionId,
+        now: Timestamp,
+        kept: &TransactionRecord,
         mut changes: AuditChanges,
     ) -> Result<AuditChanges, StoreError> {
+        let target = kept.id;
         for (field, text) in self.held.texts() {
             if let Some(text) = text {
                 changes = changes.set(field, text);
             }
         }
-        if !self.held.links.is_empty() {
-            // A person's word stands above coffer's, which is matched again with what is left.
-            for one in tx.bill_payments_of(&[target]).await? {
-                tx.delete_bill_payment(target, one.bill).await?;
-            }
-        }
+        let by_hand = self.held.links.iter();
+        let by_hand = by_hand.map(|one| i128::from(one.amount_minor));
+        let is_taken = by_hand.sum::<i128>() + i128::from(kept.amount_minor) >= 0;
+        // It has none of a person's, or it would hold no other.
+        let coffers = tx.bill_payments_of(&[target]).await?;
         for one in &self.held.links {
+            // One to the same bill takes the place of coffer's, and what a bank took off that stays.
             tx.put_bill_payment(&BillPaymentRecord {
                 transaction: target,
                 ..*one
@@ -201,11 +209,55 @@ impl Carried {
             .await?;
         }
         for (bill, taken) in &self.held.taken {
-            tx.set_taken_by_banks(target, *bill, Some(*taken)).await?;
+            stays_taken(tx, target, *bill, Some(*taken)).await?;
+        }
+        if !self.held.links.is_empty() {
+            for one in coffers {
+                let mut by_hand = self.held.links.iter();
+                let is_hers = by_hand.any(|other| other.bill == one.bill);
+                if !is_hers && (!is_taken || stays_without_a_part(tx, &one).await?) {
+                    continue;
+                }
+                if !is_hers {
+                    tx.delete_bill_payment(target, one.bill).await?;
+                }
+                super::audit(tx, now, "bill.unlink", &one.link()).await?;
+            }
         }
         self.held.refuse(tx, target).await?;
         Ok(changes)
     }
+}
+
+/// Has what banks took off coffer's link to `bill`, which goes with a merge, count for the one that the
+/// transaction kept has to it. Two records of one payment may both be corrected: the more counts.
+async fn stays_taken(
+    tx: &mut StoreTx,
+    kept: TransactionId,
+    bill: BillId,
+    taken: Option<TakenByBank>,
+) -> Result<(), StoreError> {
+    let has = tx.taken_by_banks_of(kept).await?;
+    let has = has.get(&bill).map_or(0, |has| has.minor_units);
+    if taken.is_some_and(|taken| taken.minor_units > has) {
+        tx.set_taken_by_banks(kept, bill, taken).await?;
+    }
+    Ok(())
+}
+
+/// Whether `link`, coffer's own of a payment that people's links take whole, stays: a bank took some of
+/// the payment, and with that the bill is paid still, as when somebody says it of the payment itself
+/// (bill matching design §6).
+async fn stays_without_a_part(
+    tx: &mut StoreTx,
+    link: &BillPaymentRecord,
+) -> Result<bool, StoreError> {
+    let Some(day) = tx.day_of_matching().await? else {
+        return Ok(false);
+    };
+    let month = CalendarMonth::of(day);
+    let month = month.map_err(|_| StoreError::Invalid("today is in no month of a calendar"))?;
+    is_still_paid(tx, link, false, (day, month)).await
 }
 
 /// coffer's own links of a transaction that is merged away.
@@ -253,7 +305,8 @@ impl Matched {
 
     /// Gives them to `kept`, as it is after the merge, if nothing links it yet and nobody said it
     /// isn't their item's, and records that in `changes`. The bills were paid and stay so, however
-    /// `kept` is filed. Only another amount than that of `gone` has them judged again.
+    /// `kept` is filed. Only another amount than that of `gone` has them judged again. One that `kept`
+    /// can't have goes with `gone`, which the audit log says.
     ///
     /// # Errors
     ///
@@ -261,13 +314,19 @@ impl Matched {
     pub(crate) async fn give(
         self,
         tx: &mut StoreTx,
-        kept: &TransactionRecord,
-        gone: &TransactionRecord,
+        now: Timestamp,
+        (kept, gone): (&TransactionRecord, &TransactionRecord),
         changes: AuditChanges,
     ) -> Result<AuditChanges, StoreError> {
-        if self.0.is_empty() || !tx.bill_payments_of(&[kept.id]).await?.is_empty() {
+        if self.0.is_empty() {
             return Ok(changes);
         }
+        // What people linked of it leaves coffer's own the rest, as before the merge.
+        let has = tx.bill_payments_of(&[kept.id]).await?;
+        let is_coffers = |one: &BillPaymentRecord| one.link().basis.weight() == Weight::Coffer;
+        let by_hand = has.iter().map(|one| i128::from(one.amount_minor));
+        let is_taken = by_hand.sum::<i128>() + i128::from(kept.amount_minor) >= 0;
+        let has_coffers = has.iter().any(is_coffers);
         let refused = tx.bill_refusals_of(kept.id).await?;
         let pays = |one: &TransactionRecord| (one.amount_minor, one.currency);
         let mut room = kept.amount_minor.saturating_neg();
@@ -275,11 +334,17 @@ impl Matched {
         for matched in self.0 {
             let one = matched.record;
             let amount_minor = one.amount_minor.min(room);
-            if amount_minor <= 0 || refused.iter().any(|other| other.item == one.bill.item) {
+            let is_there = has.iter().any(|other| other.bill == one.bill);
+            let is_refused = refused.iter().any(|other| other.item == one.bill.item);
+            if is_there {
+                stays_taken(tx, kept.id, one.bill, matched.taken).await?;
+            }
+            if has_coffers || amount_minor <= 0 || is_there || is_refused {
+                super::audit(tx, now, "bill.unlink", &one.link()).await?;
                 continue;
             }
-            room -= amount_minor;
             let is_other = pays(kept) != pays(gone);
+            let was = one.link();
             let one = BillPaymentRecord {
                 transaction: kept.id,
                 amount_minor,
@@ -292,6 +357,12 @@ impl Matched {
                 tx.set_taken_by_banks(kept.id, one.bill, matched.taken)
                     .await?;
             }
+            if is_taken && !stays_without_a_part(tx, &one).await? {
+                tx.delete_bill_payment(kept.id, one.bill).await?;
+                super::audit(tx, now, "bill.unlink", &was).await?;
+                continue;
+            }
+            room -= amount_minor;
             let why = matched.again.max(is_other.then_some(WhyJudged::Itself));
             tx.judge_link_again(&one.link(), why).await?;
             tx.set_name_behind_link(&one.link(), matched.name.as_deref())
@@ -304,7 +375,13 @@ impl Matched {
         if given.is_empty() {
             return Ok(changes);
         }
-        Ok(changes.set("bill_links", links_text(given.iter())))
+        // Beside those a person made, which it was given before.
+        let had = changes.iter().find(|(field, _)| *field == "bill_links");
+        let all = match had.map(|(_, change)| &change.after) {
+            Some(AuditValue::Text(by_hand)) => format!("{by_hand},{}", links_text(given.iter())),
+            _ => links_text(given.iter()),
+        };
+        Ok(changes.set("bill_links", all))
     }
 }
 

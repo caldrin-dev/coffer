@@ -277,7 +277,8 @@ impl Ledger {
         let how = say_how_paid(&mut tx, how, of, &mut ways, speaker, (now, month)).await?;
         let found = (&stored, records);
         let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
-        writer.write_payments(asked, &stored, today).await?;
+        let on = (today, month);
+        writer.write_payments(asked, &stored, on).await?;
         let new = writer.clear_answers(&asked.answers).await?;
         let mut before = None;
         // Which payments may be a bill's own rests on every bill, so they are worked out again. For

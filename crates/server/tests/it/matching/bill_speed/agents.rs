@@ -205,9 +205,47 @@ async fn writes_beside_100_bills() {
         times[5].push(started.elapsed());
         edit.unwrap();
     }
+    // The purchase paid a little of a bill that is paid, another amount of it each time.
+    let mut answers = Vec::new();
+    let of_one = BillFilter {
+        item: Some(plan[2]),
+        ..BillFilter::default()
+    };
+    let answered = format!("/api/v1/plan-items/{}/bills", plan[2]);
+    // Then a cent of what coffer linked to a paid bill of another item, another payment each time:
+    // whether that bill is paid still is asked.
+    let mut linked = world.server.store.bill_records().await.unwrap().payments;
+    linked.retain(|link| link.bill.item == plan[3]);
+    assert!(linked.len() >= TIMES);
+    let mut of_linked = Vec::new();
+    let bought = std::iter::repeat_n(bought.id, TIMES);
+    let bought = bought.enumerate().map(|(at, one)| (one, 1 + at % 2, false));
+    let linked = linked[..TIMES].iter().map(|one| (one.transaction, 1, true));
+    for (payment, minor_units, is_linked) in bought.chain(linked) {
+        let page = world.ledger.list_bills(&world.alice, &of_one).await;
+        let page = page.unwrap();
+        let (item, listed) = (json!(page.plan_items[0]), json!(page.items));
+        let mut listed = listed.as_array().unwrap().iter();
+        let paid = listed.find(|bill| bill["state"] == "paid").unwrap();
+        let part = json!({
+            "due_on": paid["due_on"],
+            "transaction": payment,
+            "minor_units": minor_units,
+        });
+        let says = json!({"revision": item["revision"], "paid_by": [part]});
+        let took = sent(&app, &token, (Method::PUT, &answered), &says).await;
+        let times = if is_linked {
+            &mut of_linked
+        } else {
+            &mut answers
+        };
+        times.push(took);
+    }
+    let (answered, of_linked) = (median(answers), median(of_linked));
     let [filed, costs, named, deleted, hers, her_costs] = times.map(median);
     println!(
-        "an agent files {filed:.2?}, plans {costs:.2?}, names {named:.2?}, deletes {deleted:.2?}; \
+        "an agent files {filed:.2?}, plans {costs:.2?}, names {named:.2?}, deletes {deleted:.2?}, \
+         says what paid a bill {answered:.2?}, that a part of another bill's payment did {of_linked:.2?}; \
          a member writes a note {hers:.2?}, plans {her_costs:.2?}"
     );
 }

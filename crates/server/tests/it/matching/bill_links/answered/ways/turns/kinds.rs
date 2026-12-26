@@ -5,6 +5,8 @@ use super::*;
 
 /// The kind of turn that says what paid a bill was all of it.
 pub(super) const ALL_OF_IT: usize = 3;
+/// The kind that takes back what was said of a bill.
+pub(super) const TAKES_BACK: usize = 7;
 /// The kind that has a rent of every month end after its bill of November.
 pub(super) const ENDS_IN_NOVEMBER: usize = 17;
 /// The kinds that pause the item and take it up again.
@@ -183,9 +185,40 @@ pub(super) fn turns() -> impl Strategy<Value = Vec<Move>> {
         2 => corrected_and_planned(),
         1 => corrected_and_said(),
         1 => marked_and_corrected(),
+        2 => paid_beside_a_word_and_elsewhere(),
+    ];
+    let some = prop_oneof![
+        15 => some,
+        1 => paid_beside_a_word_and_elsewhere(),
     ];
     let turns = (first, proptest::collection::vec(some, 2..16));
     turns.prop_map(|(first, turns)| [first, turns.concat()].concat())
+}
+
+/// The kind that says that 50 of a payment paid the storage, and nothing of the rest.
+pub(super) const PAYS_A_PART: usize = 56;
+
+/// The rent is planned at 800, which 500 and 300 pay, and somebody says that the 100 typed in paid it
+/// too: 200 of the 300 are needed then. That 50 of either paid the storage takes nothing the rent
+/// needs, as long as all of the other is counted. No other turn takes so little of a payment: the
+/// storage gets all that the rent leaves of one, which is more than the rent can do without.
+fn paid_beside_a_word_and_elsewhere() -> impl Strategy<Value = Vec<Move>> {
+    let by_agents = (any::<bool>(), any::<bool>(), any::<bool>());
+    (0..2_usize, by_agents).prop_map(|(payment, by_agents)| {
+        let (links, typed_in) = (0, 2);
+        let turns = [
+            (COSTS_ABOUT_WHAT_IS_PAID, 0, by_agents.0),
+            (links, typed_in, by_agents.1),
+            (PAYS_A_PART, payment, by_agents.2),
+        ];
+        let turns = turns.map(|(kind, payment, by_agent)| Move {
+            kind,
+            payment,
+            on: 0,
+            by_agent,
+        });
+        turns.into()
+    })
 }
 
 /// The day of the turn that plans the rent at about four times what is paid of it.

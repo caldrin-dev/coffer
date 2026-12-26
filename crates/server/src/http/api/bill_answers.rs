@@ -49,7 +49,9 @@ pub struct BillPath {
                    item's bills of other dates too: `detail` names those dates and what to do. \
                    Another answer in its place takes back what it said of payments.\n\n\
                    *What can be said.* `paid_by`: this payment paid that bill, whole or in part. \
-                   It takes the place of coffer's own links of the payment, of a refusal of it and \
+                   A bill that is paid stays paid while its payments come to all of it, this one \
+                   included: coffer's own links then count for what is still needed. Else it takes \
+                   the place of coffer's own links of the payment, and always of a refusal of it and \
                    of `skipped` or `paid_another_way`. `not_paid_by`: this payment isn't the \
                    item's, so its links with the item go and it is never offered for it again; \
                    `may_pay_again` takes that back. `answers`, one for each date: `paid_in_full` \
