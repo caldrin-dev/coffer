@@ -66,6 +66,7 @@ fn refusal(area: Option<WriteArea>) -> &'static str {
         Some(WriteArea::Balances) => "this token isn't allowed to record balances",
         Some(WriteArea::Sync) => "this token isn't allowed to ask for a sync",
         Some(WriteArea::Buyers) => "this token isn't allowed to say who bought",
+        Some(WriteArea::Reports) => "this token isn't allowed to leave reports",
         None => "this token isn't allowed to do this",
     }
 }

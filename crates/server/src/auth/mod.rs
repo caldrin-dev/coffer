@@ -188,12 +188,16 @@ pub(crate) fn denied_message(denied: Denied) -> String {
             "this token isn't allowed to {}",
             needed.map_or("do this", area_words)
         ),
+        DenyReason::AgentRequired => {
+            "only an agent token may do this: a report is an agent's word".to_owned()
+        }
     }
 }
 
 /// What an area opens, as a person says it.
 pub(crate) fn area_words(area: WriteArea) -> &'static str {
     match area {
+        WriteArea::Reports => "leave reports",
         WriteArea::Review => "review transactions",
         WriteArea::Categories => "change categories",
         WriteArea::Plan => "change the plan",

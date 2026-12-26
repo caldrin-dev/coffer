@@ -33,8 +33,8 @@ pub struct AgentView {
     /// The rights it carries, never more than its member's role.
     pub scope: Scope,
     /// What it may change, as far as its scope and access allow: `["everything"]`, or some
-    /// of `review`, `categories`, `plan`, `balances`, `sync` and `buyers`, in that order. `null`
-    /// for a `read` token, which changes nothing.
+    /// of `review`, `categories`, `plan`, `balances`, `sync`, `buyers` and `reports`, in that
+    /// order. `null` for a `read` token, which changes nothing.
     #[schema(required, value_type = Option<Vec<String>>)]
     pub areas: Option<Vec<&'static str>>,
 }

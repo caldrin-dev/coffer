@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use coffer_domain::time::{Clock, IanaZone};
 use coffer_store::{RunsThrough, Store, StoreError, StoreTx};
+use jiff::ZonedDateTime;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
@@ -109,7 +110,19 @@ impl HouseholdTime {
     ///
     /// Backend failures, including a stored name that is not a zone.
     pub async fn today_seen_by(&self, tx: &mut StoreTx) -> Result<Date, StoreError> {
+        Ok(self.now_seen_by(tx).await?.date())
+    }
+
+    /// The instant now, in the household's zone as `tx` sees it: for a writer that needs more of
+    /// it than the day of [`Self::today_seen_by`]. Both are read under the write lock, however
+    /// long `tx` waited for it, so they are of one moment.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, including a stored name that is not a zone.
+    pub async fn now_seen_by(&self, tx: &mut StoreTx) -> Result<ZonedDateTime, StoreError> {
         let chosen = tx.household_zone().await?;
-        Ok(self.today_in(&self.applying(chosen.as_ref())))
+        let zone = self.applying(chosen.as_ref());
+        Ok(self.clock.now().to_zoned_datetime(zone))
     }
 }

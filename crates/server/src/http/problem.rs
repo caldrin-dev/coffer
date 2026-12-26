@@ -392,6 +392,7 @@ impl From<Denied> for Problem {
         match denied.reason {
             DenyReason::AccountHidden => Self::not_found(),
             DenyReason::SessionRequired
+            | DenyReason::AgentRequired
             | DenyReason::ScopeAboveRole
             | DenyReason::AccountLevel { .. }
             | DenyReason::SomeAccount { .. }

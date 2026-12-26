@@ -134,6 +134,8 @@ const TABLE: &[(&str, Counted)] = {
         ("fx.manual_rate.remove", One(Other)),
         ("household.settings", One(Other)),
         ("sync.request", One(Other)),
+        // What an agent says it did, and not something it changed.
+        ("agent_report.create", Not),
     ]
 };
 
