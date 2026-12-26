@@ -120,8 +120,12 @@ impl Store {
         limit: u32,
     ) -> Result<Page<AgentReportRecord>, StoreError> {
         let after = after.map(|id| id.to_string());
+        let all = crate::agent_words::Narrow {
+            push: |_: &mut sqlx::QueryBuilder<sqlx::Sqlite>| {},
+            leaves_few: false,
+        };
         REPORTS
-            .page::<AgentReportId>(&self.pool, agent, |_| {}, after, limit)
+            .page::<AgentReportId>(&self.pool, agent, all, after, limit)
             .await
     }
 }

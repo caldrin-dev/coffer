@@ -11,13 +11,17 @@ use super::document_json;
 const COMPONENTS: &str = "#/components/schemas/";
 
 /// The operations that take `null` and say nothing of it, and why.
-const SAY_NOTHING: [(&str, &str); 10] = [
+const SAY_NOTHING: [(&str, &str); 11] = [
     (
         "createAccount",
         "a create: null is the same as leaving it out",
     ),
     (
         "createAccountForProviderAccount",
+        "a create: null is the same as leaving it out",
+    ),
+    (
+        "createAgentQuestion",
         "a create: null is the same as leaving it out",
     ),
     (

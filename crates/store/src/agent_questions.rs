@@ -8,7 +8,7 @@ use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
-use crate::agent_words::AgentWords;
+use crate::agent_words::{AgentWords, Narrow};
 use crate::convert::{parsed, parsed_opt, text, time, time_opt};
 use crate::{Page, Store, StoreError, StoreTx};
 
@@ -113,6 +113,19 @@ fn push_state(query: &mut QueryBuilder<Sqlite>, state: QuestionState, today: Dat
         .push(" AND chosen.question_id IS NULL AND agent_questions.last_day ")
         .push(days)
         .push_bind(today.to_string());
+}
+
+/// Leaves those in the state given on its day, or all without one. Few are ever open, among all
+/// those there were.
+fn narrowed(state: Option<(QuestionState, Date)>) -> Narrow<impl Fn(&mut QueryBuilder<Sqlite>)> {
+    Narrow {
+        push: move |query: &mut QueryBuilder<Sqlite>| {
+            if let Some((state, today)) = state {
+                push_state(query, state, today);
+            }
+        },
+        leaves_few: matches!(state, Some((QuestionState::Open, _))),
+    }
 }
 
 impl StoreTx {
@@ -244,13 +257,28 @@ impl Store {
         limit: u32,
     ) -> Result<Page<AgentQuestionRecord>, StoreError> {
         let after = after.map(|id| id.to_string());
-        let narrow = |query: &mut QueryBuilder<Sqlite>| {
-            if let Some((state, today)) = state {
-                push_state(query, state, today);
-            }
-        };
         QUESTIONS
-            .page::<AgentQuestionId>(&self.pool, agent, narrow, after, limit)
+            .page::<AgentQuestionId>(&self.pool, agent, narrowed(state), after, limit)
             .await
+    }
+
+    /// How `SQLite` reads such a page, step by step.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    #[cfg(any(test, feature = "testkit"))]
+    pub async fn explain_agent_questions_for_tests(
+        &self,
+        agent: Option<AgentTokenId>,
+        state: Option<(QuestionState, Date)>,
+        after: Option<AgentQuestionId>,
+    ) -> Result<Vec<String>, StoreError> {
+        let after = after.map(|id| id.to_string());
+        let start = "EXPLAIN QUERY PLAN ";
+        let mut query = QUESTIONS.page_query(start, agent, &narrowed(state), after, 51);
+        let rows = query.build().fetch_all(&self.pool).await;
+        let rows = rows.map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| text(row, "detail")).collect()
     }
 }

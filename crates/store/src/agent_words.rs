@@ -21,8 +21,18 @@ pub(crate) struct AgentWords<T> {
     pub(crate) read: fn(&SqliteRow) -> Result<T, StoreError>,
 }
 
+/// Which rows a listing leaves.
+pub(crate) struct Narrow<F> {
+    /// Adds `AND …`.
+    pub(crate) push: F,
+    /// Whether it leaves few of many and has an index for them. They are then found by that index
+    /// and sorted. Otherwise the rows are walked from the newest until the page is full, which for
+    /// a few old ones would read them all.
+    pub(crate) leaves_few: bool,
+}
+
 impl<T> AgentWords<T> {
-    /// The rows of `agent`, or everyone's for `None`, that `narrow` leaves (it adds `AND …`),
+    /// The rows of `agent`, or everyone's for `None`, that `narrow` leaves,
     /// newest first by id, those before `after`: an id that is only compared, so one of no row, or
     /// of another agent's, answers alike.
     ///
@@ -35,27 +45,15 @@ impl<T> AgentWords<T> {
         &self,
         pool: &SqlitePool,
         agent: Option<AgentTokenId>,
-        narrow: impl Fn(&mut QueryBuilder<Sqlite>),
+        narrow: Narrow<impl Fn(&mut QueryBuilder<Sqlite>)>,
         after: Option<String>,
         limit: u32,
     ) -> Result<Page<T>, StoreError> {
         let limit = PageRequest { after: None, limit }.effective_limit();
         let mut before = after;
         loop {
-            let mut query = QueryBuilder::<Sqlite>::new(self.select);
-            query.push(" WHERE 1 = 1");
-            if let Some(agent) = agent {
-                self.push_column(&mut query, " AND ", "agent_id = ");
-                query.push_bind(agent.to_string());
-            }
-            narrow(&mut query);
-            if let Some(before) = before.take() {
-                self.push_column(&mut query, " AND ", "id < ");
-                query.push_bind(before);
-            }
-            self.push_column(&mut query, " ORDER BY ", "id DESC LIMIT ");
             // One extra row tells whether another page exists.
-            query.push_bind(i64::from(limit) + 1);
+            let mut query = self.page_query("", agent, &narrow, before.take(), limit + 1);
             let rows = query.build().fetch_all(pool).await;
             let mut rows = rows.map_err(StoreError::from_sqlx)?;
 
@@ -81,6 +79,35 @@ impl<T> AgentWords<T> {
                 return Ok(Page { items, next });
             }
         }
+    }
+
+    /// What [`Self::page`] asks for at most `rows` rows, after `start`.
+    pub(crate) fn page_query(
+        &self,
+        start: &str,
+        agent: Option<AgentTokenId>,
+        narrow: &Narrow<impl Fn(&mut QueryBuilder<Sqlite>)>,
+        before: Option<String>,
+        rows: u32,
+    ) -> QueryBuilder<Sqlite> {
+        // SQLite takes no index for a column behind a `+`, so it has to take that of `narrow`.
+        let id = if narrow.leaves_few { "+" } else { "" };
+        let mut query = QueryBuilder::<Sqlite>::new(start);
+        query.push(self.select).push(" WHERE 1 = 1");
+        if let Some(agent) = agent {
+            self.push_column(&mut query, " AND ", "agent_id = ");
+            query.push_bind(agent.to_string());
+        }
+        (narrow.push)(&mut query);
+        if let Some(before) = before {
+            query.push(" AND ");
+            self.push_column(&mut query, id, "id < ");
+            query.push_bind(before);
+        }
+        query.push(" ORDER BY ");
+        self.push_column(&mut query, id, "id DESC LIMIT ");
+        query.push_bind(rows);
+        query
     }
 
     /// Pushes `before`, then the table's own column and what follows it in `column`.

@@ -1,10 +1,16 @@
 //! `/api/v1/agent-questions`: who asks, who answers, who reads whose, how many, and until when.
+//!
+//! The walks of `areas` try `answerAgentQuestion` with the widest tokens and once as a person.
+//! What they can't, being made of one call each, is here: the other scopes, that a missing question
+//! is refused alike, a second answer, and what the agent reads of it. A dropped hold's question is
+//! in `matching/pending.rs`, where a sync drops it.
 
 use coffer_domain::agent_questions::QuestionSubject;
 use coffer_domain::ids::{AgentQuestionId, MemberId};
 use coffer_domain::policy::{TokenAreas, WriteArea};
 use coffer_server::auth::{Check, NewToken};
 use coffer_server::testkit::phone::app_token;
+use coffer_server::testkit::{capture_logs, captured_log_text, log_marker};
 
 use super::state::{Asked, ask, state_of, world_with_passkey};
 use super::*;
@@ -407,8 +413,6 @@ async fn a_subject_hidden_or_missing_answers_the_same_and_one_deleted_is_null() 
     let kept = world.transaction(account, 3, "Bakery").await;
     let secret = world.transaction(hidden, 3, "Bakery").await;
     let (merged, _) = world.imported(bank, account, "Bakery").await;
-    // Deleted by the store's one delete below, which the purge of a hold ends in too.
-    let hold = world.transaction(account, 4, "Hold").await;
     let category = world.expense_category().await;
     let item = world
         .planned_item("Trip", Some(hidden), category, 500)
@@ -454,10 +458,6 @@ async fn a_subject_hidden_or_missing_answers_the_same_and_one_deleted_is_null() 
             json!({"kind": "transaction", "id": merged}),
             transaction(merged),
         ),
-        (
-            json!({"kind": "transaction", "id": hold}),
-            transaction(hold),
-        ),
         (json!({"kind": "plan_item", "id": item}), plan_item(item)),
     ] {
         let made = sends(&world, &weekly, &body).await;
@@ -471,15 +471,65 @@ async fn a_subject_hidden_or_missing_answers_the_same_and_one_deleted_is_null() 
         .delete_planned_item(&world.alice, item)
         .await
         .unwrap();
-    let mut tx = world.server.store.begin().await.unwrap();
-    tx.delete_transaction(hold).await.unwrap();
-    tx.commit().await.unwrap();
     let left = listed(&world, &weekly, "?state=open").await;
-    assert_eq!(
-        field(&left, "about"),
-        [json!(null), json!(null), json!(null)]
-    );
-    assert_eq!(field(&left, "question"), ["This?", "This?", "This?"]);
+    assert_eq!(field(&left, "about"), [json!(null), json!(null)]);
+    assert_eq!(field(&left, "question"), ["This?", "This?"]);
+}
+
+/// A question whose stored words can't be shown any more is the server's fault, said without them.
+#[tokio::test]
+async fn answering_a_question_that_cant_be_read_writes_nothing_and_repeats_no_word() {
+    capture_logs();
+    let (world, mut auth) = world_with_passkey().await;
+    let phone = app_token(&world.server, &mut auth, "alice").await;
+    let (_, weekly) = asker(&world, "Weekly").await;
+    let readable = asks(&world, &weekly, &question("One purchase?", TODAY)).await;
+    let entries = world.audit_count().await;
+    // The words are put together by the database, so that no logged statement holds them.
+    for (case, plant) in [
+        (
+            "a reordered question",
+            "INSERT INTO agent_questions (id, agent_id, question, answers_json, if_unanswered, \
+             last_day, created_at) SELECT ?, agent_id, 'Quo' || 'kka' || char(8238), \
+             answers_json, if_unanswered, last_day, created_at FROM agent_questions LIMIT 1",
+        ),
+        (
+            "the same answers",
+            "INSERT INTO agent_questions (id, agent_id, question, answers_json, if_unanswered, \
+             last_day, created_at) SELECT ?, agent_id, question, \
+             json_array('Quo' || 'kka', 'quo' || 'kka'), if_unanswered, last_day, created_at \
+             FROM agent_questions LIMIT 1",
+        ),
+        (
+            "an answer that is no text",
+            "INSERT INTO agent_questions (id, agent_id, question, answers_json, if_unanswered, \
+             last_day, created_at) SELECT ?, agent_id, question, \
+             json_array(json_object('Quo' || 'kka', 1), 'No'), if_unanswered, last_day, \
+             created_at FROM agent_questions LIMIT 1",
+        ),
+    ] {
+        let id = AgentQuestionId::new().to_string();
+        let store = &world.server.store;
+        let planted = store.execute_unchecked_for_tests(plant, &id).await;
+        assert_eq!(planted.unwrap(), 1, "{case}");
+        let before = state_of(&world, &phone).await;
+        let marker = log_marker();
+
+        let failed = answers(&world, &phone, &id, 0).await;
+
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR, "{case}");
+        assert_eq!(failed.json()["code"], "internal", "{case}");
+        assert!(!failed.body.contains("uokka"), "{case}: answered");
+        let log = captured_log_text();
+        let (_, log) = log.split_once(&marker).unwrap();
+        assert!(log.contains("request failed"), "{case}: not logged");
+        assert!(!log.contains("uokka"), "{case}: logged");
+        assert_eq!(state_of(&world, &phone).await, before, "{case}");
+    }
+    assert_eq!(world.audit_count().await, entries);
+    // The others are still there to answer.
+    let answered = answers(&world, &phone, &readable, 0).await;
+    assert_eq!(answered.status, StatusCode::OK);
 }
 
 #[tokio::test]

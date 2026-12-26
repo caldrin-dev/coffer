@@ -155,6 +155,50 @@ async fn a_question_that_cant_be_read_hides_no_other() {
     }
 }
 
+/// The app asks for the open ones at each opening, and questions are never deleted. The open ones
+/// here are the oldest, so a walk from the newest would read every question there is.
+#[tokio::test]
+async fn the_open_ones_are_found_without_reading_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffer.db");
+    let store = Store::open(&path).await.unwrap();
+    let pool = pool_at(&path).await;
+    let (_, token) = ada_and_token(&pool).await;
+    sqlx::query(
+        "WITH RECURSIVE n (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 20000) \
+         INSERT INTO agent_questions (id, agent_id, question, answers_json, if_unanswered, \
+         last_day, created_at) \
+         SELECT printf('01900000-0000-7000-8000-%012x', n), ?, 'open?', '[\"Yes\", \"No\"]', \
+         'Nothing', iif(n <= 3, '2026-10-07', '2026-10-06'), 0 FROM n",
+    )
+    .bind(token.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let open = Some((QuestionState::Open, date(2026, 10, 7)));
+    let newest = "01900000-0000-7000-8000-000000004e20".parse().unwrap();
+    for (agent, by_day) in [
+        (None, "agent_questions_last_day (last_day>?)"),
+        (
+            Some(token),
+            "agent_questions_open (agent_id=? AND last_day>?)",
+        ),
+    ] {
+        for after in [None, Some(newest)] {
+            let plan = store.explain_agent_questions_for_tests(agent, open, after);
+            let plan = plan.await.unwrap();
+            let search = format!("SEARCH agent_questions USING INDEX {by_day}");
+            let own = agent.is_some();
+            assert!(plan.contains(&search), "own {own}: {plan:#?}");
+            assert!(!plan.iter().any(|step| step.starts_with("SCAN")), "{own}");
+            let page = store.list_agent_questions(agent, open, after, 50).await;
+            assert_eq!(page.unwrap().items.len(), 3, "own {own}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_database_keeps_a_question_and_its_first_answer() {
     let dir = tempfile::tempdir().unwrap();

@@ -38,8 +38,9 @@ async fn since(
 }
 
 /// The operations whose call in the walk doesn't count one change, each with how many, and why.
-const NOT_ONE: [(&str, u64, &str); 6] = [
+const NOT_ONE: [(&str, u64, &str); 7] = [
     ("whatIfForecast", 0, "it stores nothing"),
+    ("answerAgentQuestion", 0, "only a person answers, no agent"),
     (
         "createAgentQuestion",
         0,
@@ -74,13 +75,13 @@ async fn a_call_that_changes_one_thing_counts_one() {
     for row in rows {
         let Write {
             operation,
+            needs,
             method,
             uri,
             body,
-            ..
         } = row;
         let before = counts(&world, &full).await;
-        let by = if operation == "endAppSession" {
+        let by = if operation == "endAppSession" || needs == Needs::Person {
             &phone
         } else {
             by_agent
