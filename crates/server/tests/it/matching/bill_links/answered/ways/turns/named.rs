@@ -2,6 +2,52 @@
 
 use super::*;
 
+/// Turns that once repriced a bill that was paid. Alice says that the 100 of 16 November paid the bill
+/// of the 12th and are what the rent costs now, and moves the household to where it is still the
+/// 15th. Until their day comes again the 100 pay nothing. That undoes nothing: whatever is planned
+/// meanwhile, and whatever a bank corrects beside it, the bill costs the 100 that it was paid at.
+#[tokio::test]
+async fn a_paid_bill_keeps_its_amount_until_the_day_of_its_payment_comes_again() {
+    let home = Household::new(true).await;
+    let turn = |kind, payment, on| Move {
+        kind,
+        payment,
+        on,
+        by_agent: false,
+    };
+    let (plans_1_200, less) = (13, 1);
+    // What the bill costs, what is paid of it and what is left after each turn.
+    let turns = [
+        ("costs now", turn(COSTS_NOW, 2, 1), ["paid"], [100, 100, 0]),
+        ("west", turn(MOVES_WEST, 0, 0), ["open"], [100, 0, 100]),
+        ("800", turn(COSTS_900, 0, 0), ["open"], [100, 0, 100]),
+        (
+            "the bank",
+            turn(bank::CORRECTS, 0, less),
+            ["open"],
+            [100, 0, 100],
+        ),
+        ("1,200", turn(plans_1_200, 0, 0), ["open"], [100, 0, 100]),
+        ("east", turn(MOVES_EAST, 0, 0), ["paid"], [100, 100, 0]),
+    ];
+    for (name, one, [state], [amount, paid, left]) in turns {
+        let second = jiff::SignedDuration::from_secs(1);
+        home.rent.world.server.clock.advance(second);
+        if one.is_a_banks() {
+            home.banks_turn(&one).await;
+        } else {
+            home.turn(&one, &home.rent.world.alice).await.unwrap();
+        }
+
+        let shown = home.rent.shown().await;
+        let mut bills = shown["bills"].as_array().unwrap().iter();
+        let bill = bills.find(|bill| bill["due_on"] == "2026-11-12").unwrap();
+        let stands = ["amount", "paid", "left"].map(|of| &bill[of]["minor_units"]);
+        assert_eq!(json!(stands), json!([amount, paid, left]), "{name}");
+        assert_eq!(bill["state"], state, "{name}");
+    }
+}
+
 /// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and
 /// Alice says that what paid it was all of it, that it is still owed, and at once that the payment
 /// may pay again and was all of it.

@@ -26,8 +26,8 @@ use crate::ledger::{LedgerError, PartedBill};
 pub(super) type LinkKey = (TransactionId, BillId);
 
 /// Which bills of an item its payments or somebody's word closed. That a payment may be a duplicate,
-/// is a transfer or is on an account left out for now takes nothing off what it paid: its link
-/// counts again once that is over.
+/// is a transfer, is on an account left out or is of a day to come takes nothing off what it paid: its
+/// link counts again once that is over.
 pub(super) struct Standing {
     /// Each bill that has a date, as its payments and somebody's word left it.
     bills: BTreeMap<Date, Bill>,
@@ -96,6 +96,8 @@ impl Standing {
             if is_marked && !refused.contains(&payment) {
                 waiting.insert(payment);
             }
+            // Nor does another zone, where its day is to come again, take anything off what it paid.
+            row.posted_on = row.posted_on.min(day);
             if let Some(was_minor) = were.get(&payment) {
                 row.amount.minor_units = *was_minor;
             }
