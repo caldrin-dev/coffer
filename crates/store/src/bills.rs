@@ -30,6 +30,7 @@ pub(crate) mod settled;
 mod ways;
 pub(crate) mod whole;
 
+pub use corrected::{CorrectedPayment, TakenByBank};
 pub use first::AwaitsFirstMatching;
 pub use left_out::LinkLeftOut;
 pub use matching::{

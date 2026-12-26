@@ -637,9 +637,8 @@ impl StoreTx {
         &mut self,
     ) -> Result<BTreeMap<(TransactionId, BillId), WhyJudged>, StoreError> {
         let rows = sqlx::query(
-            "SELECT transaction_id AS id, item_id, due_on, iif(withdrawn = 1, 3, judge_again) \
-             AS judge_again FROM bill_payments \
-             WHERE (judge_again > 0 OR withdrawn = 1) AND basis IN ('name', 'exact')",
+            "SELECT transaction_id AS id, item_id, due_on, judge_again FROM bill_payments \
+             WHERE judge_again > 0",
         )
         .fetch_all(&mut *self.tx)
         .await

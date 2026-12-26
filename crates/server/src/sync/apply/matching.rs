@@ -217,7 +217,8 @@ impl Apply<'_> {
             self.touched.insert(transaction);
             let current = self.tx.get_transaction(transaction).await?;
             if self.owns_imported_fields(&current.sources).await? {
-                self.update_imported_fields(&current, &record.fields)
+                let shows = super::Shows::updated(&current, &known);
+                self.update_imported_fields(&current, &record.fields, shows)
                     .await?;
                 if current.amount_minor != record.fields.amount_minor {
                     let by = incoming(&record, None);

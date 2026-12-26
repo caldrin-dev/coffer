@@ -25,7 +25,7 @@ pub(crate) struct SaidOfBills {
     /// The refusals that "still owed" made, by item: the date of the bill it was said of.
     owed: BTreeMap<PlannedItemId, Date>,
     /// What banks took off the links since their bills were paid.
-    taken: BTreeMap<BillId, i64>,
+    taken: BTreeMap<BillId, coffer_store::TakenByBank>,
 }
 
 /// What a transaction can hold of what was said of the one merged into it.
@@ -201,7 +201,7 @@ impl Carried {
             .await?;
         }
         for (bill, taken) in &self.held.taken {
-            tx.set_taken_by_banks(target, *bill, *taken).await?;
+            tx.set_taken_by_banks(target, *bill, Some(*taken)).await?;
         }
         self.held.refuse(tx, target).await?;
         Ok(changes)
@@ -220,7 +220,7 @@ struct MatchedLink {
     /// Whether its payment counted for nothing.
     is_left_out: bool,
     /// What banks took off it since its bill was paid.
-    taken: i64,
+    taken: Option<coffer_store::TakenByBank>,
 }
 
 impl Matched {
@@ -241,7 +241,7 @@ impl Matched {
         let mut matched = Vec::new();
         for record in links {
             matched.push(MatchedLink {
-                taken: taken.get(&record.bill).copied().unwrap_or(0),
+                taken: taken.get(&record.bill).copied(),
                 again: changed.get(&(transaction, record.bill)).copied(),
                 name: tx.name_behind_link(&record.link()).await?,
                 is_left_out: tx.is_link_left_out(&record.link()).await?,

@@ -478,6 +478,7 @@ impl StoreTx {
         replacement: Option<SourceRecordId>,
     ) -> Result<(), StoreError> {
         self.hand_orders_over(id, replacement).await?;
+        self.hand_correction_over(id, replacement).await?;
         self.leave_behind(id).await?;
         let result = sqlx::query("DELETE FROM transaction_sources WHERE id = ?")
             .bind(id.to_string())

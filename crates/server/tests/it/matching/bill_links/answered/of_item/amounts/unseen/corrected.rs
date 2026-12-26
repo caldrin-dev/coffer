@@ -7,6 +7,8 @@ use coffer_server::sync::apply::NormalizedTransaction;
 use super::super::super::super::reached::{Bank, fetches, record};
 use super::*;
 
+mod apart;
+
 const PAID: &str = "paid-1";
 
 fn on() -> Date {

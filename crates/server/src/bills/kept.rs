@@ -406,7 +406,7 @@ impl PlanBefore {
             }
             let bill = BillId { item, on: to };
             // It wasn't paid at what is planned now.
-            tx.set_taken_by_banks(link.transaction, bill, 0).await?;
+            tx.set_taken_by_banks(link.transaction, bill, None).await?;
             if is_coffers(&link) {
                 tx.judge_link_again(&BillLink { bill, ..link }, Some(WhyJudged::Plan))
                     .await?;
@@ -540,7 +540,7 @@ pub(super) async fn reprice_open_bills(
         tx.delete_bill_amount(*bill).await?;
         let links = bills.records.payments.iter().map(BillPaymentRecord::link);
         for link in links.filter(|link| link.bill == *bill) {
-            tx.set_taken_by_banks(link.transaction, *bill, 0).await?;
+            tx.set_taken_by_banks(link.transaction, *bill, None).await?;
             // One that is about to go is judged already, for a reason of its own.
             if is_coffers(&link) && !fallen.contains(&(link.transaction, link.bill)) {
                 tx.judge_link_again(&link, Some(WhyJudged::Plan)).await?;

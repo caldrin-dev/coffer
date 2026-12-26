@@ -354,12 +354,15 @@ async fn a_banks_correction_does_this_to_a_link() {
 
         assert_eq!(report(corrected).await, paid);
 
+        // The bank says it of the same payment, whose link stays where a merge has it judged again.
+        let left = left.or(Some((1_440, "exact")));
         let left = left.map(|(minor, basis)| (paid, minor, basis));
         assert_eq!(world.links().await, Vec::from_iter(left), "{case}");
     }
 }
 
-/// The same after an import adds the corrected line and a person merges the two.
+/// What a merge does after an import adds the corrected line. The purchase shows another record, so
+/// a link by the amount is judged again.
 #[tokio::test]
 async fn a_statements_correction_does_the_same_once_it_is_merged() {
     for (case, by, corrected, left) in CORRECTIONS {

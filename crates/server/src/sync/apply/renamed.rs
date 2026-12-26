@@ -348,7 +348,8 @@ impl Apply<'_> {
                 .collect();
             let live = self.live_sources(&left).await?;
             if let Some(says) = latest_of_owner(&live) {
-                self.update_imported_fields(&current, &says.fields).await?;
+                self.update_imported_fields(&current, &says.fields, super::Shows::Another)
+                    .await?;
             }
         }
         Ok(())
