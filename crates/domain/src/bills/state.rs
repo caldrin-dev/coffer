@@ -215,6 +215,15 @@ impl Bills {
         }
     }
 
+    /// The same bills, which say themselves what covers took of them.
+    #[cfg(test)]
+    pub(crate) fn lending_by_date(self) -> Self {
+        Self {
+            lends_by_date: true,
+            ..self
+        }
+    }
+
     /// Reads the links as they are. It makes none: [`judge_payments`](super::judge_payments)
     /// does.
     #[must_use]

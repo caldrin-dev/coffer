@@ -22,6 +22,7 @@ use crate::plan::{CalendarMonth, CoverSource, PlanTier, SettlementKind, Threshol
 mod in_part;
 mod in_part_properties;
 mod kept;
+mod lent;
 
 thread_local! {
     static BY_HAND: RefCell<Option<Bills>> = const { RefCell::new(None) };
@@ -30,6 +31,24 @@ thread_local! {
 /// The bills a test made by hand, or else `todays`.
 pub(in crate::forecast) fn instead_of(todays: Bills) -> Bills {
     BY_HAND.with_borrow(Clone::clone).unwrap_or(todays)
+}
+
+/// `bills` as today's rules hand them over, whose covers are an item's as a whole.
+fn by_item(bills: Vec<Bill>) -> Bills {
+    Bills::by_todays_rules(bills, TakenFromBudgets::default())
+}
+
+/// `bills` as the stored ones are, which say what covers took of each.
+fn by_date(bills: Vec<Bill>) -> Bills {
+    by_item(bills).lending_by_date()
+}
+
+/// What `read` says while the bills are `bills`.
+fn reading<T>(bills: Bills, read: impl FnOnce() -> T) -> T {
+    BY_HAND.set(Some(bills));
+    let answer = read();
+    BY_HAND.set(None);
+    answer
 }
 
 /// Everything the readers say of one household.
@@ -45,8 +64,15 @@ struct Answers {
 
 impl Answers {
     fn of(input: &ForecastInput, bills: Vec<Bill>) -> Self {
-        let bills = Bills::by_todays_rules(bills, TakenFromBudgets::default());
-        BY_HAND.set(Some(bills));
+        reading(by_item(bills), || Self::read(input))
+    }
+
+    /// [`Self::of`], with bills that say what covers took of each.
+    fn by_date(input: &ForecastInput, bills: Vec<Bill>) -> Self {
+        reading(by_date(bills), || Self::read(input))
+    }
+
+    fn read(input: &ForecastInput) -> Self {
         let free_money = compute_free_money(input).unwrap();
         let buckets = compute_buckets(&BucketsInput {
             forecast: input.clone(),
@@ -66,16 +92,14 @@ impl Answers {
             possible_duplicates: 0,
         })
         .unwrap();
-        let answers = Self {
+        Self {
             forecast: compute_forecast(input).unwrap(),
             projection: compute_cash_projection(input).unwrap(),
             coming: compute_coming(input, coming_through(input.as_of)).unwrap(),
             free_money,
             buckets,
             look,
-        };
-        BY_HAND.set(None);
-        answers
+        }
     }
 
     /// What the item `name` still needs in its forecast line.

@@ -31,7 +31,7 @@ fn amounts(line: &ItemLine) -> [i64; 5] {
     parts.map(|money| money.minor_units)
 }
 
-fn line_of(answers: &Answers, name: &str) -> [i64; 5] {
+pub(super) fn line_of(answers: &Answers, name: &str) -> [i64; 5] {
     amounts(super::line(&answers.forecast, name))
 }
 
@@ -51,7 +51,12 @@ fn as_of(on: Date, input: ForecastInput) -> ForecastInput {
 }
 
 /// `amount` that `from` lent to `to` this month.
-fn cover(input: &ForecastInput, from: &ItemInput, to: &ItemInput, amount: Money) -> CoverInput {
+pub(super) fn cover(
+    input: &ForecastInput,
+    from: &ItemInput,
+    to: &ItemInput,
+    amount: Money,
+) -> CoverInput {
     CoverInput {
         id: CoverId::new(),
         month: CalendarMonth::of(input.as_of).unwrap(),
