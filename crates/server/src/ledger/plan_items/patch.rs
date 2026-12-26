@@ -58,6 +58,8 @@ pub(in crate::ledger) struct CheckedPatch {
     spending: Option<PlanSpending>,
     tier: Option<PlanTier>,
     effective_from: EffectiveFrom,
+    /// Whether its schedule only says when the item ended, or that it goes on.
+    pub(super) is_an_end: bool,
 }
 
 /// What a patch comes to: the item's own changes, the new version of its values and its new
@@ -111,7 +113,17 @@ impl CheckedPatch {
             spending: patch.spending,
             tier: patch.tier,
             effective_from: patch.effective_from.unwrap_or_default(),
+            is_an_end: false,
         })
+    }
+
+    /// The same, of an item said to have ended or to go on: a word on the bills from that day on and
+    /// on none before.
+    pub(in crate::ledger) fn of_an_end(self) -> Self {
+        Self {
+            is_an_end: true,
+            ..self
+        }
     }
 
     /// Checks what this patch changes against the item it would leave, `today` being the

@@ -45,6 +45,7 @@ pub(in crate::ledger) async fn change_in(
 ) -> Result<Changed, LedgerError> {
     let this_month = CalendarMonth::of(today).map_err(invalid_month)?;
     let current = tx.get_planned_item(id, this_month).await?;
+    let is_an_end = patch.is_an_end;
     let Planned {
         changes,
         versions,
@@ -95,7 +96,9 @@ pub(in crate::ledger) async fn change_in(
             (cost(new) != cost(&current.values_in(*month))).then_some(*month)
         };
         let since = versions.iter().filter_map(says_cost);
-        let since = since.chain(schedule.as_ref().map(|new| new.asked)).min();
+        // That the item ended or goes on is held against what is written with the bills it is about.
+        let days = schedule.as_ref().filter(|_| !is_an_end);
+        let since = since.chain(days.map(|new| new.asked)).min();
         // A one-off has one bill, whatever month it was in.
         let is_one_off = current.schedule.item_type() == PlanItemType::OneOff;
         let is_every = changes.schedule.is_some() || (is_one_off && since.is_some());

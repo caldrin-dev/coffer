@@ -155,13 +155,13 @@ impl Side {
         Days::of(&self.plan.household, item)
     }
 
-    /// The bill that has now the `place` that of `was` had in its month, by its day. A one-off that is
-    /// put off to another month after this one isn't owed as it was.
+    /// The bill that has now the `place` that of `was` had in its month, by its day. A one-off due by
+    /// the end of this month that is put off to a later one isn't owed as it was.
     fn same(&self, was: BillId, place: i64) -> Option<BillId> {
         let mut days = self.days(was.item).beside(was.on);
         let on = days.nth(usize::try_from(place).ok()?)?;
-        let month = on.first_of_month();
-        let is_put_off = month > self.day.first_of_month() && month != was.on.first_of_month();
+        let is_later = |day: Date| day.first_of_month() > self.day.first_of_month();
+        let is_put_off = is_later(on) && !is_later(was.on);
         (!is_put_off).then_some(BillId { on, ..was })
     }
 
@@ -226,7 +226,8 @@ impl Side {
         answers.chain(links).chain(of_item).collect()
     }
 
-    /// Whether somebody refused a payment that was linked to the bill of `entry` `before`.
+    /// Whether this write refused a payment that was linked to the bill of `entry` `before`. A link of
+    /// a paused item stays beside an earlier refusal, as nothing judges it.
     fn refuses_a_link(&self, before: &Self, entry: &LoweredBill) -> bool {
         let item = entry.bill.item;
         let Some((was, is)) = before.item(item).zip(self.item(item)) else {
@@ -235,7 +236,8 @@ impl Side {
         let links = was.records.payments.iter();
         let mut links = links.filter(|one| before.days(item).is_of(entry, one.bill.on));
         links.any(|link| {
-            let mut refused = is.records.refusals.iter();
+            let refused = is.records.refusals.iter();
+            let mut refused = refused.filter(|one| !was.records.refusals.contains(one));
             refused.any(|one| one.transaction == link.transaction)
         })
     }

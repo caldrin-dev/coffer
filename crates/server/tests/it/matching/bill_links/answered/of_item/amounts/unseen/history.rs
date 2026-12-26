@@ -134,6 +134,75 @@ async fn a_members_word_ends_an_entry_for_good() {
     }
 }
 
+/// Alice skipped November, of which 500 were paid. The agent pauses the rent, so that nothing judges
+/// its links, and says that the 500 paid something else. What Alice says of December since is no word
+/// on that.
+#[tokio::test]
+async fn an_agents_refusal_stays_listed_whatever_a_member_says_of_another_bill() {
+    let rent = rent().await;
+    rent.confirm_name().await;
+    let part = rent.pay("2026-11-06", 500).await;
+    let ledger = rent.world.server.app_state().ledger;
+    let (alice, month) = (&rent.world.alice, "2026-11".parse().unwrap());
+    let skipped = SettlementKind::Skipped;
+    let settled = ledger.settle_planned_item(alice, id(&rent.item), month, skipped);
+    settled.await.unwrap();
+    rent.agent_patches(json!({"active": false})).await;
+    rent.a_second_goes_by();
+    let refused = json!({"not_paid_by": [part]});
+    assert_eq!(rent.agent_tells(refused).await.0, 200);
+    assert_eq!(rent.lowered().await, november(500, 0));
+
+    rent.a_second_goes_by();
+    rent.change(&plans(900, "next_month")).await;
+
+    assert_eq!(rent.lowered().await, november(500, 0));
+}
+
+/// The agent plans 400 for the four bills of November and Alice says that the rent ended on the 26th:
+/// that is about the last of them and no other, and so is that it goes on.
+#[tokio::test]
+async fn that_the_item_ended_is_no_word_on_the_bills_before() {
+    let rent = Rent::weekly().await;
+    rent.agent_plans(400).await;
+    let days = [NOVEMBER, SECOND, THIRD, "2026-11-26"];
+    let mut cut: Vec<_> = days.map(|on| (on.to_owned(), 1_000, 400)).into();
+    for on in [json!("2026-11-26"), json!(null)] {
+        let mut listed = rent.lowered().await;
+        listed.sort();
+        assert_eq!(listed, cut, "before {on}");
+        rent.a_second_goes_by();
+        rent.alice_tells(ended(on)).await;
+        cut.truncate(3);
+    }
+    let mut listed = rent.lowered().await;
+    listed.sort();
+    assert_eq!(listed, cut, "it goes on");
+}
+
+/// The agent links 900 of 16 November and says that they were all of it. It moves the household to
+/// where that day hasn't come and back: the bill comes to 1,000 and to 900 again by the day alone,
+/// which is nobody's write. The one line is of what the agent said, for as long as the list of what
+/// agents closed doesn't show that.
+#[tokio::test]
+async fn a_change_of_the_zone_lists_nothing() {
+    let rent = rent().await;
+    let east = json!({"timezone": "Pacific/Kiritimati"});
+    rent.world.settings(&east).await;
+    let paid = rent.pay("2026-11-16", 900).await;
+    let said = all_of_it(paid_by(NOVEMBER, paid), NOVEMBER);
+    assert_eq!(rent.agent_tells(said).await.0, 200);
+    let (agent, ledger) = (rent.agent().await, rent.world.server.app_state().ledger);
+    let west = json!({"timezone": "UTC"});
+    for (zone, lines) in [(west, november(1_000, 900)), (east, Vec::new())] {
+        rent.a_second_goes_by();
+        let patch = serde_json::from_value(zone.clone()).unwrap();
+        let moved = ledger.update_forecast_settings(&agent, patch).await;
+        moved.unwrap();
+        assert_eq!(rent.lowered().await, lines, "{zone}");
+    }
+}
+
 /// One agent takes 300 off and another 300 more: each has a line of its own.
 #[tokio::test]
 async fn each_agent_has_what_it_took_off() {

@@ -49,6 +49,24 @@ async fn one_put_off_is_listed_until_it_is_back() {
     assert_eq!(rent.lowered().await, []);
 }
 
+/// One of a later month that moves to another later one is still owed whole, whether or not a payment
+/// is linked to it: 400 of the 1,000 are.
+#[tokio::test]
+async fn one_that_isnt_due_yet_may_move_later() {
+    for is_linked in [false, true] {
+        let rent = due(1_000, &one_off("2026-12-20")).await;
+        if is_linked {
+            let part = rent.pay("2026-11-06", 400).await;
+            assert_eq!(rent.agent_tells(paid_by("2026-12-20", part)).await.0, 200);
+        }
+        for on in [LATER, "2027-06-20", "2026-12-10"] {
+            rent.a_second_goes_by();
+            rent.agent_patches(moves_to(on)).await;
+            assert_eq!(rent.lowered().await, [], "{on}, linked: {is_linked}");
+        }
+    }
+}
+
 /// What Alice says of it in January, and what she says it costs, is of the bill of November.
 #[tokio::test]
 async fn a_members_word_on_one_put_off_ends_its_line() {

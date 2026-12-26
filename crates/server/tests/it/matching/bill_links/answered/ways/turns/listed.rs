@@ -192,11 +192,17 @@ impl State {
         words
     }
 
-    /// Whether a member whose turn left the item as it `is` spoke of the bill of `line`. New days are
-    /// those of `this_month` and later, whether she sent a schedule or said that the item ended.
-    fn is_known(&self, is: &Self, line: &Line, this_month: Date) -> bool {
-        let refused = is.said["refused_payments"]["shown"].as_array();
-        let mut refused = refused.into_iter().flatten();
+    /// Whether a member whose turn left the item as it `is` spoke of the bill of `line`. A schedule
+    /// that she sent is a word on the days from the month `since` on; without one, she sent none.
+    fn is_known(&self, is: &Self, line: &Line, since: Option<Date>) -> bool {
+        let refused = |of: &Self| {
+            let refused = of.said["refused_payments"]["shown"].as_array();
+            refused.cloned().unwrap_or_default()
+        };
+        // What was refused before is no word of hers in this turn.
+        let had = refused(self);
+        let refused = refused(is).into_iter();
+        let mut refused = refused.filter(|no| !had.contains(no));
         let links = self.links(line);
         let costs = self.costs.iter().zip(&is.costs);
         let mut costs = costs.filter(|(was, is)| was != is);
@@ -207,7 +213,7 @@ impl State {
                 links.any(|link| link["transaction"] == no["transaction"])
             })
             || costs.any(|((from, _), _)| *from <= line.on)
-            || (self.schedules != is.schedules && line.on >= this_month)
+            || (self.schedules != is.schedules && since.is_some_and(|since| line.on >= since))
     }
 }
 
@@ -285,7 +291,15 @@ impl Listed {
 
     /// Ends the lines of `item` that the turn ends, and adds those that it makes.
     fn goes_by(&mut self, one: &Move, item: PlannedItemId, was: &State, at: Timestamp) {
+        // What a bill comes to by the calendar alone is nobody's write: a change of the zone lists
+        // nothing, and the bills as they are then are what the next turn is held against.
+        if [MOVES_WEST, MOVES_EAST].contains(&one.kind) {
+            return;
+        }
         let is_a_members = !one.by_agent && !one.is_a_banks();
+        // That the item ended, or goes on, is a word on the bills from that day on alone.
+        let sends_days = ![ENDS, GOES_ON].contains(&one.kind);
+        let since = sends_days.then_some(self.this_month);
         let mut lines = std::mem::take(&mut self.lines);
         let is = self.is(item);
         let mut back = Vec::new();
@@ -298,7 +312,7 @@ impl Listed {
             if now.is_some_and(|now| now.comes_to >= line.before) {
                 back.push(line.bill());
             }
-            let is_known = is_a_members && was.is_known(is, line, self.this_month);
+            let is_known = is_a_members && was.is_known(is, line, since);
             !is_known && !back.contains(&line.bill())
         });
         for (&on, bill) in was.bills.iter().filter(|_| one.by_agent) {

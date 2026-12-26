@@ -127,9 +127,26 @@ impl OfItem<'_> {
         Ok(())
     }
 
+    /// Gives the item `schedule` with another end, from `month` on.
+    async fn ending(
+        &mut self,
+        mut schedule: PlanSchedule,
+        end: Option<Date>,
+        month: CalendarMonth,
+    ) -> Result<Changed, LedgerError> {
+        if let PlanSchedule::Recurring { end_on, .. } = &mut schedule {
+            *end_on = end;
+        }
+        let patch = PlannedItemPatch {
+            schedule: Some(schedule),
+            effective_from: Some(EffectiveFrom::Month(month)),
+            ..PlannedItemPatch::default()
+        };
+        self.change(CheckedPatch::new(patch)?.of_an_end()).await
+    }
+
     /// Changes the plan, unless that would end a settlement: what is settled stays so.
-    async fn change(&mut self, patch: PlannedItemPatch) -> Result<Changed, LedgerError> {
-        let patch = CheckedPatch::new(patch)?;
+    async fn change(&mut self, patch: CheckedPatch) -> Result<Changed, LedgerError> {
         let when = (self.now, self.today);
         let changed = change_in(self.tx, self.actor, when, self.item, patch).await?;
         if changed.ended.is_empty() {
@@ -167,12 +184,13 @@ impl OfItem<'_> {
         if of_bill >= self.month && !is_paid && !self.speaker().is_member() {
             return Err(paid_for_less(one.due_on));
         }
-        let changed = self.change(PlannedItemPatch {
+        let patch = PlannedItemPatch {
             amount: Some(amount),
             effective_from: Some(EffectiveFrom::Month(month)),
             ..PlannedItemPatch::default()
-        });
-        Ok(changed.await?.is_new)
+        };
+        let changed = self.change(CheckedPatch::new(patch)?).await?;
+        Ok(changed.is_new)
     }
 
     async fn paid_outside(&mut self, asked: &Patch<Date>) -> Result<bool, LedgerError> {
@@ -265,7 +283,7 @@ impl OfItem<'_> {
         let first = stands.as_ref().map_or(on, |one| on.min(one.said.from));
         let before = self.keep_settled_months(first).await?;
         let paid = before.paid_since(on);
-        let changed = self.change(ending(last, Some(end), from)).await;
+        let changed = self.ending(last, Some(end), from).await;
         match changed {
             // It names one payment that somebody linked, and this names every bill.
             Err(LedgerError::PartsBill(_)) if !paid.is_empty() => {}
@@ -298,7 +316,7 @@ impl OfItem<'_> {
         self.speaker().stand_above(had.by, About::from(had))?;
         let item = self.tx.get_planned_item(self.item, self.month).await?;
         let (last, from) = self.last_schedule(&item);
-        self.change(ending(last, had_end_on, from)).await?;
+        self.ending(last, had_end_on, from).await?;
         self.keep_settled_months(had.from).await?;
         self.delete(had).await?;
         Ok(true)
@@ -357,18 +375,6 @@ impl<'a> StandingEnd<'a> {
             } => Some(Self { said, had_end_on }),
             BillItemSaid::Ended { .. } | BillItemSaid::PaidOutside => None,
         }
-    }
-}
-
-/// `schedule` with another end, from `month` on.
-fn ending(mut schedule: PlanSchedule, end: Option<Date>, month: CalendarMonth) -> PlannedItemPatch {
-    if let PlanSchedule::Recurring { end_on, .. } = &mut schedule {
-        *end_on = end;
-    }
-    PlannedItemPatch {
-        schedule: Some(schedule),
-        effective_from: Some(EffectiveFrom::Month(month)),
-        ..PlannedItemPatch::default()
     }
 }
 

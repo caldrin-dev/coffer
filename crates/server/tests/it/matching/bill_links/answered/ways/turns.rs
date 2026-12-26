@@ -77,6 +77,9 @@ const COUNTS_THE_ACCOUNT: usize = 37;
 const MOVES_WEST: usize = 38;
 const MOVES_EAST: usize = 39;
 const LAST: usize = MOVES_EAST;
+/// The kind that says that a payment paid 50 of the rent and the storage with the rest. A bank's
+/// turns are the kinds before it.
+const SHARES: usize = 44;
 
 /// The changes of plan that a turn makes, from kind 13 on.
 fn plan_changes() -> [Value; 11] {
@@ -104,11 +107,11 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
     let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
     let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, 23, all, all];
     members.extend(of_item);
-    members.push(FILES);
+    members.extend([FILES, SHARES]);
     members.extend(FILES_BACK..=LAST);
     let mut agents = vec![
         0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, FILES, 13, 14, 15, 16, 17, 18, 19,
-        20, 21, 22, 23, DELETES, all,
+        20, 21, 22, 23, DELETES, all, SHARES, SHARES, SHARES,
     ];
     agents.extend(of_item.iter().chain(&of_item));
     agents.extend((FILES_BACK..=LAST).chain(FILES_BACK..=LAST));
@@ -210,6 +213,36 @@ impl Household {
         ledger.answer_bills(by, self.storage, &input(&body)).await
     }
 
+    /// The first write of a turn that makes two, which may be refused: then the second is made alone.
+    /// Says whether the turn is one of those.
+    async fn begins(&self, one: &Move, by: &Actor) -> bool {
+        let payment = self.payments[one.payment];
+        let body = match one.kind {
+            // Else it mostly pays its bill already.
+            ALLOWS_ALL_OF_IT => json!({"not_paid_by": [payment]}),
+            SHARES => {
+                let mut body = paid_by(&self.day(one).to_string(), payment);
+                body["paid_by"][0]["minor_units"] = json!(50);
+                body
+            }
+            _ => return false,
+        };
+        let _ = self.rent.says(by, body).await;
+        true
+    }
+
+    /// The bills of the `settled` months are on the days that they `had`.
+    fn keeps_the_days_of(&self, settled: &[Date], had: &[Date]) {
+        for month in settled {
+            let of_month = |days: &[Date]| -> Vec<Date> {
+                let days = days.iter().copied();
+                days.filter(|day| day.first_of_month() == *month).collect()
+            };
+            let is_kept = of_month(had) == of_month(&self.days);
+            assert!(is_kept, "an end changed the bills of a settled month");
+        }
+    }
+
     async fn turn(&self, one: &Move, by: &Actor) -> Result<(), LedgerError> {
         let rent = &self.rent;
         let ledger = rent.world.server.app_state().ledger;
@@ -231,7 +264,8 @@ impl Household {
                 settled.await.map(|_| ())
             }
             10 => ledger.unsettle_planned_item(by, item, month).await,
-            11 => {
+            // Of a payment that is shared, it takes what the rent leaves.
+            11 | SHARES => {
                 let on = [NOVEMBER, DECEMBER][usize::from(is_december)];
                 self.pays_storage(by, on, payment).await.map(|_| ())
             }
@@ -583,12 +617,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             Vec::new()
         };
 
-        if one.kind == ALLOWS_ALL_OF_IT {
-            // Else it mostly pays its bill already. It may be refused: then it does.
-            let _ = home
-                .rent
-                .says(by, json!({"not_paid_by": [home.payments[one.payment]]}))
-                .await;
+        if home.begins(one, by).await {
             listed.after(&home, one).await;
             home.rent.world.server.clock.advance(second);
         }
@@ -622,14 +651,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         } else if is_of_the_end && done.is_ok() {
             home.days = home.planned_days().await;
         }
-        for month in settled {
-            let of_month = |days: &[Date]| -> Vec<Date> {
-                let days = days.iter().copied();
-                days.filter(|day| day.first_of_month() == month).collect()
-            };
-            let is_kept = of_month(&had) == of_month(&home.days);
-            assert!(is_kept, "an end changed the bills of a settled month");
-        }
+        home.keeps_the_days_of(&settled, &had);
         let went = |on| went(on, &had, &home.days);
         listed.after(&home, one).await;
         // Only her own change leaves a bill she answered for without a day. Then none is as it was.
