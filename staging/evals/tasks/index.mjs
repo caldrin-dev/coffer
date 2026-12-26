@@ -6,6 +6,7 @@ import { internetBill } from './internet-bill.mjs';
 import { netWorthMoved } from './net-worth-moved.mjs';
 import { noPermission } from './no-permission.mjs';
 import { phoneNewCard } from './phone-new-card.mjs';
+import { weeklyAudit } from './weekly-audit.mjs';
 import { whichInsurance } from './which-insurance.mjs';
 
 export const TASKS = [
@@ -19,4 +20,5 @@ export const TASKS = [
   cardHolder,
   phoneNewCard,
   netWorthMoved,
+  weeklyAudit,
 ];

@@ -117,7 +117,7 @@ scripts/staging.sh test --project=baseline --no-deps
 
 ### Agent evals
 
-`staging/evals/` has real agents, Claude Code and Codex, do ten everyday chores on a server of
+`staging/evals/` has real agents, Claude Code and Codex, do eleven everyday chores on a server of
 their own, then code compares what coffer holds with what it should hold. What the agent replied is
 read beside that, blind, by two people or models. Run it by hand when the MCP instructions, a tool
 or its description, or `docs/agent-usage.md` change, or for a new model. It spends the usage of
@@ -127,7 +127,7 @@ whoever is signed in to the clients, so CI never runs it on models.
 scripts/staging.sh eval --check     # prove the chores and the checker with scripts, no model
 scripts/staging.sh eval --canary    # prove the clients load none of your own settings, no model
 scripts/staging.sh eval --client claude --model opus --model sonnet \
-  --task all --runs 3 --max-runs 60 --max-minutes 180 --max-tokens 20000000
+  --task all --runs 3 --max-runs 66 --max-minutes 200 --max-tokens 20000000
 scripts/staging.sh eval --report staging/evals/results/<folder> --readings a.json b.json
 ```
 
@@ -162,6 +162,8 @@ once with each model), and stops by itself at a usage limit or at `--max-minutes
   subscriptions, so it is no bill. It says "unknown" when a token count or a price is missing. The
   prices are in `staging/evals/prices.json` by exact model id, each with its page and the day it
   was read: read them again before a comparison, and add a new model from its maker's own page.
+- **The weekly audit's report** is judged for being there once, by the agent, with the right days. Its
+  words go to the readers with the reply, and code never judges them.
 - Three runs of a chore show clear failures and don't rank close models.
 - To compare old and new guidance, change only the guidance, build each as an image and name it in
   `COFFER_STAGING_IMAGE`, on the same day with the same models.
@@ -192,8 +194,8 @@ port from 18081 to 18099, until `stop <port>`.
 
 To see a failure, make it happen. Add a SimpleFin connection with the base64 of
 `https://bridge.simplefin.org/claim/<scenario>/<any new name>` as its setup token, where
-the scenario is `healthy`, `outage`, `cut-off`, `bad-json`, `revoked` or `rate-limited`. Add
-an account in `NOK` for an ECB outage, `SEK` for a cut-off answer, or `DKK` for a currency
+the scenario is `healthy`, `outage`, `cut-off`, `bad-json`, `revoked`, `rate-limited` or
+`few`, a card with four purchases. Add an account in `NOK` for an ECB outage, `SEK` for a cut-off answer, or `DKK` for a currency
 it doesn't publish; rates are fetched within a minute.
 
 ## Static assets
