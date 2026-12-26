@@ -26,8 +26,9 @@ use jiff::civil::Date;
 
 use super::super::input::{self, ReadItem};
 use super::super::{Household, Matcher};
-use super::whole::ONE_BY_ONE;
+use super::whole::{ONE_BY_ONE, item};
 use super::{Payments, Plan, StoredBills, is_open, whole};
+use crate::ledger::bill_names::listed_from;
 
 /// The days an item has bills on.
 #[derive(Clone, Copy)]
@@ -124,7 +125,9 @@ impl Side {
         let mut read = if there.len() <= ONE_BY_ONE {
             input::read_each(tx, there, month, &touched).await?
         } else {
-            input::read_items(tx, month, &touched).await?.0
+            let mut every = input::read_items(tx, month, &touched).await?.0;
+            every.retain(|one| items.contains(&item(one)));
+            every
         };
         for one in &mut read {
             if let ReadItem::Whole(bills) = one {
@@ -289,15 +292,23 @@ impl Matcher {
         items: &BTreeSet<PlannedItemId>,
         asked: Option<(SaidBy, Timestamp)>,
     ) -> Result<(), StoreError> {
+        let zone = self.zone(tx.household_zone().await?.as_ref());
+        let today = self.clock.now().to_zoned_datetime(zone.clone()).date();
+        let since = listed_from(today, &zone).map_err(|_| StoreError::Invalid("no such day"))?;
+        let entries = tx.lowered_bills_of(items, since).await?;
+        let by_agent = asked.filter(|(by, _)| by.weight() != Weight::Member);
+        if entries.is_empty() && by_agent.is_none() {
+            return Ok(());
+        }
         let was = Side::read(self, before, items).await?;
         let is = Side::read(self, tx, items).await?;
         let at = asked.map_or_else(|| self.clock.now(), |(_, at)| at);
-        let is_members = asked.is_some_and(|(by, _)| by.weight() == Weight::Member);
+        let is_members = asked.is_some() && by_agent.is_none();
 
         let mut back = BTreeSet::new();
-        for (seq, entry) in tx.lowered_bills(Timestamp::MIN).await? {
+        for (seq, entry) in entries {
             let item = entry.bill.item;
-            if !items.contains(&item) || !is.can_be_read(item) {
+            if !is.can_be_read(item) {
                 continue;
             }
             let bill = (item, is.days(item).month(entry.bill.on), entry.place);
@@ -322,7 +333,7 @@ impl Matcher {
             }
         }
 
-        let Some((by, _)) = asked.filter(|_| !is_members) else {
+        let Some((by, _)) = by_agent else {
             return Ok(());
         };
         for bill in was.stand.iter().filter(|bill| is.can_be_read(bill.id.item)) {

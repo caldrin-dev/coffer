@@ -146,7 +146,7 @@ fn opened(before: &[WholeBill], after: &[WholeBill]) -> Vec<WholeBill> {
     opened
 }
 
-fn item(read: &ReadItem) -> PlannedItemId {
+pub(super) fn item(read: &ReadItem) -> PlannedItemId {
     match read {
         ReadItem::Whole(bills) => bills.item.id,
         ReadItem::Failing { item, .. } => item.item,

@@ -83,8 +83,7 @@ impl BillMatcher for Matcher {
     }
 
     fn day(&self, zone: Option<&IanaZone>) -> Date {
-        let zone = zone.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone());
-        self.clock.now().to_zoned_datetime(zone).date()
+        self.clock.now().to_zoned_datetime(self.zone(zone)).date()
     }
 
     fn whole_bills<'t>(
@@ -122,6 +121,11 @@ impl Matcher {
             clock,
             default_zone,
         }
+    }
+
+    /// The zone that applies given what the household chose.
+    fn zone(&self, chosen: Option<&IanaZone>) -> TimeZone {
+        chosen.map_or_else(|| self.default_zone.clone(), |zone| zone.zone().clone())
     }
 
     /// Matches what is noted, or changes no link. An error when half a matching can't be taken

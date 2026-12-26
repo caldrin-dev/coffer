@@ -797,7 +797,7 @@ pub(super) fn is_listed_since(today: Date, zone: TimeZone) -> impl Fn(Timestamp)
 }
 
 /// The time from which on what an agent did is listed `today`.
-pub(super) fn listed_from(today: Date, zone: &TimeZone) -> Result<Timestamp, LedgerError> {
+pub(crate) fn listed_from(today: Date, zone: &TimeZone) -> Result<Timestamp, LedgerError> {
     let midnight = first_listed(today).to_datetime(jiff::civil::Time::midnight());
     let begins = midnight.to_zoned_datetime(zone.clone());
     let begins =

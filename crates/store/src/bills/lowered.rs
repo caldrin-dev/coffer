@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
 
+use super::whole::list;
 use crate::changes::rows_changed;
 use crate::convert::{int, parsed, parsed_opt, text, time};
 use crate::{SaidBy, StoreError, StoreTx};
@@ -84,13 +85,12 @@ impl StoreTx {
         }
         let mut before = self.before().await?;
         // Nothing is noted of an item that is deleted.
-        let there = self.bill_item_ids().await?.rows;
-        let mut gone = before.bill_item_ids().await?.rows;
-        gone.retain(|item| !there.contains(item));
+        let there: BTreeSet<_> = self.bill_item_ids().await?.rows.into_iter().collect();
+        let had = before.bill_item_ids().await?.rows.into_iter();
         let mut items = reaching.items;
-        items.extend(gone);
+        items.extend(had.filter(|item| !there.contains(item)));
         // What a payment pays of one bill rests on what else it is linked to, now or before.
-        loop {
+        while !(items.is_empty() && reaching.payments.is_empty()) {
             let mut beside = self.items_beside(&items, &reaching.payments).await?;
             beside.extend(before.items_beside(&items, &reaching.payments).await?);
             if beside == items {
@@ -198,10 +198,37 @@ impl StoreTx {
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let entries = rows.iter();
-        let entries = entries.map(|row| Ok::<_, StoreError>((int(row, "seq")?, from_row(row)?)));
-        entries.collect()
+        numbered(&rows)
     }
+
+    /// Those of [`Self::lowered_bills`] that are of `items`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::lowered_bills`].
+    pub async fn lowered_bills_of(
+        &mut self,
+        items: &BTreeSet<PlannedItemId>,
+        since: Timestamp,
+    ) -> Result<Vec<(i64, LoweredBill)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT * FROM bills_lowered WHERE item_id IN (SELECT value FROM json_each(?)) \
+             AND lowered_at >= ? AND ended_at IS NULL ORDER BY seq",
+        )
+        .bind(list(items))
+        .bind(since.as_millisecond())
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        numbered(&rows)
+    }
+}
+
+/// Each entry with its number.
+fn numbered(rows: &[SqliteRow]) -> Result<Vec<(i64, LoweredBill)>, StoreError> {
+    let entries = rows.iter();
+    let entries = entries.map(|row| Ok((int(row, "seq")?, from_row(row)?)));
+    entries.collect()
 }
 
 fn from_row(row: &SqliteRow) -> Result<LoweredBill, StoreError> {
