@@ -97,10 +97,10 @@ impl Move {
             23 => costs(1, "USD", "this_month"),
             COSTS_EUROS => costs(euros, "EUR", "this_month"),
             COSTS_DOLLARS => costs(1_000, "USD", "this_month"),
-            // All payments of the beginning come to 900, a little over a quarter of 3,400 and under one
-            // of 5,000.
+            // The bank's payments of the beginning come to 800: a little over a quarter of 3,000, which
+            // 100 less isn't, and under one of 5,000. With the one typed in, 900 are so of 3,400.
             COSTS_ABOUT_WHAT_IS_PAID if self.on == ABOUT_A_QUARTER => {
-                costs([3_400, 3_400, 5_000][self.payment], "USD", "this_month")
+                costs([3_000, 3_400, 5_000][self.payment], "USD", "this_month")
             }
             // The bank's payments of the beginning come to 800: that is paid whole, and 900 isn't.
             COSTS_ABOUT_WHAT_IS_PAID => costs([800, 900, 900][self.payment], "USD", "this_month"),
@@ -189,7 +189,7 @@ pub(super) fn turns() -> impl Strategy<Value = Vec<Move>> {
 }
 
 /// The day of the turn that plans the rent at about four times what is paid of it.
-const ABOUT_A_QUARTER: usize = 4;
+pub(super) const ABOUT_A_QUARTER: usize = 4;
 
 /// The same as `corrected_and_planned`, and then a member says that what one of the payments paid is
 /// what the rent costs.

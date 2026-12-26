@@ -227,6 +227,71 @@ async fn an_approximate_bill_of_whose_payment_nothing_is_left_opens() {
     members_words_stand(false, false, turns.into()).await;
 }
 
+/// The same 50 of an approximate bill, and an agent says that the rent is paid outside from 6 November
+/// on. That is no word on the bill of the 5th: once the bank leaves nothing of its payment for it, it
+/// opens as any other does, costs the 900 planned now, and the 500 pay it.
+#[tokio::test]
+async fn paid_outside_from_the_next_day_on_closes_no_bill_that_a_bank_opens() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 1,
+        on,
+        by_agent,
+    };
+    let by_100 = 3;
+    // Said of the first bill, the last is from the day after it on.
+    let turns = [
+        (turn(MARKS, 0, false), [1_000, 800, 0]),
+        (turn(SHARES, 0, true), [1_000, 50, 0]),
+        (turn(PAYS_STORAGE, 0, false), [1_000, 50, 0]),
+        (turn(COSTS_ABOUT_WHAT_IS_PAID, 0, false), [1_000, 50, 0]),
+        (turn(PAID_OUTSIDE, 0, true), [1_000, 50, 0]),
+        (turn(bank::CORRECTS, by_100, false), [900, 500, 0]),
+    ];
+    let home = Household::new(false).await;
+    for (one, amounts) in &turns {
+        home.takes(one).await;
+        let name = format!("the turn of kind {}", one.kind);
+        home.shows(&name, NOVEMBER, "paid", *amounts).await;
+    }
+    let turns = turns.map(|(one, _)| one);
+    members_words_stand(false, false, turns.into()).await;
+}
+
+/// The bank's 800 are over a quarter of 3,000, so they close the bill once it is approximate, and it
+/// keeps that amount whatever is planned since: 5,000, of which they are under a quarter, or a cent.
+/// The bank takes 100 off, which leaves under a quarter of the 3,000. So the bill opens and costs what is
+/// planned, and only a payment that pays all of that may close it.
+#[tokio::test]
+async fn an_approximate_bill_of_which_a_bank_leaves_too_little_opens_whatever_is_planned() {
+    let turn = |kind, payment, on| Move {
+        kind,
+        payment,
+        on,
+        by_agent: false,
+    };
+    let (costs_a_cent, by_100) = (23, 3);
+    let plans = [
+        (turn(COSTS_ABOUT_WHAT_IS_PAID, 2, ABOUT_A_QUARTER), 5_000),
+        (turn(costs_a_cent, 0, 0), 1),
+    ];
+    for (plans, planned) in plans {
+        let turns = [
+            turn(COSTS_ABOUT_WHAT_IS_PAID, 0, ABOUT_A_QUARTER),
+            turn(MARKS, 0, 0),
+            plans,
+            turn(bank::CORRECTS, 0, by_100),
+        ];
+        let home = Household::new(false).await;
+        for one in &turns[..3] {
+            home.takes(one).await;
+        }
+        let name = format!("{planned} are planned");
+        home.shows(&name, NOVEMBER, "paid", [3_000, 800, 0]).await;
+        members_words_stand(false, false, turns.into()).await;
+    }
+}
+
 /// The rent was paid until the bank took 2 off a payment of it, so it goes on costing the 800 it was
 /// paid at, whatever is planned since. An agent pauses it, and Alice says that this payment didn't pay
 /// it. coffer's link stays until the rent is taken up again and pays nothing from then on, so the bill
