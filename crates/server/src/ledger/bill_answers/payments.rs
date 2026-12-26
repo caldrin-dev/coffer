@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{Bill, BillSaid};
 use coffer_domain::ids::TransactionId;
+use coffer_domain::plan::CalendarMonth;
 use coffer_store::{
     BillPaymentRecord, BillPaymentScope, BillRefusalRecord, LinkMadeBy, PaymentRow, StoreError,
 };
@@ -17,6 +18,7 @@ use super::outcome::SaidPaid;
 use super::refused::{paid_by_others, taken};
 use super::writer::Writer;
 use super::{BillAnswersInput, BillPaidByInput, NO_BILL};
+use crate::bills::is_still_paid;
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::About;
 use crate::ledger::LedgerError;
@@ -156,12 +158,13 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Links `paid` to the `bill` that `one` names, as the request found it.
+    /// Links `paid` to the `bill` that `one` names, as the request found it, on the day `today` and in
+    /// its month.
     async fn link(
         &mut self,
         one: &BillPaidByInput,
-        bill: &Bill,
-        paid: &PaymentRow,
+        (bill, paid): (&Bill, &PaymentRow),
+        today: (Date, CalendarMonth),
     ) -> Result<(), LedgerError> {
         if paid.amount.currency != bill.amount.currency {
             return Err(LedgerError::Invalid(OTHER_CURRENCY));
@@ -197,8 +200,9 @@ impl Writer<'_> {
         if matches!(said, Some(BillSaid::Skipped | BillSaid::PaidAnotherWay)) {
             self.delete_answer(bill.id.on).await?;
         }
+        // Theirs takes the place of coffer's own, and what a bank took off that stays with it.
         if let Some(coffers) = had.filter(|link| person(link).is_none()) {
-            self.unlink(&coffers).await?;
+            self.says_unlinked(&coffers);
         }
         // Said for what it pays now, it is the same payment, though the bank made it less since.
         let pays = self.links.pays(one.transaction, bill.id);
@@ -215,9 +219,10 @@ impl Writer<'_> {
         };
         self.tx.put_bill_payment(&record).await?;
         self.links.put(record);
-        // coffer's own of the payment stay on a bill that is paid whole with the rest of it.
+        // coffer's own of the payment stay on a bill that is paid still with the rest of it.
+        let has_rest = self.links.by_hand(one.transaction) < paid.amount.minor_units;
         for link in self.links.coffers(one.transaction) {
-            if !self.links.is_paid_with(link.transaction, link.bill) {
+            if !is_still_paid(self.tx, &link, has_rest, today).await? {
                 self.unlink(&link).await?;
             }
         }
@@ -238,7 +243,7 @@ impl Writer<'_> {
         &mut self,
         asked: &BillAnswersInput,
         stored: &StoredBills,
-        today: Date,
+        (today, month): (Date, CalendarMonth),
     ) -> Result<(), LedgerError> {
         for payment in &asked.may_pay_again {
             self.allow(*payment).await?;
@@ -286,7 +291,7 @@ impl Writer<'_> {
             }
         }
         for (one, bill, paid) in new {
-            self.link(one, bill, paid).await?;
+            self.link(one, (bill, paid), (today, month)).await?;
         }
         Ok(())
     }

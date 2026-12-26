@@ -137,6 +137,12 @@ impl<'a> Writer<'a> {
             .delete_bill_payment(link.transaction, link.bill)
             .await?;
         self.links.remove(link.transaction, link.bill);
+        self.says_unlinked(link);
+        Ok(())
+    }
+
+    /// Has the audit log say that `link` is gone.
+    pub(super) fn says_unlinked(&mut self, link: &BillPaymentRecord) {
         let on = link.bill.on;
         let mut text = format!("{} {on} {}", link.transaction, link.amount_minor);
         // coffer's link of the payment can be with another item's bill.
@@ -144,7 +150,6 @@ impl<'a> Writer<'a> {
             text = format!("{text} {}", link.bill.item);
         }
         self.written.unlinked.push(text);
-        Ok(())
     }
 
     pub(super) async fn delete_answer(&mut self, on: Date) -> Result<(), LedgerError> {

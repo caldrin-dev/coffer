@@ -5,9 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::bills::{
-    BillId, BillLink, Weight, WhyNotCounted, is_too_little, more_than_asked, shares,
-};
+use coffer_domain::bills::{BillId, BillLink, Weight, WhyNotCounted, more_than_asked, shares};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
 use coffer_store::{BillPaymentRecord, LinkMadeBy, SaidBy};
@@ -184,20 +182,6 @@ impl Links {
         own.next().map(|link| link.amount_minor)
     }
 
-    /// Whether `bill` is paid whole with what is left for it of `payment`, which coffer linked to it:
-    /// by all its links together, or by this one if it closed the bill and isn't too little to.
-    pub(super) fn is_paid_with(&self, payment: TransactionId, bill: BillId) -> bool {
-        let link = self.get(payment, bill);
-        let (Some(link), Some(asks)) = (link, self.bills.get(&bill)) else {
-            return false;
-        };
-        let (could, asks) = (self.could(&link), asks.amount.minor_units);
-        let links = self.counted(bill).into_iter();
-        let paid: i128 = links.map(|link| i128::from(link.amount_minor)).sum();
-        let is_closed = link.closes && !is_too_little(could, asks);
-        could > 0 && (paid >= i128::from(asks) || is_closed)
-    }
-
     /// How much of `payment` is linked by hand.
     pub(super) fn by_hand(&self, payment: TransactionId) -> i64 {
         self.by_hand.get(&payment).copied().unwrap_or(0)
@@ -252,6 +236,9 @@ impl Links {
     /// pay what is left of it, `room`. The largest stay while they fit. If those that fit don't pay
     /// all of it, only those go, the smaller ones first, without which the others still do: what
     /// stays then counts for no more than is needed.
+    ///
+    /// What the others pay is what they are of now, without what banks took off them: a bill with
+    /// nothing left to pay would else be short of that.
     pub(super) fn giving_way(
         &self,
         payment: TransactionId,
