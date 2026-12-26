@@ -82,6 +82,21 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     `isError` set, holding a problem with a stable `code`. If a refusal has `outcome` \
     `not_started`, nothing was done: wait `retry_after` seconds and make the same call again. If \
     it is `unknown`, read before you repeat a change.\n\n\
+    Weekly audit, when a member asks for one. Read every page, do only what you are sure of and \
+    leave the rest for the member:\n\
+    1. `list_agent_reports`: start from the last one's `to`, or a week ago. \
+    `get_agent_activity` from that day: what other agents changed.\n\
+    2. `list_connections`: a `status` other than `active`, an old `last_success_at`, an `error` \
+    or `missing_transactions`. Only a member repairs a bank.\n\
+    3. `list_transactions` with `flag` `possible_duplicate`: merge or dismiss.\n\
+    4. `list_review_queue`, then `list_transactions` with `uncategorized`: file.\n\
+    5. `list_transactions` with `unmatched_transfer`: `list_transfer_candidates`, then link.\n\
+    6. `list_rules`, then `list_transactions` with each `rule`: what it misfiled. Only a member \
+    changes a rule.\n\
+    7. `list_bills` with `state` `open`: `may_be_paid_by`, and what agents closed or lowered. \
+    Then `get_needs_a_look`.\n\
+    8. `create_agent_report`: what you did, what you found and what waits for the member. Tell \
+    them too.\n\n\
     A description may name an operation of coffer's REST API in camelCase, such as \
     `settlePlanItem`: it is a tool here only if it is listed.";
 

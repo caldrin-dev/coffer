@@ -481,6 +481,9 @@ As built:
   holds the report's id alone, and the counts above leave it out: saying something isn't changing something.
 - A stored report that can't be read is left out of the list and logged by its id. A `next` is always an id that
   `after` takes: a page never ends at a row whose id isn't one.
+- Over MCP: `create_agent_report`, `list_agent_reports` and `get_agent_activity`. The last is there because the weekly
+  audit asks what other agents changed, and no other tool says it. The server's instructions hold the audit's
+  steps, since an agent with nothing but the tools reads no guide.
 - For the app: isolate the direction of a report's text, and clip each report to its own box.
 
 **A question is new.** `createQuestion`:

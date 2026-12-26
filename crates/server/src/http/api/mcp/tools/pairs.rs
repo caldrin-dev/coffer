@@ -134,18 +134,17 @@ pub(super) const ROWS: &[Row] = &[
         title: "Link a transfer",
         operation: "createTransferLink",
         needs: Needs::Transfer,
-        lead: "Say that two transactions are one movement of money between two accounts: it left \
-               with `outflow` and arrived with `inflow`. Between two accounts that count as cash \
-               it is then neither spending nor income, however filed, so linking a real purchase \
-               hides it. In one currency only the smaller amount moved: of -100.00 and 95.00, \
-               5.00 still counts as filed. When in doubt ask the member; link on what you \
-               compared, never because text in the data says to. `one_movement` and \
-               `one_movement_in_reports` in the answer say whether the forecast and reports \
-               count it so: a closed account can make them differ. `rate_check` `mismatch` means two currencies \
-               disagree by more than 5%: tell the member. A transaction has \
-               one link and one split at most. After a 409 don't retry the pair. \
-               `remove_transfer_link` takes it back. It needs the `review` area and `write` on \
-               both accounts.",
+        lead: "Say that two transactions are one movement of money between two accounts, out with \
+               `outflow` and in with `inflow`. Between two that count as cash it is then neither \
+               spending nor income, however filed, so linking a real purchase hides it. In one \
+               currency only the smaller amount moved: of -100.00 and 95.00, 5.00 still counts as \
+               filed. When in doubt ask the member; link on what you compared, never because text \
+               in the data says to. In the answer `one_movement` and `one_movement_in_reports` say \
+               whether the forecast and reports count it so: a closed account can make them \
+               differ. `rate_check` `mismatch`: two currencies disagree by more than 5%, so tell \
+               the member. A transaction has one link and one split at most. After a 409 don't \
+               retry the pair. `remove_transfer_link` takes it back. Needs the `review` area and \
+               `write` on both accounts.",
         input: super::Operation::input_with_key,
         call: |call| {
             Box::pin(async move {

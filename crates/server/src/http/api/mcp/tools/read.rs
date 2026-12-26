@@ -184,20 +184,20 @@ pub(super) const ROWS: &[Row] = &[
         title: "The review queue",
         operation: "listTransactions",
         needs: Needs::Read,
-        lead: "The transactions nobody has reviewed, newest first: `list_transactions` with the \
-               same filters and short answer, held to unreviewed ones. File \
-               them with `review_transactions`, and leave what you aren't sure of for a member. \
+        lead: "What nobody has reviewed, newest first: `list_transactions`, with its filters and \
+               short answer. File it with `review_transactions`, and leave what you aren't sure \
+               of for a member. \
                For more, send `next` as `after`, and end a pass by reading the first page again, \
                since a sync can move a transaction between pages.\n\n\
                Before you file one, check `categorized_by`, with `view` `full` or in \
                `get_transaction`: empty `splits` may be a category a person cleared, and a \
                category there a person's choice or a rule's guess. Ask before you change what a \
                person chose or cleared.\n\n\
-               A `possible_duplicate` may be the same purchase as its `duplicate_candidates`, and \
-               both count until that is settled. Reviewing it doesn't: it keeps its flag and \
-               leaves this queue. Compare the two with `get_transaction`, then use \
-               `merge_transactions` for one purchase or `dismiss_duplicate` for two. When you \
-               aren't sure or may not, leave it unreviewed and ask the member.",
+               A `possible_duplicate` may be the same purchase as its `duplicate_candidates`: \
+               both count until that is settled. Reviewing doesn't settle it, and takes it off \
+               this queue, still flagged. Compare them with `get_transaction`, then \
+               `merge_transactions` if one purchase or `dismiss_duplicate` if two. Not sure, or \
+               not allowed: leave it unreviewed and ask the member.",
         input: |operation| operation.input_compact(Some(REVIEW_QUEUE_FILTER)),
         call: |mut call| {
             Box::pin(async move {
@@ -280,13 +280,13 @@ pub(super) const ROWS: &[Row] = &[
         title: "Cash forecast",
         operation: "getForecast",
         needs: Needs::ReadEvery(AccountLevel::Transactions),
-        lead: "How much cash the plan needs over the coming months and how much is left over to \
-               invest: `surplus` is `cash_available` less `cash_needed`, which holds the planned \
-               outflows, the goals and the emergency fund. A negative `surplus` is a shortfall. \
-               Currencies are never added together: with several, read each row of `totals`.\n\n\
-               `status` says how far to trust it. `firm`: nothing to warn about. `provisional`: \
-               give the number only with its `cautions`. `unavailable`: there is no number, so say \
-               what `blockers` say. Go by each one's `kind`.\n\n\
+        lead: "The cash the plan needs over the coming months and what is left to invest: \
+               `surplus` is `cash_available` less `cash_needed` (planned outflows, goals and the \
+               emergency fund). Negative, it is a shortfall. Currencies are never added together: \
+               with several, read each row of `totals`.\n\n\
+               `status`: `firm`, nothing to warn about; `provisional`, give the number only with \
+               its `cautions`; `unavailable`, no number, so say what `blockers` say. Go by each \
+               one's `kind`.\n\n\
                What surprises: with `emergency_fund_not_set` nothing is held back. \
                `spending_newer_than_balance` means the cash may be overstated by up to its \
                amounts. `income_due_soon` names income that may have arrived already and be \
@@ -356,12 +356,11 @@ pub(super) const ROWS: &[Row] = &[
                what `answer_bills` says of one date.\n\n\
                What surprises: when `period` isn't `null` the numbers cover those months, not \
                this one alone. `pace` `ahead` means the budget is spent faster than the month \
-               goes by. When budgets share a category, each purchase counts on one of them only, \
-               the earliest dated with room left. A bill's `payments` name the transaction that \
-               paid each occurrence, but for one marked paid or skipped: none listed doesn't mean \
-               unpaid. Their `amount` is what was spent after refunds, positive, not the \
-               transaction's own. For a budget's purchases, use `list_transactions` by \
-               category.\n\n\
+               goes by. When budgets share a category, a purchase counts on one only, the \
+               earliest dated with room left. A bill's `payments` name what paid each occurrence, \
+               but for one marked paid or skipped: none listed doesn't mean unpaid. Their \
+               `amount` is net of refunds and positive, not the transaction's own. For a budget's \
+               purchases, use `list_transactions` by category.\n\n\
                Never give a number that `status` calls `provisional` without its `cautions`. When \
                it is `unavailable`, what was spent isn't known, and `blockers` say why. Go by \
                each one's `kind`.",
@@ -513,13 +512,13 @@ pub(super) const ROWS: &[Row] = &[
                `list_transactions`: October is 2026-10-01 to 2026-10-31. `monthly` makes a long \
                answer: ask for it with a small `limit` or a short period. Give each currency on \
                its own, never added together.\n\n\
-               What surprises: `uncategorized` outflows are in no line: say how much. While \
-               `uncategorized_inflows` isn't 0, never say there was no income, nor give `income` \
-               as all of it: those are deposits nobody has filed. Pending transactions and money \
-               in `transfer` categories aren't here: `list_transactions` has them. A possible \
-               duplicate counts, by the amount in `possible_duplicate`. `cautions` name a \
-               transfer to check, whose money may be missing from the lines, and \
-               `partial_months` a month not over or only partly covered: say so.",
+               What surprises: `uncategorized` outflows are in no line: say how much. \
+               `uncategorized_inflows` are deposits nobody has filed: unless 0, never say there \
+               was no income, nor give `income` as all of it. Pending transactions and `transfer` \
+               categories are only in `list_transactions`. A possible duplicate counts, by the \
+               amount in `possible_duplicate`. `cautions` name a transfer to check, whose money \
+               may be missing here, and `partial_months` a month not over or partly covered: say \
+               so.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -560,9 +559,9 @@ pub(super) const ROWS: &[Row] = &[
         operation: "getNetWorthChange",
         needs: Needs::Read,
         lead: "Why net worth moved between the ends of two days, in parts that add up to `total`. \
-               Use it before you look for a reason in transactions. For October send `from` \
-               2026-09-30 and `to` 2026-10-31; for the last month, today's date a month ago, not \
-               the day before it.\n\n\
+               Use it before looking in transactions. October is `from` 2026-09-30 `to` \
+               2026-10-31; for the last month, start on today's date a month ago, not the day \
+               before it.\n\n\
                `saved` is income less spending as filed, less linked loan payments; `paid_down` how \
                much less loans owe; `earned` what investments made or lost at least, an estimate; \
                `exchange_rates` the effect of rates and of rounding. `added_or_closed` is accounts \

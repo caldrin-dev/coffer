@@ -92,6 +92,7 @@ async fn household() -> Household {
         "get_fx_coverage",
         "list_connections",
         "list_rules",
+        "list_agent_reports",
     ]
     .map(|name| (name, json!({})))
     .into();
@@ -114,6 +115,10 @@ async fn household() -> Household {
             json!({"currency": "USD", "from": "2026-09-01", "to": "2026-10-01"}),
         ),
         ("list_sync_runs", json!({"connection_id": bank})),
+        (
+            "get_agent_activity",
+            json!({"from": "2026-10-01", "to": "2026-10-07"}),
+        ),
     ]);
     Household {
         world,
