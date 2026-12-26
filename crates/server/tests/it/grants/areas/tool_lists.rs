@@ -88,6 +88,7 @@ async fn household() -> Household {
         "get_cash_projection",
         "get_future",
         "get_net_worth",
+        "get_net_worth_change",
         "get_fx_coverage",
         "list_connections",
         "list_rules",

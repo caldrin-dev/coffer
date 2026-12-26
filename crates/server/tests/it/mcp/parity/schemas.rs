@@ -52,6 +52,7 @@ async fn every_tool_says_how_to_read_it() {
         "get_cash_projection",
         "get_future",
         "get_net_worth",
+        "get_net_worth_change",
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         let description = tool["description"].as_str().unwrap();

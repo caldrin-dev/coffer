@@ -19,7 +19,7 @@ pub(super) const ROWS: &[Row] = &[
                own answer wins. `is` is the answer, and `said_by` who gave it. `unlinked` `true` \
                finds those that wait for one, `by` `agents` what agents answered. `set_buyer` \
                answers or corrects one. Accounts whose transactions this token can't read are \
-               left out without a word. For more, send `next` as `after`.",
+               left out without a word.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {

@@ -88,6 +88,7 @@ test('each read tool answers what its operation answers, as the document says', 
     ['get_forecast', {}, '/forecast'],
     ['get_plan_vs_actual', { from: month }, `/reports/plan-vs-actual?from=${month}`],
     ['get_net_worth', {}, '/reports/net-worth'],
+    ['get_net_worth_change', {}, '/reports/net-worth-change'],
     ['get_fx_coverage', {}, '/fx/coverage'],
     ['list_fx_rates', { currency: 'CAD', from: '2026-01-01', to: '2026-01-31' }, `/fx/rates?${rates}`],
   ];

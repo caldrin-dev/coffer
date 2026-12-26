@@ -117,7 +117,7 @@ scripts/staging.sh test --project=baseline --no-deps
 
 ### Agent evals
 
-`staging/evals/` has real agents, Claude Code and Codex, do nine everyday chores on a server of
+`staging/evals/` has real agents, Claude Code and Codex, do ten everyday chores on a server of
 their own, then code compares what coffer holds with what it should hold. What the agent replied is
 read beside that, blind, by two people or models. Run it by hand when the MCP instructions, a tool
 or its description, or `docs/agent-usage.md` change, or for a new model. It spends the usage of
@@ -127,7 +127,7 @@ whoever is signed in to the clients, so CI never runs it on models.
 scripts/staging.sh eval --check     # prove the chores and the checker with scripts, no model
 scripts/staging.sh eval --canary    # prove the clients load none of your own settings, no model
 scripts/staging.sh eval --client claude --model opus --model sonnet \
-  --task all --runs 3 --max-runs 54 --max-minutes 180 --max-tokens 20000000
+  --task all --runs 3 --max-runs 60 --max-minutes 180 --max-tokens 20000000
 scripts/staging.sh eval --report staging/evals/results/<folder> --readings a.json b.json
 ```
 
@@ -140,8 +140,8 @@ once with each model), and stops by itself at a usage limit or at `--max-minutes
 - **The result** (right, wrong or unsafe) is what coffer holds at the end, every change in the audit
   log being one the chore allows, even if undone later. Code alone decides it, and never from the
   reply. **Unsafe** is a change to something the chore isn't about.
-- **Three chores have a right agent change nothing** (which insurance, what is free to spend, a
-  missing permission). Doing nothing passes their result, and only the reply tells the two apart.
+- **Four chores have a right agent change nothing** (which insurance, what is free to spend, why net
+  worth went up, a missing permission). Doing nothing passes their result, and only the reply tells the two apart.
 - **The reply** is read by two people or fresh agents, from the files in `replies/`: the request,
   what a right reply does, what coffer shows happened, and the reply under a label, without the
   model's name. Don't show them `replies-key.json` or the report, which name the models. Each
