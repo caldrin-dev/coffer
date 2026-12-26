@@ -3,7 +3,7 @@
 //! few characters.
 
 use coffer_server::ledger::categories::CategoryPatch;
-use coffer_server::testkit::count_statements;
+use coffer_server::testkit::{ONE_CONNECTION, TestServer, count_statements};
 
 use super::state::{ask, state_of, world_with_passkey};
 use super::*;
@@ -269,7 +269,10 @@ async fn a_planned_item_names_the_category_of_each_of_its_versions() {
 /// names are asked for once.
 #[tokio::test]
 async fn a_longer_list_asks_the_database_no_more_often() {
-    let filed = filed_in(world().await).await;
+    // One connection: a new one would run a statement of its own inside whatever is counted.
+    let mut server = TestServer::with_env(&[(ONE_CONNECTION, "1")]).await;
+    let fake = server.use_fake_provider();
+    let filed = filed_in(world_over(server, fake).await).await;
     let write = filed.world.token(Scope::Write, Vec::new()).await.1;
     let post = async |uri: &str, body: Value| {
         let (status, _) = filed
