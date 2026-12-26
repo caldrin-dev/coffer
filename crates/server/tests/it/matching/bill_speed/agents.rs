@@ -205,9 +205,32 @@ async fn writes_beside_100_bills() {
         times[5].push(started.elapsed());
         edit.unwrap();
     }
+    // The purchase paid a little of a bill that is paid, another amount of it each time.
+    let mut answers = Vec::new();
+    let of_one = BillFilter {
+        item: Some(plan[2]),
+        ..BillFilter::default()
+    };
+    let answered = format!("/api/v1/plan-items/{}/bills", plan[2]);
+    for at in 0..TIMES {
+        let page = world.ledger.list_bills(&world.alice, &of_one).await;
+        let page = page.unwrap();
+        let (item, listed) = (json!(page.plan_items[0]), json!(page.items));
+        let mut listed = listed.as_array().unwrap().iter();
+        let paid = listed.find(|bill| bill["state"] == "paid").unwrap();
+        let part = json!({
+            "due_on": paid["due_on"],
+            "transaction": bought.id,
+            "minor_units": 1 + at % 2,
+        });
+        let says = json!({"revision": item["revision"], "paid_by": [part]});
+        answers.push(sent(&app, &token, (Method::PUT, &answered), &says).await);
+    }
+    let answered = median(answers);
     let [filed, costs, named, deleted, hers, her_costs] = times.map(median);
     println!(
-        "an agent files {filed:.2?}, plans {costs:.2?}, names {named:.2?}, deletes {deleted:.2?}; \
+        "an agent files {filed:.2?}, plans {costs:.2?}, names {named:.2?}, deletes {deleted:.2?}, \
+         says what paid a bill {answered:.2?}; \
          a member writes a note {hers:.2?}, plans {her_costs:.2?}"
     );
 }
