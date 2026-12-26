@@ -115,6 +115,22 @@ async fn a_payment_is_replaced_only_by_as_much() {
     }
 }
 
+/// What was replaced is kept nowhere. Once the word is taken back, the bill was never paid by what is
+/// left, so it costs the 1,200 planned since, and coffer matches the replaced payment as a new one.
+#[tokio::test]
+async fn a_word_that_replaced_a_payment_opens_the_bill_as_it_goes() {
+    let rent = Rent::paid_by_name(1_000, &[600, 400]).await;
+    let right = rent.pays_clothes("2026-11-09", 400).await;
+    rent.is_told(false, paid_by(NOVEMBER, right)).await;
+    rent.change(&plans(1_200)).await;
+
+    let alice = &rent.world.alice;
+    rent.takes_back(alice, NOVEMBER).await.unwrap();
+
+    let open = json!(["open", 1_200, 200, [600, 400]]);
+    assert_eq!(rent.sees(NOVEMBER).await, open);
+}
+
 /// Of two of coffer's links the one that fits stays whole, and the other's payment is free. If neither
 /// fits, the one that is enough stays for what is needed.
 #[tokio::test]
