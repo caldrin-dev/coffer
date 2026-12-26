@@ -226,6 +226,13 @@ Only the sync knows a correction, since only it knows that a bank says something
 and the trigger of migration 0068 exempts that one change. Any other change of an amount has coffer's links judged again: a merge, an un-merge, an unbinding, a statement undone, or a transaction that shows
 another of its records. So a writer that says nothing never keeps a wrong link. Each link that follows is audited as `bill.link_corrected`.
 
+- **What was taken off is noted before anyone asks whether the bill was paid,** from the payment and its links alone, so it is kept for a bill that has no date for now or whose item can't be read. Whoever reads the bill asks:
+  it was paid if what its payments pay and what banks took off them come to its amount. No more is taken off than the bill costs. It is forgotten once the bill is open for another reason.
+- **One sync can take off one payment and add to another.** Of a bill that wasn't paid before, nothing is noted then, as the two together would say that it was: 500 and 300 of 1,000 become 400 and 600, and the bill is paid now, not before.
+- **An approximate bill asks what all its payments pay together.** While that is at least 25% of the bill, the least by which coffer closes one by itself, it stays closed: 700 and 200 of 1,000 paid it, and the 200 become 1. Under it coffer's own links
+  are judged again, as those of a new payment. "That was all of it" stands whatever is left, as it is somebody's word and not the amount's. A bill for which nothing is left of its payments is open, whoever linked them.
+- **A correction that can't be worked out,** as of an amount too large to hold, has that payment's links judged again. It is logged, and holds up no other payment and no sync.
+
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
 can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it: the
 table refuses one that would. A bank that lowers the amount later changes no link, and only what is left of it counts. A link
@@ -342,7 +349,7 @@ can't read the forecast.
   A link by hand takes the place of coffer's links of that payment and of a refusal, `skipped` or `paid_another_way` of no heavier word. It never takes that of another
   link by hand: that is a 409 that names the bills it pays.
   coffer's own links on the bill give way too, as far as it would be paid more than it asks, the smaller first, and their payments are matched again at once: 600 and 400
-  paid 1,000 by name, and 400 more linked by hand take the place of the 400. Links by hand that would pay a bill more than it asks together are a 409 that names the
+  paid 1,000 by name, and 400 more linked by hand take the place of the 400. A paid bill that this leaves with less costs what is planned now, which cof-1bz.41 is to change. Links by hand that would pay a bill more than it asks together are a 409 that names the
   others and what is left. One payment alone may be more than the bill. An approximate bill is paid by one payment: all of coffer's links give way to one by hand, and a second by hand is that 409.
   What an answer does to payments is decided from the bill as the request found it, and once all is written and matched, each bill answered is held against its answer: "that was all of it" is paid by a payment
   that counts, "skipped" and "paid another way" are closed by that word, "still owed" is open, with nothing paid if payments had closed it, and each payment linked pays what was said. If one isn't so, as when coffer would have
@@ -395,7 +402,8 @@ can't read the forecast.
   - **No line** comes from what isn't an agent's write: the calendar, a change of the household's zone, a bank or the server. Nor from what a mark "approximate" that stood before frees as a payment comes to pay the bill. An item that can't be
     read is left out until it can.
   - **A bank that corrects a payment** leaves a bill that was paid at the amount it was paid at (§5), so nothing is owed for less and there is no line. A payment that the bank takes back opens the bill at what is planned now.
-    If that is an agent's lower amount, no line says so.
+    If that is an agent's lower amount, no line says so. One line can come from a bank: an agent's write also works off the corrections that a failed matching left, and an approximate bill that opens for one of those (§5) may be listed as lowered by
+    that agent. The bill did open, so the member is told of something true.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
 - "Still owed" of a bill whose payment pays other dates of the item too is a 409 that names those dates, as they would open in silence: refuse the
   payment by itself, or first take back what was said of this bill. Another answer in the place of "still owed" takes back the refusals it made.
@@ -436,6 +444,7 @@ spending, matched like any other. A link that a person or an agent made never go
 among those the write noted, those of the items it noted, those already marked `left_out` and those dated after today, never
 among all links: a change to an account notes every item, so it does look at them all. A payment that is left out as its day hasn't come, by the
 bank's date or because the household's zone went back a day, waits in `bills_to_match`, and the job looks at it when that day comes.
+Until then its bill is shown open and goes on costing what it was paid at, whatever is planned or a bank corrects meanwhile: a change of zone is no change of what was done.
 
 An edit that changes no bill (a name, a note, a hint, a tier) reads none, so a row of the item that can't be read doesn't stop it. One
 that changes what the item owes, or when, is refused while such a row is there: nobody could say what was paid.
