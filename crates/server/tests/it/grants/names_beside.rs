@@ -315,10 +315,9 @@ async fn a_longer_list_asks_the_database_no_more_often() {
         fill(made.await.unwrap().id).await;
     }
 
-    for (few, many) in few.into_iter().zip(count().await) {
-        assert!(few.1 > 0, "the database is asked");
-        assert_eq!(many, (few.0 + 6, few.1), "rows and statements");
-    }
+    assert!(few.iter().all(|(_, asked)| *asked > 0));
+    let expected: Vec<_> = few.iter().map(|(rows, asked)| (rows + 6, *asked)).collect();
+    assert_eq!(count().await, expected, "rows and statements");
 }
 
 /// A rename moves the state, or the phone would show the old name, and no purchase's revision,
