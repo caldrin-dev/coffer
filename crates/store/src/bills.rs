@@ -17,6 +17,7 @@ use crate::convert::{corrupt, int, parsed, parsed_opt, text, time};
 use crate::members::expect_one;
 use crate::{Store, StoreError, StoreTx};
 
+mod corrected;
 mod first;
 mod left_out;
 pub(crate) mod lowered;

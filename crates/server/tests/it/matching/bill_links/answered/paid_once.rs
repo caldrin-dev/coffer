@@ -68,7 +68,7 @@ impl Rent {
         payments_on(&shown, on)
     }
 
-    async fn is_approximate(&self, approximate: bool) {
+    pub(super) async fn is_approximate(&self, approximate: bool) {
         assert_eq!(self.marks(approximate).await, 200);
     }
 }

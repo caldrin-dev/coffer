@@ -7,9 +7,11 @@
 //! domain's rules need, `kept` what a change of plan leaves of bills already paid, and `said` what
 //! people said of a payment that is merged or deleted, or of an item that is deleted. `standing`
 //! says which links stand once something they rest on changed, and `again` which go because their
-//! payment counts again and their bill was paid meanwhile. `whose` alone says whose word stands.
+//! payment counts again and their bill was paid meanwhile. Before all of them, `corrected` has links
+//! follow the payments that banks corrected. `whose` alone says whose word stands.
 
 mod again;
+mod corrected;
 mod first;
 mod input;
 mod kept;
@@ -197,6 +199,7 @@ impl Matcher {
         touched: &BillsTouched,
     ) -> Result<(), StoreError> {
         let (day, month) = self.today(tx, now).await?;
+        corrected::follow(tx, now, (day, month)).await?;
         // A bill that is open again costs what is planned, and all is read again with that before
         // any payment is offered to it. Each round but the last takes off an amount that was kept.
         let (household, mut unreadable) = loop {
@@ -655,6 +658,16 @@ async fn audit(
         .set("due_on", link.bill.on)
         .set("amount_minor", link.amount_minor)
         .set("basis", link.basis.as_str());
+    audit_changes(tx, now, action, link, changes).await
+}
+
+async fn audit_changes(
+    tx: &mut StoreTx,
+    now: Timestamp,
+    action: &str,
+    link: &BillLink,
+    changes: AuditChanges,
+) -> Result<(), StoreError> {
     let entry = AuditEntry {
         actor: AuditActor::System {
             reason: REASON.to_owned(),
