@@ -66,7 +66,7 @@ pub(in crate::forecast) fn not_needed(
     reduction: &Reduction,
 ) -> Result<Vec<Caution>, ForecastError> {
     let month = month_of(input.as_of)?;
-    let covers = CoverMoves::read(input, month)?;
+    let covers = CoverMoves::read_with_bills(input, month, &reduction.by_item)?;
     if covers.given.is_empty() {
         return Ok(Vec::new());
     }

@@ -35,8 +35,7 @@ use super::{
 use crate::ids::{CoverId, PlannedItemId};
 use crate::money::{Currency, Money};
 use crate::plan::{
-    CalendarMonth, CoverSource, GoalDraw, PlanDirection, PlanSchedule, PlanTier, SettlementKind,
-    may_lend,
+    CalendarMonth, CoverSource, GoalDraw, PlanDirection, PlanSchedule, PlanTier, may_lend,
 };
 
 mod last_month;
@@ -139,29 +138,20 @@ impl Figures {
     }
 
     /// Those of a bill or a one-off in `month`: each occurrence is paid, settled or still needed
-    /// on its own.
+    /// on its own, and one paid in part is both spent and left.
     pub(super) fn of_payments(
         item: &ItemInput,
         adjustment: &ItemAdjustment,
         month: CalendarMonth,
     ) -> Self {
-        let planned = i128::from(item.amount.minor_units);
         let mut figures = Self::default();
-        for occurrence in occurrences_paid(item, adjustment, month) {
-            figures.planned += planned;
-            let paid = occurrence
-                .paid
-                .map(|paid| i128::from(paid.amount.minor_units));
-            match (occurrence.settled, paid) {
-                (Some(SettlementKind::Paid), _) => figures.spent += planned,
-                (Some(SettlementKind::Skipped), _) => figures.saved += planned,
-                (None, Some(paid)) => {
-                    figures.spent += paid;
-                    figures.over += (paid - planned).max(0);
-                    figures.saved += (planned - paid).max(0);
-                }
-                (None, None) => figures.left += planned,
-            }
+        for one in occurrences_paid(item, adjustment, month) {
+            let comes_to = one.spent + one.left;
+            figures.planned += one.cost;
+            figures.spent += one.spent;
+            figures.left += one.left;
+            figures.over += (comes_to - one.cost).max(0);
+            figures.saved += (one.cost - comes_to).max(0);
         }
         figures
     }
@@ -218,11 +208,13 @@ struct Party {
     since: CalendarMonth,
 }
 
-/// The stored outflows with a bucket or a goal in `month`. A budget of `long` plans its period.
+/// The stored outflows with a bucket or a goal in `month`. A budget of `long` plans its period, and
+/// a bill what its dates cost, as `by_item` says.
 fn parties(
     items: &[ItemInput],
     month: CalendarMonth,
     long: &[LongBudget],
+    by_item: &[ItemAdjustment],
 ) -> Result<BTreeMap<PlannedItemId, Party>, ForecastError> {
     let mut parties = BTreeMap::new();
     for (index, item) in items.iter().enumerate() {
@@ -238,11 +230,15 @@ fn parties(
             let first = CalendarMonth::of(one.period.from);
             (each, first.map_err(|_| ForecastError::OutOfRange)?)
         } else {
-            let occurrences = count(&item.occurrences_in(month))?;
-            if !is_goal && occurrences == 0 && !skips_a_month(item, month) {
+            let dates = item.occurrences_in(month);
+            if !is_goal && dates.is_empty() && !skips_a_month(item, month) {
                 continue;
             }
-            (each * i128::from(occurrences), month)
+            let adjustment = by_item.get(index);
+            let costs = dates.into_iter().filter_map(|on| {
+                adjustment.map_or(Some(each), |adjustment| adjustment.cost_on(item, on))
+            });
+            (costs.sum(), month)
         };
         let party = Party {
             index,
@@ -257,8 +253,8 @@ fn parties(
     Ok(parties)
 }
 
-/// What an input's covers move in one month. It is read from the plan alone, so it is the same
-/// whatever was spent, paid or settled.
+/// What an input's covers move in one month. It is read from the plan and what each bill costs, so
+/// it is the same whatever was spent or paid of that.
 pub(super) struct CoverMoves {
     month: CalendarMonth,
     /// One per item, in input order.
@@ -274,7 +270,18 @@ pub(super) struct CoverMoves {
 }
 
 impl CoverMoves {
+    /// From the plan alone, for whoever reads only what budgets and goals gave and got before
+    /// `month`: a bill keeps no cover of an earlier month.
     pub(super) fn read(input: &ForecastInput, month: CalendarMonth) -> Result<Self, ForecastError> {
+        Self::read_with_bills(input, month, &[])
+    }
+
+    /// `by_item` holds the bills of each item, in input order.
+    pub(super) fn read_with_bills(
+        input: &ForecastInput,
+        month: CalendarMonth,
+        by_item: &[ItemAdjustment],
+    ) -> Result<Self, ForecastError> {
         let mut moves = vec![Moves::default(); input.items.len()];
         let mut cautions = Vec::new();
         if input.covers.is_empty() {
@@ -288,7 +295,7 @@ impl CoverMoves {
             });
         }
         let long = long_budgets(&input.items, month)?;
-        let mut parties = parties(&input.items, month, &long)?;
+        let mut parties = parties(&input.items, month, &long, by_item)?;
         let mut covers: Vec<&CoverInput> = input
             .covers
             .iter()

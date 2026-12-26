@@ -33,12 +33,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::Date;
 
 use super::bill_matching::{Bill, Matching};
+use super::bills_paid::paid_by;
 use super::buckets::is_long_budget;
 use super::covers::{CoverMoves, Moves};
 use super::months::MonthsRecord;
 use super::todays_bills::{self, TodaysBills, budgets_of};
 use super::types::{
-    Caution, ForecastError, ForecastInput, ItemInput, LineSource, OccurrencePayment, PaidBy,
+    Caution, ForecastError, ForecastInput, ItemInput, LineSource, OccurrencePayment,
 };
 use super::{income_arrived, money};
 use crate::bills::{self, BillState, Bills};
@@ -60,8 +61,11 @@ pub(super) struct Occurrence {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ItemAdjustment {
-    /// What [`Bills`] says of its dates, by date. One that isn't here is to come.
+    /// What [`Bills`] says of its dates, by date.
     pub(super) bills: Vec<bills::Bill>,
+    /// The date of the last bill of its item, in whichever input that is. Of a bill or a one-off,
+    /// a later date is to come, and an earlier one that isn't in `bills` is no bill.
+    pub(super) last_bill_on: Option<Date>,
     /// What comes off a budget's occurrences this month.
     pub(super) reduced_by: i128,
     /// What spending took off a budget's need. With covers that isn't `reduced_by`: what it was
@@ -156,6 +160,12 @@ pub(super) fn is_stored_budget(item: &ItemInput) -> bool {
         && matches!(item.schedule, PlanSchedule::Recurring { .. })
 }
 
+/// Whether [`Bills`] holds the dates of `item`: a stored recurring bill or a one-off going out.
+pub(super) fn is_bill(item: &ItemInput) -> bool {
+    let is_goal = matches!(item.schedule, PlanSchedule::Goal { .. });
+    pool_key(item).is_some() && !is_stored_budget(item) && !is_goal
+}
+
 /// The first day `item`'s occurrences count from. An inflow counts from the day after
 /// `as_of`: a balance dated `as_of` may already hold that day's money, so counting it
 /// could count it twice, and if it hasn't arrived the surplus reads low, the safe direction.
@@ -225,6 +235,8 @@ pub(super) fn reduce_with(
         month_budgets,
         refund_cautions,
     } = todays_bills::read(input, end_exclusive, spent_through, &spent, closed)?;
+    #[cfg(test)]
+    let answers = super::tests::by_hand::instead_of(answers);
 
     let mut by_item = with_bills(input, &answers);
     let Outcome {
@@ -257,7 +269,7 @@ pub(super) fn reduce_with(
         .copied()
         .filter(|&key| taken(key).is_assumed)
         .collect();
-    let covers = CoverMoves::read(input, in_month)?;
+    let covers = CoverMoves::read_with_bills(input, in_month, &by_item)?;
     let mut past_budgets = left_to_budgets.clone();
     for (index, taken) in spend_on_budgets(month_budgets, &mut past_budgets) {
         if let Some(adjustment) = by_item.get_mut(index) {
@@ -288,23 +300,22 @@ pub(super) fn reduce_with(
 fn with_bills(input: &ForecastInput, answers: &Bills) -> Vec<ItemAdjustment> {
     let of_item = |item: &ItemInput| {
         let LineSource::PlannedItem { id } = item.source else {
-            return Vec::new();
+            return ItemAdjustment::default();
         };
         let mut found: Vec<bills::Bill> = answers.of(id).cloned().collect();
-        if let (Some(first), Some(last)) = (found.first(), found.last()) {
-            let until = last.id.on.tomorrow().unwrap_or(Date::MAX);
+        let last_bill_on = found.last().map(|bill| bill.id.on);
+        if let (Some(first), Some(last)) = (found.first(), last_bill_on) {
+            let until = last.tomorrow().unwrap_or(Date::MAX);
             let its_own = item.occurrences(first.id.on, until);
             found.retain(|bill| its_own.binary_search(&bill.id.on).is_ok());
         }
-        found
-    };
-    let items = input.items.iter();
-    items
-        .map(|item| ItemAdjustment {
-            bills: of_item(item),
+        ItemAdjustment {
+            bills: found,
+            last_bill_on,
             ..ItemAdjustment::default()
-        })
-        .collect()
+        }
+    };
+    input.items.iter().map(of_item).collect()
 }
 
 /// What the occurrences add up to, across items.
@@ -361,25 +372,6 @@ fn record_bills(
     Ok(outcome)
 }
 
-/// What paid `bill`, if a payment did.
-pub(super) fn paid_by(bill: &bills::Bill) -> Result<Option<PaidBy>, ForecastError> {
-    let currency = bill.amount.currency;
-    let Some(first) = bill.paid_by.first() else {
-        return Ok(None);
-    };
-    let paid: i128 = bill
-        .paid_by
-        .iter()
-        .map(|one| i128::from(one.amount_minor))
-        .sum();
-    Ok(Some(PaidBy {
-        transaction: first.transaction,
-        posted_on: first.posted_on,
-        amount: money(paid, currency)?,
-        difference: money(paid - i128::from(bill.amount.minor_units), currency)?,
-    }))
-}
-
 /// Enters one unsettled bill. One dated `as_of` or later owes nothing yet: paid, it is listed for
 /// what paid it and needs nothing; if not, it counts in full, from the window, and only today's is
 /// listed. Every day of a `closed` month has passed.
@@ -426,7 +418,7 @@ fn record(
         outcome.bill_cautions.push(Caution::BillUnpaidLastMonth {
             item: item.source,
             on,
-            amount,
+            amount: money(held, currency)?,
         });
     } else if let Some(category) = bill.category {
         let gap = outcome.not_seen.entry((category, currency)).or_default();

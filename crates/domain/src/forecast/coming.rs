@@ -146,8 +146,11 @@ pub fn compute_coming(input: &ForecastInput, through: Date) -> Result<Coming, Co
             date(bill.id.on, bill.amount, true, held)
         }));
         let to_come = still_needed(item, adjustment, as_of, until)?.dates;
-        let to_come = to_come.into_iter();
-        dates.extend(to_come.map(|on| date(on, item.amount, false, item.amount)));
+        for due in to_come.into_iter().filter(|due| due.needed > 0) {
+            let of_item = |minor| super::money(minor, item.amount.currency);
+            let cost = adjustment.cost_on(item, due.on).unwrap_or(due.needed);
+            dates.push(date(due.on, of_item(cost)?, false, of_item(due.needed)?));
+        }
         if dates.len() > COMING_MAX_DATES {
             return Err(ComingError::TooManyDates);
         }

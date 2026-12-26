@@ -575,19 +575,26 @@ fn bills_that_differ(
         let LineSource::PlannedItem { id } = item.source else {
             continue;
         };
-        for occurrence in occurrences_paid(item, adjustment, buckets.month) {
-            let (Some(paid), None) = (occurrence.paid, occurrence.settled) else {
+        let bills = occurrences_paid(item, adjustment, buckets.month).filter_map(|one| one.bill);
+        for bill in bills {
+            let Some(payment) = super::bills_paid::largest_payment(bill) else {
                 continue;
             };
-            if paid.difference.minor_units != 0 {
+            let of_bill = |minor_units| Money {
+                minor_units,
+                ..bill.amount
+            };
+            // What all its payments paid, though only one can be named.
+            let difference = bill.paid_minor.saturating_sub(bill.amount.minor_units);
+            if difference != 0 {
                 by_item.entry(id).or_default().push(LookEntry::BillDiffers {
                     item: id,
                     name: item.name.clone(),
-                    on: occurrence.on,
-                    planned: item.amount,
-                    paid: paid.amount,
-                    difference: paid.difference,
-                    transaction: paid.transaction,
+                    on: bill.id.on,
+                    planned: bill.amount,
+                    paid: of_bill(bill.paid_minor),
+                    difference: of_bill(difference),
+                    transaction: payment.transaction,
                 });
             }
         }

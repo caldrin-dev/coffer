@@ -13,6 +13,7 @@ use jiff::civil::Date;
 use super::bill_matching::bills_looked_at_from;
 use super::reduction::ItemAdjustment;
 use super::{ForecastError, ForecastInput, ItemInput, SettledLine, count, money};
+use crate::bills::Bill;
 use crate::plan::{CalendarMonth, SettlementKind};
 
 /// Whether `item`'s occurrence on `on` is in a settled month.
@@ -41,21 +42,22 @@ pub(super) fn settled_lines(
     let mut lines = Vec::new();
     for (item, adjustment) in input.items.iter().zip(by_item) {
         // By date, so that a month's are side by side.
-        let settled: Vec<(CalendarMonth, SettlementKind, Date)> = adjustment
+        let settled: Vec<(CalendarMonth, SettlementKind, &Bill)> = adjustment
             .bills
             .iter()
             .filter(|bill| window.contains(&bill.id.on))
             .filter_map(|bill| {
                 let month = CalendarMonth::of(bill.id.on).ok()?;
-                Some((month, bill.closed_by_word()?, bill.id.on))
+                Some((month, bill.closed_by_word()?, bill))
             })
             .collect();
         for of_month in settled.chunk_by(|one, other| (one.0, one.1) == (other.0, other.1)) {
             let Some(&(month, kind, _)) = of_month.first() else {
                 continue;
             };
-            let dates: Vec<Date> = of_month.iter().map(|&(_, _, on)| on).collect();
-            let occurrences = count(&dates)?;
+            let bills = of_month.iter().map(|&(_, _, bill)| bill);
+            let dates: Vec<Date> = bills.clone().map(|bill| bill.id.on).collect();
+            let cost = bills.map(|bill| i128::from(bill.amount.minor_units)).sum();
             lines.push(SettledLine {
                 source: item.source,
                 name: item.name.clone(),
@@ -63,11 +65,8 @@ pub(super) fn settled_lines(
                 category: item.category,
                 month,
                 kind,
-                occurrences,
-                amount: money(
-                    i128::from(item.amount.minor_units) * i128::from(occurrences),
-                    item.amount.currency,
-                )?,
+                occurrences: count(&dates)?,
+                amount: money(cost, item.amount.currency)?,
             });
         }
     }

@@ -293,25 +293,27 @@ fn bucket(
     }))
 }
 
-/// What paid each occurrence of `item`, a bill or a one-off, in `month`, but those a person
-/// settled.
+/// What each payment paid of the occurrences of `item`, a bill or a one-off, in `month`, but those a
+/// person settled.
 fn payments(
     item: &ItemInput,
     adjustment: &ItemAdjustment,
     month: CalendarMonth,
 ) -> Vec<BucketPayment> {
-    occurrences_paid(item, adjustment, month)
-        .filter(|occurrence| occurrence.settled.is_none())
-        .filter_map(|occurrence| {
-            let paid = occurrence.paid?;
-            Some(BucketPayment {
-                on: occurrence.on,
-                transaction: paid.transaction,
-                posted_on: paid.posted_on,
-                amount: paid.amount,
-            })
+    let bills = occurrences_paid(item, adjustment, month).filter_map(|one| one.bill);
+    let unsettled = bills.filter(|bill| bill.closed_by_word().is_none());
+    let payments = unsettled.flat_map(|bill| {
+        bill.paid_by.iter().map(|paid| BucketPayment {
+            on: bill.id.on,
+            transaction: paid.transaction,
+            posted_on: paid.posted_on,
+            amount: Money {
+                minor_units: paid.amount_minor,
+                ..bill.amount
+            },
         })
-        .collect()
+    });
+    payments.collect()
 }
 
 fn goal_bucket(
