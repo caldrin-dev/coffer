@@ -30,6 +30,10 @@ const SNAPSHOT: &str = include_str!("../../../../docs/api/openapi.json");
 const MATCHED: HeaderName = HeaderName::from_static("x-test-matched-path");
 
 /// The OpenAPI document as JSON.
+mod clear;
+mod null_inside;
+mod null_said;
+
 fn document_json() -> Value {
     serde_json::to_value(document()).unwrap()
 }
