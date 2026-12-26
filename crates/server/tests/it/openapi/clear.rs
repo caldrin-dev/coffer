@@ -145,20 +145,20 @@ fn every_union_and_its_alternatives_have_a_name_and_a_tag() {
     }
 }
 
-/// What is sent, as clients of the last release read it, and the alternative the document has
-/// for it.
+/// A union and one of its values: what is sent, the alternative's name and the exact JSON.
+type Sample = (&'static str, Value, &'static str, Value);
+
+fn wire(value: &dyn erased::Json) -> Value {
+    value.json()
+}
+
+/// The unions of the plan, its forecast and what needs a look.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table: a row for each union, and nothing to follow between them"
-)]
-fn a_union_is_sent_as_before_and_as_its_named_alternative_says() {
-    let account = AccountId::new();
+fn a_union_of_the_plan_is_sent_as_before_and_as_its_named_alternative_says() {
     let item = PlannedItemId::new();
     let usd = Currency::parse("USD").unwrap();
     let on = "2026-11-05".parse().unwrap();
-    let wire = |value: &dyn erased::Json| value.json();
-    let samples = [
+    assert_sent_as_named([
         (
             "Blocker",
             wire(&Blocker::NoCountedAccounts),
@@ -211,6 +211,21 @@ fn a_union_is_sent_as_before_and_as_its_named_alternative_says() {
             json!({"type": "one_off", "on": "2026-11-05"}),
         ),
         (
+            "LookEntry",
+            wire(&LookEntry::TransactionsToCheck { count: 4 }),
+            "TransactionsToCheck",
+            json!({"kind": "transactions_to_check", "count": 4}),
+        ),
+    ]);
+}
+
+/// The unions of net worth, the future, the spending reports, transfers and buyers.
+#[test]
+fn a_union_of_the_reports_is_sent_as_before_and_as_its_named_alternative_says() {
+    let account = AccountId::new();
+    let on = "2026-11-05".parse().unwrap();
+    assert_sent_as_named([
+        (
             "FutureBlocker",
             wire(&FutureBlocker::NoDisplayCurrency),
             "NoDisplayCurrency",
@@ -257,18 +272,17 @@ fn a_union_is_sent_as_before_and_as_its_named_alternative_says() {
             json!({"status": "agrees", "rate_on": "2026-11-05"}),
         ),
         (
-            "LookEntry",
-            wire(&LookEntry::TransactionsToCheck { count: 4 }),
-            "TransactionsToCheck",
-            json!({"kind": "transactions_to_check", "count": 4}),
-        ),
-        (
             "BuyerIs",
             wire(&BuyerIs::NotAMember),
             "NotAMember",
             json!("not_a_member"),
         ),
-    ];
+    ]);
+}
+
+/// What is sent, as clients of the last release read it, is what the document has for the
+/// alternative it names.
+fn assert_sent_as_named(samples: impl IntoIterator<Item = Sample>) {
     let document = document_json();
     for (union, sent, alternative, expected) in samples {
         assert_eq!(sent, expected, "{union}{alternative}");
@@ -318,7 +332,7 @@ fn takes_null(schema: &Value) -> bool {
 }
 
 /// The optional fields of `operation`'s body that take `null`, by their path in it.
-fn nullable(document: &Value, operation: &Value) -> BTreeSet<String> {
+pub(super) fn nullable(document: &Value, operation: &Value) -> BTreeSet<String> {
     fn walk(document: &Value, at: &str, schema: &Value, found: &mut BTreeSet<String>) {
         let schema = component(document, schema).unwrap_or(schema);
         walk_items(document, at, schema, found);
@@ -348,12 +362,12 @@ fn nullable(document: &Value, operation: &Value) -> BTreeSet<String> {
     found
 }
 
-fn clears(operation: &Value) -> Option<BTreeSet<String>> {
+pub(super) fn clears(operation: &Value) -> Option<BTreeSet<String>> {
     let fields = operation["x-null-clears"].as_array()?.iter();
     Some(fields.map(|one| one.as_str().unwrap().to_owned()).collect())
 }
 
-fn operation<'a>(document: &'a Value, id: &str) -> &'a Value {
+pub(super) fn operation<'a>(document: &'a Value, id: &str) -> &'a Value {
     let paths = document["paths"].as_object().unwrap().values();
     paths
         .flat_map(|path| path.as_object().unwrap().values())
@@ -388,14 +402,14 @@ fn every_change_says_what_null_does() {
     assert_eq!(clears(batch).unwrap(), of_many.collect());
 }
 
-struct World {
+pub(super) struct World {
     server: TestServer,
     token: String,
-    member: Value,
+    pub(super) member: Value,
 }
 
 impl World {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let server = TestServer::new().await;
         let link = server.identity.bootstrap_link().await.unwrap().unwrap();
         let member = server.authenticator().enroll(&link, "alice", "Alice").await;
@@ -442,81 +456,71 @@ impl World {
     }
 
     /// The answer to what has to succeed.
-    async fn done(&self, method: Method, uri: &str, body: Option<Value>) -> Value {
+    pub(super) async fn done(&self, method: Method, uri: &str, body: Option<Value>) -> Value {
         let (status, answer) = self.ask(method, uri, body.as_ref()).await;
         assert!(status.is_success(), "{uri} {body:?}: {answer}");
         answer
     }
 
-    async fn made(&self, uri: &str, body: Value) -> String {
+    pub(super) async fn made(&self, uri: &str, body: Value) -> String {
         let made = self.done(Method::POST, uri, Some(body)).await;
         made["id"].as_str().unwrap().to_owned()
     }
 }
 
 /// An operation, where it is, where what it changed is read, and a value for each field.
-struct Change {
+pub(super) struct Change {
     operation: &'static str,
     method: Method,
-    uri: String,
-    read: String,
-    set: Value,
+    pub(super) uri: String,
+    pub(super) read: String,
+    pub(super) set: Value,
 }
 
 /// Fields that say how to change rather than what: they are kept nowhere.
 const KEPT_NOWHERE: [&str; 2] = ["expected_revision", "effective_from"];
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table: a row for each operation, after the things they change"
-)]
-async fn changes(world: &World) -> Vec<Change> {
-    let usd = |minor: i64| json!({"minor_units": minor, "currency": "USD"});
-    let account = json!({"name": "Checking", "kind": "checking", "currency": "USD"});
-    let hint = world.made("accounts", account.clone()).await;
-    let changed = world.made("accounts", account).await;
-    let group = world.made("category-groups", json!({"name": "Home"})).await;
-    let other = world.made("category-groups", json!({"name": "Away"})).await;
-    let new = |name: &str| json!({"group": group, "name": name, "kind": "expense"});
-    let category = world.made("categories", new("Food")).await;
-    let moved = world.made("categories", new("Trips")).await;
-    let rule = json!({"match_kind": "contains", "pattern": "SHOP", "category": category});
-    let rule = world.made("rules", rule).await;
-    let schedule = json!({"type": "recurring", "every": 1, "unit": "months",
-                          "anchor_on": "2026-01-28"});
-    let item = json!({"name": "Rent", "category": category, "amount": usd(1_000),
-                      "direction": "outflow", "schedule": schedule});
-    let item = world.made("plan-items", item).await;
-    let bought = json!({"account": hint, "posted_on": "2026-10-01", "minor_units": -500,
-                        "description": "SHOP"});
-    let bought = world.made("transactions", bought).await;
-    let patch = |operation, uri: String, set| Change {
+fn patch(operation: &'static str, uri: String, set: Value) -> Change {
+    Change {
         operation,
         method: Method::PATCH,
         read: uri.clone(),
         uri,
         set,
-    };
+    }
+}
+
+fn usd(minor: i64) -> Value {
+    json!({"minor_units": minor, "currency": "USD"})
+}
+
+/// Every change operation but that of bills, after the things they change.
+pub(super) async fn changes(world: &World) -> Vec<Change> {
+    let account = json!({"name": "Checking", "kind": "checking", "currency": "USD"});
+    let hint = world.made("accounts", account.clone()).await;
+    let changed = world.made("accounts", account).await;
+    let group = world.made("category-groups", json!({"name": "Home"})).await;
+    let food = json!({"group": group, "name": "Food", "kind": "expense"});
+    let category = world.made("categories", food).await;
+    let mut all = of_accounts_and_categories(world, changed, &group).await;
+    all.extend(of_the_household());
+    all.extend(of_what_is_spent(world, &hint, &category).await);
+    all
+}
+
+/// What names an account or a category.
+async fn of_accounts_and_categories(world: &World, account: String, group: &str) -> Vec<Change> {
+    let other = world.made("category-groups", json!({"name": "Away"})).await;
+    let trips = json!({"group": group, "name": "Trips", "kind": "expense"});
+    let moved = world.made("categories", trips).await;
     let categories = |change| Change {
         read: "categories".to_owned(),
         ..change
     };
-    let read = world
-        .done(Method::GET, &format!("transactions/{bought}"), None)
-        .await;
-    let orders = json!({"orders": ["amazon.com:112-1234567-1234567"],
-                        "expected_revision": read["revision"]});
-    world
-        .done(
-            Method::PATCH,
-            &format!("transactions/{bought}"),
-            Some(orders),
-        )
-        .await;
     vec![
         patch(
             "updateAccount",
-            format!("accounts/{changed}"),
+            format!("accounts/{account}"),
             json!({
                 "name": "Held", "kind": "savings", "liquidity": "invested",
                 "include_in_net_worth": false, "include_in_forecast": false, "closed": true,
@@ -538,6 +542,12 @@ async fn changes(world: &World) -> Vec<Change> {
                 "set_apart": true,
             }),
         )),
+    ]
+}
+
+/// The household's settings, one of them for each currency.
+fn of_the_household() -> Vec<Change> {
+    vec![
         patch(
             "updateHouseholdSettings",
             "household/settings".to_owned(),
@@ -566,6 +576,34 @@ async fn changes(world: &World) -> Vec<Change> {
                 }),
             )
         },
+    ]
+}
+
+/// A purchase, and the rule and the planned item that say what it is.
+async fn of_what_is_spent(world: &World, hint: &str, category: &str) -> Vec<Change> {
+    let rule = json!({"match_kind": "contains", "pattern": "SHOP", "category": category});
+    let rule = world.made("rules", rule).await;
+    let schedule = json!({"type": "recurring", "every": 1, "unit": "months",
+                          "anchor_on": "2026-01-28"});
+    let item = json!({"name": "Rent", "category": category, "amount": usd(1_000),
+                      "direction": "outflow", "schedule": schedule});
+    let item = world.made("plan-items", item).await;
+    let bought = json!({"account": hint, "posted_on": "2026-10-01", "minor_units": -500,
+                        "description": "SHOP"});
+    let bought = world.made("transactions", bought).await;
+    let read = world
+        .done(Method::GET, &format!("transactions/{bought}"), None)
+        .await;
+    let orders = json!({"orders": ["amazon.com:112-1234567-1234567"],
+                        "expected_revision": read["revision"]});
+    world
+        .done(
+            Method::PATCH,
+            &format!("transactions/{bought}"),
+            Some(orders),
+        )
+        .await;
+    vec![
         patch(
             "updateRule",
             format!("rules/{rule}"),

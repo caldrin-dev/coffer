@@ -11,7 +11,7 @@ const EXTENSION: &str = "x-null-clears";
 
 /// Every operation that changes only the fields it is sent, with those fields. In any other
 /// optional field of a request, `null` is the same as leaving it out. `tests/it/openapi/clear.rs`
-/// sends `null` in each and looks at what changed.
+/// and `null_inside.rs` beside it send `null` in each and look at what changed.
 const NULL_CLEARS: [(&str, &[&str]); 13] = [
     ("setBillNames", &[]),
     (

@@ -31,6 +31,7 @@ const MATCHED: HeaderName = HeaderName::from_static("x-test-matched-path");
 
 /// The OpenAPI document as JSON.
 mod clear;
+mod null_inside;
 
 fn document_json() -> Value {
     serde_json::to_value(document()).unwrap()
