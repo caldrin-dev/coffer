@@ -134,6 +134,98 @@ async fn what_a_bank_took_counts_as_somebody_says_how_much_of_the_payment_paid()
     }
 }
 
+/// 500, 300 and 50 paid 800, and the bank takes a little off the 500. Alice says that less of that payment
+/// paid the rent, by as much as there was to spare. Then the bank gives back all or half of what it took:
+/// what it takes off no more doesn't count, whether the payment was linked by coffer or by her.
+#[tokio::test]
+async fn what_a_bank_gives_back_is_taken_off_no_more() {
+    for by_hand in [false, true] {
+        for (corrected, said, given_back, left) in [(498, 448, 500, 402), (490, 440, 495, 410)] {
+            let case = format!("by hand: {by_hand}, back to {given_back}");
+            let rent = Rent::paid_by_name(800, &[300]).await;
+            let more = rent.pays_clothes("2026-11-09", 50).await;
+            let paid = rent.pays_at_a_bank("2026-11-08", 500, "Purchase").await;
+            if by_hand {
+                rent.is_told(false, paid_by(NOVEMBER, paid.paid)).await;
+            }
+            rent.is_told(false, paid_by(NOVEMBER, more)).await;
+            rent.change(&plans(1_200)).await;
+            rent.bank_corrects(&paid, corrected).await;
+            rent.is_told(false, part(NOVEMBER, paid.paid, said)).await;
+            let short = json!(["open", 800, 500 - corrected, [said, 300, 50]]);
+            assert_eq!(rent.sees(NOVEMBER).await, short, "{case}, before");
+
+            rent.bank_corrects(&paid, given_back).await;
+
+            let open = json!(["open", 1_200, left, [said, 300, 50]]);
+            assert_eq!(rent.sees(NOVEMBER).await, open, "{case}");
+        }
+    }
+}
+
+/// 800 paid the rent and the bank took 2 off them. Alice said of another record of the same payment that
+/// it paid the rent too. Whichever of the two is kept, one payment of 798 is left, of which a bank took 2.
+#[tokio::test]
+async fn what_a_bank_took_stays_as_a_merge_leaves_one_link_to_the_bill() {
+    for keeps_coffers in [false, true] {
+        let rent = Rent::paid_by_name(800, &[]).await;
+        let paid = rent.pays_at_a_bank("2026-11-08", 800, "Purchase").await;
+        rent.change(&plans(1_200)).await;
+        rent.bank_corrects(&paid, 798).await;
+        let hers = rent.has_another_record(8, 798).await;
+        rent.is_told(false, paid_by(NOVEMBER, hers)).await;
+        let twice = json!(["paid", 800, 0, [798, 2]]);
+        assert_eq!(rent.sees(NOVEMBER).await, twice);
+
+        let (kept, gone) = if keeps_coffers {
+            (paid.paid, hers)
+        } else {
+            (hers, paid.paid)
+        };
+        rent.joins(kept, gone).await;
+
+        let case = format!("coffer's is kept: {keeps_coffers}");
+        let left = json!(["open", 800, 2, [798]]);
+        assert_eq!(rent.sees(NOVEMBER).await, left, "{case}");
+        let link = (NOVEMBER.to_owned(), 798, "member");
+        assert_eq!(rent.links().await, [link], "{case}");
+        let went = rent.logged("bill.unlink", "basis").await;
+        assert_eq!(went, ["name"], "{case}");
+    }
+}
+
+/// 500, 300 and 100 paid 800, and the bank makes the 300 a 100. Alice said of another record of those 100
+/// that all of it paid the storage. Whichever of the two is kept, the rent stands as if she had said it of
+/// the payment itself: 200 are left of its 800.
+#[tokio::test]
+async fn what_a_bank_took_stays_as_a_merge_leaves_nothing_of_the_payment() {
+    for keeps_coffers in [false, true] {
+        let mut rent = Rent::paid_by_name(800, &[500]).await;
+        let more = rent.pays_clothes("2026-11-09", 100).await;
+        let paid = rent.pays_at_a_bank("2026-11-08", 300, "Purchase").await;
+        rent.is_told(false, paid_by(NOVEMBER, more)).await;
+        rent.change(&plans(1_200)).await;
+        rent.bank_corrects(&paid, 100).await;
+        let hers = rent.has_another_record(8, 100).await;
+        let storage = rent.adds_storage().await;
+        let all_of_it = (OF_STORAGE, hers, 100);
+        rent.paid_the_storage(false, &storage, all_of_it).await;
+
+        let (kept, gone) = if keeps_coffers {
+            (paid.paid, hers)
+        } else {
+            (hers, paid.paid)
+        };
+        rent.joins(kept, gone).await;
+
+        let case = format!("coffer's is kept: {keeps_coffers}");
+        let left = json!(["open", 800, 200, [500, 100]]);
+        assert_eq!(rent.sees(NOVEMBER).await, left, "{case}");
+        let went = rent.logged("bill.unlink", "basis").await;
+        assert!(went.is_empty(), "{case}");
+    }
+}
+
 /// 500, 300 and 100 paid 800, and the bank takes 2 off the 500. 200 more of another payment did too. The
 /// 498 and those two come to 798, so 2 of the 300 are needed still: nothing was left to pay, and nothing
 /// is.

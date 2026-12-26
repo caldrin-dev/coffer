@@ -14,7 +14,9 @@ use super::{Standing, every_date};
 /// has a part in that: it has some of its payment left, as `has_rest` says, or a bank took some of it. One
 /// that closed its bill, whatever its amount, does so no more once too little is left of it.
 ///
-/// Of a bill that can't be read nobody knows, so its link stays, as when payments are matched.
+/// Without such a part the bill isn't read: it takes all of the item's bills, and there are as many
+/// links to ask about as a request says things. Of a bill that can't be read nobody knows, so its link
+/// stays, as when payments are matched.
 ///
 /// # Errors
 ///
@@ -25,6 +27,12 @@ pub(crate) async fn is_still_paid(
     has_rest: bool,
     (day, month): (Date, CalendarMonth),
 ) -> Result<bool, StoreError> {
+    if !has_rest {
+        let taken = tx.taken_by_banks_of(link.transaction).await?;
+        if !taken.contains_key(&link.bill) {
+            return Ok(false);
+        }
+    }
     let standing = match read(tx, link, (day, month)).await {
         Ok(standing) => standing,
         Err(error) if error.is_database_fault() => return Err(error),

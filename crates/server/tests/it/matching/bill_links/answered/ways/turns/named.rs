@@ -388,6 +388,68 @@ async fn a_payment_refused_while_the_rent_is_paused_pays_nothing_beside_its_link
     members_words_stand(false, false, turns).await;
 }
 
+/// The turns of the first four cases saved in `turns.txt`, which a seed draws no more since the ways to
+/// draw turns changed: the rent is approximate and paused as a payment is shared; what a payment paid is
+/// the cost, until that is taken back; and, twice, 50 of a payment paid the rent and the rest the
+/// storage, once the name is off. Nobody kept which rent each was drawn for, so each is tried with all
+/// four.
+#[tokio::test]
+async fn the_turns_saved_before_others_were_drawn_hold() {
+    let turn = |(kind, payment, on, by_agent)| Move {
+        kind,
+        payment,
+        on,
+        by_agent,
+    };
+    // As they were saved: the kind, the payment, the day, and whether an agent takes the turn.
+    let approximate_and_paused = vec![
+        (COSTS_ABOUT_WHAT_IS_PAID, 1, 0, false),
+        (bank::CORRECTS, 1, 3, false),
+        (13, 1, 0, false),
+        (PAUSES, 0, 0, false),
+        (MARKS, 0, 0, false),
+        (TAKES_BACK, 0, 0, false),
+        (SHARES, 0, 0, true),
+        (PAYS_STORAGE, 0, 0, false),
+        (bank::CORRECTS, 0, 1, false),
+        (DELETES, 0, 0, true),
+    ];
+    let paid_is_the_cost = vec![
+        (COSTS_ABOUT_WHAT_IS_PAID, 0, 0, false),
+        (bank::CORRECTS, 0, 1, false),
+        (13, 0, 0, false),
+        (COSTS_NOW, 0, 0, false),
+        (15, 0, 0, true),
+        (COSTS_EUROS, 0, 0, true),
+        (COSTS_DOLLARS, 0, 0, false),
+        (TAKES_BACK, 0, 2, false),
+    ];
+    let shared_without_a_name = vec![
+        (TAKES_THE_NAME_OFF, 0, 0, true),
+        (40, 1, 0, false),
+        (SHARES, 0, 0, true),
+        (PAYS_STORAGE, 0, 0, false),
+        (bank::CORRECTS, 0, 1, false),
+        (DELETES, 0, 0, true),
+    ];
+    let shared_beside_a_new_payment = vec![
+        (40, 1, 0, false),
+        (TAKES_THE_NAME_OFF, 0, 0, true),
+        (SHARES, 0, 0, false),
+    ];
+    for turns in [
+        approximate_and_paused,
+        paid_is_the_cost,
+        shared_without_a_name,
+        shared_beside_a_new_payment,
+    ] {
+        for (is_weekly, is_over) in [(false, false), (false, true), (true, false), (true, true)] {
+            let turns = turns.iter().copied().map(turn).collect();
+            members_words_stand(is_weekly, is_over, turns).await;
+        }
+    }
+}
+
 /// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and
 /// Alice says that what paid it was all of it, that it is still owed, and at once that the payment
 /// may pay again and was all of it.

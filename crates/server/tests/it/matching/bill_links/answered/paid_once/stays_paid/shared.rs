@@ -37,7 +37,15 @@ impl Rent {
     async fn joins(&self, kept: TransactionId, gone: TransactionId) {
         let ledger = self.world.server.app_state().ledger;
         let merged = ledger.merge(&self.world.alice, kept, gone, true).await;
-        merged.unwrap();
+        // One typed in would stay whichever is asked for.
+        assert!(merged.unwrap().id == kept, "the other one was kept");
+    }
+
+    /// Another record of a payment of November, which no biller's name fits.
+    async fn has_another_record(&self, day: i8, minor_units: i64) -> TransactionId {
+        let on = date(2026, 11, day);
+        let imported = self.insert(self.checking, on, -minor_units, "Another record");
+        imported.await
     }
 }
 
