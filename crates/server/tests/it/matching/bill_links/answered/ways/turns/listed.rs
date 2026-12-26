@@ -90,6 +90,8 @@ struct State {
     is_paused: bool,
     /// What a bill of each month costs, by the month's first day.
     costs: Vec<(Date, String)>,
+    /// The amount alone, which an open bill costs.
+    planned: BTreeMap<Date, Amount>,
     /// The schedule of this month, and all there are.
     schedule: Value,
     schedules: String,
@@ -125,6 +127,7 @@ impl State {
                 said: Value::Null,
                 is_paused: false,
                 costs: Vec::new(),
+                planned: BTreeMap::new(),
                 schedule: Value::Null,
                 schedules: String::new(),
             };
@@ -166,12 +169,17 @@ impl State {
             let cost = (values.amount, values.direction, values.spending);
             (month.first_day(), format!("{cost:?}"))
         });
+        let planned = months.map(|month| {
+            let amount = json!(record.values_in(month).amount);
+            (month.first_day(), Amount::of(&amount))
+        });
         Self {
             days: of_bills(&record, days),
             bills,
             said,
             is_paused: !item.active,
             costs: costs.into(),
+            planned: planned.into(),
             schedule: json!(item)["schedule"].clone(),
             schedules: format!("{:?}", record.schedules),
         }

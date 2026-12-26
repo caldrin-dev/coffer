@@ -190,7 +190,15 @@ impl Corrected {
             let is_linked = |id: &TransactionId| has.of(now).any(|link| link.transaction == *id);
             kept.off.retain(|id, _| is_linked(id));
             if only_plans(one) && stood == Paid::Whole {
-                let are_there = paid.iter().all(|(id, paid)| pays.get(id) == Some(paid));
+                // One that has no day is no bill: its payments may pay another, as any without a bill.
+                let has_day = was.days.contains(&bill.on);
+                let pays_another = |id: &TransactionId| {
+                    let mut links = has.links.iter().filter(|link| link.transaction == *id);
+                    !has_day && links.any(|link| link.bill != now)
+                };
+                let mut paid = paid.iter();
+                let are_there =
+                    paid.all(|(id, paid)| pays.get(id) == Some(paid) || pays_another(id));
                 assert!(are_there, "a plan took a payment from a bill it had paid");
             }
             if let Some(shown) = is.bills.get(&on) {
@@ -291,6 +299,22 @@ impl Kept {
         if !is_closed(before) && stood != Paid::Whole {
             return;
         }
+        let is_by_word = !now.shown["answer"].is_null()
+            || ["ended", "paid_outside"]
+                .iter()
+                .any(|word| !is.said[word].is_null());
+        // Its payments never came to all of it: one of them closed it as it was approximate. Once
+        // nothing is left of them for it, nothing closes it, as if the bank had taken them back.
+        let is_nothing_left = pays.values().sum::<i64>() == 0;
+        if stood == Paid::Not && !is_by_word && is_nothing_left {
+            self.off.clear();
+            let is_as_planned = costs(now) == is.planned[&bill.on.first_of_month()];
+            assert!(is_as_planned, "a bill that nothing pays costs what it did");
+            let mut links = has.of(bill);
+            let is_another = links.any(|link| !pays.contains_key(&link.transaction));
+            assert!(is_another || !is_closed(now), "nothing closes a bill");
+            return;
+        }
         let is_kept = costs(now) == costs(before);
         assert!(is_kept, "a bank changed what a paid bill costs");
         // One of whose payments doesn't count for now is shown open for that.
@@ -304,10 +328,6 @@ impl Kept {
             assert!(is_closed(now), "a bill that is paid whole is open");
             return;
         }
-        let is_by_word = !now.shown["answer"].is_null()
-            || ["ended", "paid_outside"]
-                .iter()
-                .any(|word| !is.said[word].is_null());
         if has.of(bill).any(|link| link.closes) {
             assert!(is_closed(now), "a bank opened a bill that was closed whole");
         } else if !is_by_word {

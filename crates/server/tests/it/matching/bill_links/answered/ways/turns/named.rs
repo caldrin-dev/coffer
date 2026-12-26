@@ -35,22 +35,127 @@ async fn a_paid_bill_keeps_its_amount_until_the_day_of_its_payment_comes_again()
         ("1,200", turn(plans_1_200, 0, 0), ["open"], [100, 0, 100]),
         ("east", turn(MOVES_EAST, 0, 0), ["paid"], [100, 100, 0]),
     ];
-    for (name, one, [state], [amount, paid, left]) in turns {
-        let second = jiff::SignedDuration::from_secs(1);
-        home.rent.world.server.clock.advance(second);
-        if one.is_a_banks() {
-            home.banks_turn(&one).await;
-        } else {
-            home.turn(&one, &home.rent.world.alice).await.unwrap();
-        }
+    for (name, one, [state], amounts) in turns {
+        home.takes(&one).await;
+        home.shows(name, "2026-11-12", state, amounts).await;
+    }
+}
 
-        let shown = home.rent.shown().await;
+impl Household {
+    /// Carries out a turn that nobody refuses.
+    async fn takes(&self, one: &Move) {
+        let second = jiff::SignedDuration::from_secs(1);
+        self.rent.world.server.clock.advance(second);
+        if one.is_a_banks() {
+            self.banks_turn(one).await;
+            return;
+        }
+        let by = if one.by_agent {
+            &self.agent
+        } else {
+            &self.rent.world.alice
+        };
+        self.begins(one, by).await;
+        self.turn(one, by).await.unwrap();
+    }
+
+    /// What the rent's bill of `on` costs, what is paid of it and what is left, after the turn `name`.
+    async fn shows(&self, name: &str, on: &str, state: &str, amounts: [i64; 3]) {
+        let shown = self.rent.shown().await;
         let mut bills = shown["bills"].as_array().unwrap().iter();
-        let bill = bills.find(|bill| bill["due_on"] == "2026-11-12").unwrap();
+        let bill = bills.find(|bill| bill["due_on"] == on).unwrap();
         let stands = ["amount", "paid", "left"].map(|of| &bill[of]["minor_units"]);
-        assert_eq!(json!(stands), json!([amount, paid, left]), "{name}");
+        assert_eq!(json!(stands), json!(amounts), "{name}");
         assert_eq!(bill["state"], state, "{name}");
     }
+}
+
+/// An agent has the rent fall on the 8th and cost a cent, which 500 and 300 paid. It makes a budget of
+/// the rent, and a bill again that falls on the 5th: the two wait on the 8th, which is no bill's day
+/// any more. Alice plans 800, so they pay the bill of the 5th, as payments without a bill may. That one
+/// was paid at 800: once the bank took 2 off, 2 are left of it, whatever is planned since.
+#[tokio::test]
+async fn payments_that_wait_on_a_day_without_a_bill_pay_another() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 0,
+        on,
+        by_agent,
+    };
+    let (on_the_5th, on_the_8th, costs_a_cent, plans_1_200, less) = (16, 15, 23, 13, 1);
+    let (the_5th, the_8th) = (NOVEMBER, "2026-11-08");
+    // The day of November's bill, with what it costs, what is paid of it and what is left. A budget has
+    // none.
+    let turns = [
+        (
+            turn(on_the_8th, 0, true),
+            Some((the_8th, "open", [1_000, 800, 200])),
+        ),
+        (
+            turn(costs_a_cent, 0, true),
+            Some((the_8th, "paid", [1, 800, 0])),
+        ),
+        (turn(IS_A_BUDGET, 0, true), None),
+        (turn(on_the_5th, 0, true), None),
+        (turn(ENDS_IN_NOVEMBER, 0, false), None),
+        (turn(IS_A_BILL, 0, true), Some((the_5th, "open", [1, 0, 1]))),
+        (
+            turn(COSTS_ABOUT_WHAT_IS_PAID, 0, false),
+            Some((the_5th, "paid", [800, 800, 0])),
+        ),
+        (
+            turn(bank::CORRECTS, less, false),
+            Some((the_5th, "open", [800, 798, 2])),
+        ),
+        (
+            turn(plans_1_200, 0, false),
+            Some((the_5th, "open", [800, 798, 2])),
+        ),
+    ];
+    let home = Household::new(false).await;
+    for (one, bill) in &turns {
+        home.takes(one).await;
+        if let Some((on, state, amounts)) = bill {
+            let name = format!("the turn of kind {}", one.kind);
+            home.shows(&name, on, state, *amounts).await;
+        } else {
+            assert_eq!(home.rent.shown().await["bills"], json!([]));
+        }
+    }
+    let turns = turns.map(|(one, _)| one);
+    members_words_stand(false, false, turns.into()).await;
+}
+
+/// The rent is approximate, so the 50 that an agent says a payment of 300 paid of it close it. Alice
+/// says that the storage has the other 250. The bank corrects the payment to 298, which leaves 48 for
+/// the rent, and then to 198, which leaves nothing: the storage's part is the member's word. A bill
+/// whose payment pays nothing any more isn't paid, so it costs the 900 planned now, and the 500 that
+/// had no bill meanwhile pay it.
+#[tokio::test]
+async fn an_approximate_bill_of_whose_payment_nothing_is_left_opens() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 1,
+        on,
+        by_agent,
+    };
+    let (by_2, by_100) = (1, 3);
+    let turns = [
+        (turn(MARKS, 0, false), [1_000, 800, 0]),
+        (turn(SHARES, 0, true), [1_000, 50, 0]),
+        (turn(PAYS_STORAGE, 0, false), [1_000, 50, 0]),
+        (turn(bank::CORRECTS, by_2, false), [1_000, 48, 0]),
+        (turn(COSTS_ABOUT_WHAT_IS_PAID, 0, false), [1_000, 48, 0]),
+        (turn(bank::CORRECTS, by_100, false), [900, 500, 0]),
+    ];
+    let home = Household::new(false).await;
+    for (one, amounts) in &turns {
+        home.takes(one).await;
+        let name = format!("the turn of kind {}", one.kind);
+        home.shows(&name, NOVEMBER, "paid", *amounts).await;
+    }
+    let turns = turns.map(|(one, _)| one);
+    members_words_stand(false, false, turns.into()).await;
 }
 
 /// The rent was paid until the bank took 2 off a payment of it, so it goes on costing the 800 it was
