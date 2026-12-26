@@ -35,7 +35,7 @@ use super::bill_names::month_of;
 use super::bills::ways::Ways;
 use super::bills::{ItemBillsView, item_as_shown};
 use super::transactions::Patch;
-use super::{Ledger, LedgerError, audit};
+use super::{Ledger, LedgerError, Stale, audit};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
@@ -57,8 +57,6 @@ const OWED_AND_PAID: &str = "a bill is said to be still owed and given a payment
 const NOT_ABOVE_0: &str = "`minor_units` must be above 0: it is what the payment paid of the bill";
 const TWO_AMOUNTS: &str = "`becomes_planned` is said of several payments: the plan has one amount";
 const NO_BILL: &str = "the item has no bill on that date: list its bills to see those there are";
-const CHANGED: &str = "the bills of this item changed since the revision you sent: read them \
-     again, decide again, and send the revision they have then";
 const UNREADABLE: &str = "something stored of this item can't be read, so nobody can say what \
      became of its bills: tell whoever runs the server";
 
@@ -246,7 +244,7 @@ impl Ledger {
     /// [`LedgerError::Denied`] unless [`Self::authorize_plan_write`] allows it, whatever is sent;
     /// [`LedgerError::NotFound`] for an unknown item or a goal; [`LedgerError::Invalid`] for a date
     /// without a bill, a transaction that can't pay it, or an agent that sends no revision;
-    /// [`LedgerError::Conflict`] when the bills aren't as the revision says any more;
+    /// [`LedgerError::ChangedSince`] when the bills aren't as the revision says any more;
     /// [`LedgerError::BillConflict`] when what is said doesn't fit what was paid, or an agent would
     /// change what a member said; [`LedgerError::MayHavePaid`] when a bill said to be paid another
     /// way may have been paid by payments nobody refused; [`LedgerError::PaysOtherBills`] when a
@@ -271,7 +269,7 @@ impl Ledger {
         let shown = item_as_shown((&stored, &ways), item, &named, None)?;
         let sent = asked.revision.as_ref();
         if sent.is_some_and(|sent| *sent != shown.plan_item.revision) {
-            return Err(conflict(CHANGED));
+            return Err(LedgerError::ChangedSince(Stale::Bills(item)));
         }
 
         let speaker = Speaker::of(actor);
