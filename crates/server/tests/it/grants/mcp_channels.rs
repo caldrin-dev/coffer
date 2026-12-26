@@ -139,6 +139,11 @@ fn sample_of_the_household() -> Vec<(&'static str, Value, String)> {
             "/api/v1/reports/net-worth".to_owned(),
         ),
         (
+            "get_net_worth_change",
+            json!({}),
+            "/api/v1/reports/net-worth-change".to_owned(),
+        ),
+        (
             "get_fx_coverage",
             json!({}),
             "/api/v1/fx/coverage".to_owned(),
@@ -192,6 +197,7 @@ async fn a_hidden_account_answers_in_a_tool_as_it_does_in_the_api() {
         ("list_transactions", json!({})),
         ("list_transactions", json!({"view": "full"})),
         ("get_net_worth", json!({})),
+        ("get_net_worth_change", json!({})),
         ("list_plan_items", json!({})),
     ] {
         let answer = tool(&world.server, &token, name, arguments).await;

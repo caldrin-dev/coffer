@@ -214,7 +214,7 @@ pub(super) async fn net_worth(
                    transactions by its last balance, whose change is then in `not_split` and \
                    `not_explained`.\n\n\
                    `status` is `unavailable` when `change` is `null`: `blockers`, or the `cautions` \
-                   of `opening` or `closing`, say why. It is `provisional` with anything \
+                   here, of `opening` or of `closing`, say why. It is `provisional` with anything \
                    `unexplained` or a caution. An account's flags, its class and whose money it is \
                    apply as they stand now to both days, and money that isn't the household's isn't \
                    here.\n\n\
