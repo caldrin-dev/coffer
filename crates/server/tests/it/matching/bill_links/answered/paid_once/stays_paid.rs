@@ -3,6 +3,8 @@
 //! as the bill does without them, and one that it needs in part counts for that part. The rent of
 //! 1,000 is due on 5 November, and today is 15 November.
 
+mod shared;
+
 use super::*;
 
 /// What is planned costs `minor_units` from this month on.

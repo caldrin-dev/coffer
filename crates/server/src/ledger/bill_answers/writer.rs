@@ -66,19 +66,9 @@ impl<'a> Writer<'a> {
         let were_whole = answers.keys().copied();
         let were_whole = were_whole.filter(|on| said(on) == Some(BillSaid::PaidInFull));
         let were_whole = were_whole.collect();
-        let mut were_paid = BTreeSet::new();
-        let mut pays = BTreeMap::new();
-        for bill in stored.bills.of(item) {
-            if is_closed_by_payments(bill, said(&bill.id.on)) {
-                were_paid.insert(bill.id.on);
-            }
-            let payments = bill.payments.iter();
-            pays.extend(payments.map(|link| ((bill.id, link.transaction), link.amount_minor)));
-        }
-        let mut links = Links::default();
-        for link in records.payments {
-            links.put(link, pays.get(&(link.bill, link.transaction)).copied());
-        }
+        let were_paid = stored.bills.of(item);
+        let were_paid = were_paid.filter(|bill| is_closed_by_payments(bill, said(&bill.id.on)));
+        let were_paid = were_paid.map(|bill| bill.id.on).collect();
         let refusals = records.refusals.into_iter();
         Ok(Self {
             tx,
@@ -86,7 +76,7 @@ impl<'a> Writer<'a> {
             speaker,
             by: speaker.said_by(),
             now,
-            links,
+            links: Links::new(stored),
             were_paid,
             were_whole,
             whole_by_hand: BTreeSet::new(),
@@ -135,8 +125,7 @@ impl<'a> Writer<'a> {
             ..link
         };
         self.tx.put_bill_payment(&record).await?;
-        let pays = self.links.pays(record.transaction, record.bill);
-        self.links.put(record, pays);
+        self.links.put(record);
         let (on, paid) = (record.bill.on, record.amount_minor);
         let text = format!("{} {on} {paid}", record.transaction);
         self.written.linked.push(text);

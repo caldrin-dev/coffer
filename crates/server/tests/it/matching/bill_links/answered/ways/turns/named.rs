@@ -351,8 +351,9 @@ async fn a_paused_bill_of_which_a_bank_left_too_little_opens_as_the_rent_is_take
         }
         let (rent, second) = (id(&home.rent.item), home.payments[1]);
         let links = home.rent.stored().await.payments;
-        let mut links = links.iter().filter(|link| link.bill.item == rent);
-        assert!(links.all(|link| link.transaction == second && link.amount_minor == 200));
+        let links = links.iter().filter(|link| link.bill.item == rent);
+        let links = links.map(|link| (link.transaction, link.amount_minor));
+        assert_eq!(links.collect::<Vec<_>>(), [(second, 200)]);
 
         let takes_up = turn(RESUMES, 0, 0);
         home.takes(&takes_up).await;

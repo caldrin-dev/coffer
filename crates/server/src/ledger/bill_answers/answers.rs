@@ -193,9 +193,10 @@ impl Writer<'_> {
         match asked.said {
             BillSaid::StillOwed => {
                 self.unsettle(on).await?;
-                // All that is left of what closed it goes, not only what would close it still.
+                // All that is left of what closed it goes, not only what would close it still, and
+                // so do coffer's links that weren't needed: they would pay it once the others are gone.
                 if self.were_paid.contains(&on) {
-                    let paying = self.links.paying(bill.id);
+                    let paying = self.links.that_may_pay(bill.id);
                     self.pay_no_other(on, &paying)?;
                     for link in &paying {
                         self.refuse(link.transaction, Some(on)).await?;

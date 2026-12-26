@@ -365,8 +365,9 @@ pub(crate) async fn absorb(
     let own = SaidOfBills::read(tx, target.id).await?;
     let kept = tx.get_transaction(target.id).await?;
     let carried = said.beside(&own, kept.amount_minor.saturating_neg());
-    let changes = carried.give(tx, target.id, changes).await?;
-    let changes = matched.give(tx, &kept, duplicate, changes).await?;
+    let changes = carried.give(tx, now, &kept, changes).await?;
+    let sides = (&kept, duplicate);
+    let changes = matched.give(tx, now, sides, changes).await?;
     tx.append_audit(now, &entry("transaction.merged", duplicate.id, discarded))
         .await?;
     tx.append_audit(now, &entry("transaction.merge", target.id, changes))

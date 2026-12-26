@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::bills::{Bill, BillSaid, is_too_little};
+use coffer_domain::bills::{Bill, BillSaid};
 use coffer_domain::ids::TransactionId;
 use coffer_store::{
     BillPaymentRecord, BillPaymentScope, BillRefusalRecord, LinkMadeBy, PaymentRow, StoreError,
@@ -124,29 +124,6 @@ impl Writer<'_> {
         (is_same && stands).then_some(link)
     }
 
-    /// Whether the bill of `link`, coffer's own, is paid whole though only `rest` of its payment is
-    /// left for it, as somebody said that the others of it paid another bill. `stored` is as the
-    /// request found it, and what the request wrote since is of the item's own bills.
-    fn is_paid_with(&self, link: &BillPaymentRecord, rest: i64, stored: &StoredBills) -> bool {
-        let Some(bill) = stored.bills.get(link.bill) else {
-            return false;
-        };
-        let (pays, beside) = if link.bill.item == self.item {
-            let beside = self.links.paid_beside(link.transaction, link.bill);
-            (self.links.pays(link.transaction, link.bill), beside)
-        } else {
-            let mut own = bill.payments.iter();
-            let own = own.find(|one| one.transaction == link.transaction);
-            let pays = own.map(|one| one.amount_minor);
-            let beside = i128::from(bill.paid_minor) - i128::from(pays.unwrap_or(0));
-            (pays, beside)
-        };
-        let asks = bill.amount.minor_units;
-        let is_whole = beside + i128::from(rest) >= i128::from(asks);
-        let is_closed = link.closes && !is_too_little(rest, asks);
-        rest > 0 && pays.is_some() && (is_whole || is_closed)
-    }
-
     /// Makes room on `bill` for `amount_minor` of `payment`, linked by hand. coffer's own links give
     /// way as far as the bill is paid whole without them, the smaller ones first, and their payments
     /// are matched again. One payment pays an approximate bill, so there all of them do.
@@ -156,19 +133,18 @@ impl Writer<'_> {
         payment: TransactionId,
         amount_minor: i64,
     ) -> Result<(), LedgerError> {
-        let by_hand = self.links.paid_by_hand_beside(payment, bill.id);
-        let left = i128::from(bill.amount.minor_units) - by_hand.unwrap_or(0);
+        let others = self.links.paying_by_hand_beside(payment, bill.id);
+        let by_hand: i128 = others.iter().map(|(_, pays)| i128::from(*pays)).sum();
+        let left = i128::from(bill.amount.minor_units) - by_hand;
         let mut room = left - i128::from(amount_minor);
-        if by_hand.is_some() && (room < 0 || bill.is_approximate) {
-            let mut others = self.links.paying_by_hand(bill.id);
-            others.retain(|link| link.transaction != payment);
-            for link in &others {
+        if !others.is_empty() && (room < 0 || bill.is_approximate) {
+            for (link, _) in &others {
                 if let Some(by) = person(link) {
                     self.stand_above(by, About::Payment(link.transaction))?;
                 }
             }
             let left = if bill.is_approximate { 0 } else { left };
-            let others = others.iter().map(|link| link.transaction);
+            let others = others.iter().map(|(link, _)| link.transaction);
             return Err(paid_by_others(bill.id.on, left, others));
         }
         if bill.is_approximate {
@@ -180,11 +156,11 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Links `paid` to the `bill` that `one` names, of those `stored` as the request found them.
+    /// Links `paid` to the `bill` that `one` names, as the request found it.
     async fn link(
         &mut self,
         one: &BillPaidByInput,
-        (bill, stored): (&Bill, &StoredBills),
+        bill: &Bill,
         paid: &PaymentRow,
     ) -> Result<(), LedgerError> {
         if paid.amount.currency != bill.amount.currency {
@@ -221,14 +197,8 @@ impl Writer<'_> {
         if matches!(said, Some(BillSaid::Skipped | BillSaid::PaidAnotherWay)) {
             self.delete_answer(bill.id.on).await?;
         }
-        // coffer's own of the payment stay on a bill that is paid whole with the rest of it.
-        let rest = rest - amount_minor;
-        for link in self.links.coffers(one.transaction) {
-            if link.bill == bill.id || !self.is_paid_with(&link, rest, stored) {
-                self.unlink(&link).await?;
-            } else if link.bill.item == self.item {
-                self.links.put(link, Some(rest.min(link.amount_minor)));
-            }
+        if let Some(coffers) = had.filter(|link| person(link).is_none()) {
+            self.unlink(&coffers).await?;
         }
         // Said for what it pays now, it is the same payment, though the bank made it less since.
         let pays = self.links.pays(one.transaction, bill.id);
@@ -244,7 +214,13 @@ impl Writer<'_> {
             created_at: self.now,
         };
         self.tx.put_bill_payment(&record).await?;
-        self.links.put(record, Some(amount_minor));
+        self.links.put(record);
+        // coffer's own of the payment stay on a bill that is paid whole with the rest of it.
+        for link in self.links.coffers(one.transaction) {
+            if !self.links.is_paid_with(link.transaction, link.bill) {
+                self.unlink(&link).await?;
+            }
+        }
         let said = SaidPaid {
             amount_minor: Some(amount_minor),
             is_new: true,
@@ -275,16 +251,16 @@ impl Writer<'_> {
         }
         let ids: BTreeSet<_> = asked.paid_by.iter().map(|one| one.transaction).collect();
         let ids: Vec<TransactionId> = ids.into_iter().collect();
-        for link in self.tx.bill_payments_of(&ids).await? {
-            // The item's own are there, with what they pay.
-            if link.bill.item != self.item {
-                self.links.put(link, None);
-            }
-        }
+        // Their links are there. One that can't be read isn't, and fails the request here: nobody knows
+        // what it takes of its payment.
+        self.tx.bill_payments_of(&ids).await?;
         let scope = BillPaymentScope::These(&ids);
         let rows = self.tx.payments_for_bills(scope).await?.rows.into_iter();
         let rows = rows.filter(|row| row.posted_on <= today);
         let rows: BTreeMap<_, _> = rows.map(|row| (row.transaction, row)).collect();
+        for row in rows.values() {
+            self.links.know(row.transaction, row.amount);
+        }
         // What only confirms a link comes first, so that no other payment of the request takes its
         // place before it is said.
         let mut new = Vec::new();
@@ -310,7 +286,7 @@ impl Writer<'_> {
             }
         }
         for (one, bill, paid) in new {
-            self.link(one, (bill, stored), paid).await?;
+            self.link(one, bill, paid).await?;
         }
         Ok(())
     }
