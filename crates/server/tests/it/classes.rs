@@ -17,21 +17,21 @@ const DOCUMENT: &str = include_str!("../../../../docs/api/openapi.json");
 const OPERATIONS: &[(&str, &str)] = &[
     (
         "read",
-        "getAppSession getMe getHouseholdSettings listThresholds listMembers listAudit
+        "getAppSession getMe listCurrencies getHouseholdSettings listThresholds listMembers listAudit
          listAccounts getAccount listBalances listCategories listRules getRule listTransactions
          countReviewQueue getTransaction getTransferLink listTransferCandidates listPlanItems
          getPlanItem listCovers getFxCoverage getFxRates listManualRates listConnections
-         listSyncRuns listProviderAccounts previewUnbindProviderAccount",
+         listSyncRuns listProviderAccounts previewUnbindProviderAccount listAgentReports",
     ),
     (
         "report",
-        "dryRunRule getBuckets getCashProjection getComing getForecast whatIfForecast getFreeMoney
-         getFuture getNeedsALook getNetWorth getNetWorthChange getPlanVsActual getSpending
+        "dryRunRule getAgentActivity getBuckets getCashProjection getComing getForecast
+         whatIfForecast getFreeMoney getFuture getNeedsALook getNetWorth getNetWorthChange getPlanVsActual getSpending
          getSpendingComparison listBillNames listBills listBuyers",
     ),
     (
         "write",
-        "setAccountHolders updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
+        "createAgentReport setAccountHolders updateHouseholdSettings setEmergencyFund removeEmergencyFund setCurrencyThresholds
          createAccount updateAccount setBalance removeBalance createCategory updateCategory
          createCategoryGroup updateCategoryGroup createRule updateRule deleteRule
          createTransaction batchUpdateTransactions mergeTransactions unmergeTransaction

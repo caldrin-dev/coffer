@@ -43,7 +43,8 @@ pub(super) const AREAS_HELP: &str = "Choose what a write or admin token may chan
 
 const EVERYTHING_LABEL: &str = "Everything";
 
-const EVERYTHING_HINT: &str = "Every change above, saying who bought included, and those no choice \
+const EVERYTHING_HINT: &str = "Every change above, saying who bought and leaving reports \
+                               included, and those no choice \
                                above covers: accounts, bank connections, rules, transactions entered or deleted by hand, \
                                deleted planned items, exchange rates, emergency funds and \
                                household settings. Choose it alone.";
@@ -59,11 +60,16 @@ const fn label(area: WriteArea) -> &'static str {
         WriteArea::Balances => "Record balances",
         WriteArea::Sync => "Ask for a sync",
         WriteArea::Buyers => "Say who bought",
+        WriteArea::Reports => "Leave reports",
     }
 }
 
 const fn hint(area: WriteArea) -> &'static str {
     match area {
+        WriteArea::Reports => {
+            "Leave the household a short report, shown to every member as this agent's words. It \
+             changes nothing else, and needs the transactions of every account."
+        }
         WriteArea::Review => {
             "Categorize, split, assign and review transactions and edit their payee and notes. \
              Merge two that coffer flagged as possible duplicates, tell them apart, or undo a \

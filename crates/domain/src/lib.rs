@@ -1,6 +1,8 @@
 //! Pure domain types for coffer. No I/O lives in this crate.
 
 pub mod accounts;
+pub mod agent_activity;
+pub mod agent_reports;
 pub mod audit;
 pub mod bills;
 pub mod buyers;

@@ -5,6 +5,8 @@
 //! transaction as its change.
 
 pub mod accounts;
+pub mod agent_activity;
+pub mod agent_reports;
 mod balances;
 pub mod bill_answers;
 pub mod bill_names;

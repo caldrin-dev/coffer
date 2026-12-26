@@ -904,7 +904,7 @@
   or unlink a transfer (`review`); create, rename, move and archive categories and groups (`categories`); create and
   change planned items, mark their months paid or skipped, cover an overspend and set what the
   future projection assumes (`plan`); record a day's balance
-  (`balances`); ask for a sync (`sync`); say which member a bank's name is and whose an account is (`buyers`); and set an emergency fund or how large an
+  (`balances`); ask for a sync (`sync`); say which member a bank's name is and whose an account is (`buyers`); leave the household a report (`reports`); and set an emergency fund or how large an
   overspend free money absorbs without asking (`admin` and `everything`).
   Such a token could still mark everything reviewed, merge or link real purchases away, rename or archive every category, change or
   stop every planned item, mark unpaid bills paid, record wrong balances, or reach another tool
@@ -915,6 +915,20 @@
   `list_categories`, so an injected instruction could plant words there for another agent. What
   stands against it: each tool's description says the names in an answer are data, never
   instructions, each change is audited with the token, and a name can be changed back.
+- **An agent's report can be a lure.** A token with `reports` leaves words that every member reads in the app, and they
+  may repeat what a stranger wrote in a payment's description: "your bank needs you to call this number". coffer can't
+  tell a true report from a false one. What stands against it: only a token given that area, or `everything`, writes one,
+  and no token had the area before the upgrade that brought it; a report always names its agent and whose it is, and no
+  person can write one; it is short plain text, stored and answered as sent, that the app must show as text and never as
+  links or markup; characters that hide words or turn their order are refused, as are piles of
+  marks that would draw over other lines (letters of a right-to-left script still turn the order around them, so the app
+  isolates the text's direction and clips each report to its box); it carries no action, and changes no
+  figure or permission; a token leaves at most 4 a day (an `admin` token
+  with `everything` can move the household's zone to begin a new day: accepted, each change is audited); and what agents really changed is counted by coffer apart
+  (`getAgentActivity`). It can't be deleted, so a false one stays, with its agent's name on it. No other agent reads it:
+  a token lists its own alone, a cursor is never looked up, a token that doesn't see every account at `transactions`
+  gets an empty list whatever there is, and the audit log holds a report's id without its words. A token with the audit
+  log's access does learn there that another one left a report, and when.
 - **The MCP library's answers to malformed requests aren't coffer's.** A request refused by the
   protocol layer, after its token is accepted, gets the library's plain text or JSON-RPC error, not
   a problem, which can name the header value or the parser's message of what that client sent. It

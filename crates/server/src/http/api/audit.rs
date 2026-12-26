@@ -5,7 +5,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use coffer_domain::audit::{AuditActor, AuditChanges};
 use coffer_domain::ids::{AgentTokenId, AuditEventId, MemberId};
-use coffer_domain::policy::{AccountLevel, Action, authorize, authorize_every_account};
 use coffer_store::{AuditEvent, AuditFilter, PageRequest, StoreError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -151,11 +150,7 @@ pub(super) async fn list(
     ApiActor(actor): ApiActor,
     TypedQuery(query): TypedQuery<AuditQuery>,
 ) -> Result<Json<AuditPage>, Problem> {
-    authorize(&actor, Action::ReadHousehold)?;
-    // Entries name and describe every account, so a token reads them only
-    // if it sees every account's transactions.
-    let access = state.access.resolve(&actor).await?;
-    authorize_every_account(&actor, &access, AccountLevel::Transactions)?;
+    state.ledger.authorize_audit(&actor).await?;
     let filter = AuditFilter {
         entity_type: query.entity_type,
         entity_id: query.entity_id,

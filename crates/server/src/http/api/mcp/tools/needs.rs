@@ -57,6 +57,8 @@ impl Needs {
             Self::Area(WriteArea::Categories | WriteArea::Plan | WriteArea::Sync) => {
                 Accounts::Every(AccountLevel::Write)
             }
+            // A report changes no account, and may speak of any.
+            Self::Area(WriteArea::Reports) => Accounts::Every(AccountLevel::Transactions),
             Self::Transfer => Accounts::Two(AccountLevel::Write),
         }
     }
@@ -72,7 +74,7 @@ impl Needs {
             (_, Accounts::Any) => Ok(()),
             (_, Accounts::One(level)) => authorize_some_account(access, level),
             (_, Accounts::Two(level)) => authorize_two_accounts(access, level),
-            (Self::Area(area), Accounts::Every(_)) => {
+            (Self::Area(area), Accounts::Every(AccountLevel::Write)) => {
                 authorize_every_account_change(actor, access, area)
             }
             (_, Accounts::Every(level)) => authorize_every_account(actor, access, level),
@@ -84,6 +86,9 @@ impl Needs {
         match self {
             Self::Read | Self::ReadOne(_) | Self::ReadEvery(_) => {
                 authorize(actor, Action::ReadHousehold)
+            }
+            Self::Area(WriteArea::Reports) => {
+                authorize_change(actor, Action::WriteAgentReport, WriteArea::Reports)
             }
             Self::Area(area) => authorize_change(actor, Action::WriteHousehold, area),
             Self::Transfer => authorize_change(actor, Action::WriteHousehold, WriteArea::Review),

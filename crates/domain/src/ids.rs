@@ -212,6 +212,10 @@ id_type!(
     /// Identifies what somebody said a bank's name for a buyer is.
     BuyerLinkId
 );
+id_type!(
+    /// Identifies a report an agent left the household.
+    AgentReportId
+);
 
 #[cfg(test)]
 mod tests {

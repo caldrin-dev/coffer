@@ -2,6 +2,8 @@
 //! public API speaks domain types only.
 
 mod accounts;
+mod agent_activity;
+mod agent_reports;
 mod agent_tokens;
 mod app_sessions;
 mod audit;
@@ -74,6 +76,8 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub use accounts::{AccountChanges, AccountRecord, NewAccount};
+pub use agent_activity::AgentEntries;
+pub use agent_reports::{AgentReportRecord, NewAgentReport};
 pub use agent_tokens::{AgentTokenRecord, NewAgentToken};
 pub use app_sessions::{
     APP_SESSION_IDLE, APP_SESSION_LIFETIME, AppSessionRecord, EndedAppSession, NewAppSession,

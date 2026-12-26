@@ -2,6 +2,7 @@
 //! OpenAPI document that isn't a `GET` is in one table with its area (`operations.rs`), so a
 //! new one can't be added without deciding.
 
+mod counted;
 mod operations;
 mod pairs;
 mod replacing;
@@ -65,6 +66,7 @@ fn refusal(area: Option<WriteArea>) -> &'static str {
         Some(WriteArea::Balances) => "this token isn't allowed to record balances",
         Some(WriteArea::Sync) => "this token isn't allowed to ask for a sync",
         Some(WriteArea::Buyers) => "this token isn't allowed to say who bought",
+        Some(WriteArea::Reports) => "this token isn't allowed to leave reports",
         None => "this token isn't allowed to do this",
     }
 }

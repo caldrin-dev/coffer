@@ -104,11 +104,12 @@ A `write` or `admin` token names what it may change: one or more areas, or
 | `balances` | Record balances | `PUT` and `DELETE /api/v1/accounts/{account_id}/balances/{on}` |
 | `sync` | Ask for a sync | `POST /api/v1/connections/{connection_id}/sync` |
 | `buyers` | Say who bought, and who holds each account | `PUT /api/v1/buyers` and `PUT /api/v1/accounts/{account_id}/holders` |
+| `reports` | Leave reports | `POST /api/v1/agent-reports`. It needs every account at `transactions`, and none at `write`. |
 
-`everything` covers those, saying who bought included, and every other change the token's scope allows:
+`everything` covers those, saying who bought and leaving reports included, and every other change the token's scope allows:
 accounts, bank connections, rules, transactions entered or deleted by hand, deleted planned items, exchange rates,
 emergency funds and household settings. It is chosen alone. **A change that no
-area above names needs `everything`**, even from a token holding all six areas.
+area above names needs `everything`**, even from a token holding all seven areas.
 
 Over MCP, `review` shows `review_transactions`, `merge_transactions`, `unmerge_transaction`,
 `dismiss_duplicate`, `create_transfer_link` and `remove_transfer_link`, `categories` shows `create_category`,
@@ -141,6 +142,7 @@ are:
 | `balances` | "this token isn't allowed to record balances" |
 | `sync` | "this token isn't allowed to ask for a sync" |
 | `buyers` | "this token isn't allowed to say who bought" |
+| `reports` | "this token isn't allowed to leave reports" |
 | `everything` | "this token isn't allowed to do this" |
 
 An account the token can't see answers 404 `not_found` whatever its scope and
@@ -272,6 +274,13 @@ other operation for an agent needs at least `read`:
 `kind` of caution, say). A client must accept a value or a kind it doesn't know, and treat it as
 "other", rather than fail on the answer.
 
+In a request, `null` in an optional field that takes it is the same as leaving the field out, but for the fields an
+operation names in `x-null-clears` in `openapi.json`: there it empties the field, takes back what was said or returns to
+a default. `updateAccount` has none, so `"beneficiary": null` changes nothing, and `""` removes a beneficiary.
+
+`GET /api/v1/currencies` (`listCurrencies`) lists every currency coffer takes with its `decimals`: 2 for USD, 0 for JPY, 3
+for KWD. It changes only with coffer's version, so read it once. No tool does this.
+
 `GET /api/v1/changes` answers one opaque `state` that moves with every write, so a program can ask it, read
 what it needs, and read again only once the `state` differs. Ask it before reading, not after. One answer follows the clock
 rather than the `state`: `GET /api/v1/connections` (`listConnections`), whose `next_sync_at` can move with nothing
@@ -305,6 +314,25 @@ same address signs it out. An agent token has no app session, so `GET` answers i
   `null` for a field the action set, `after` is `null` for one it removed.
   Entries recorded before this format (bare `{"from", "to"}` objects) are
   returned in it too.
+- `GET /api/v1/agent-activity?from=YYYY-MM-DD&to=YYYY-MM-DD` counts what each agent changed in those
+  days, both included and at most 92, from the audit log, and needs the same access. Each of `agents` has
+  its `agent` (`id`, `name` and `member`), `changes` in all, and `kinds`, each with its own `changes`:
+  `transactions`, `entries` (entered or deleted), `transfers`, `duplicates`, `bills`, `plan`,
+  `categories`, `rules`, `balances`, `buyers`, `accounts` or `other`. A batch counts each thing it
+  changed. What only goes with a change isn't counted: a merge is 1, and so is unbinding a bank account. What an
+  answer says of a whole item is 1, and 1 more in `plan` if it changes the plan, as that the item ended. What a person or coffer itself did isn't in it.
+- `POST /api/v1/agent-reports` leaves the household a short report, which its members read in the app as this
+  agent's own words. Send `from` and `to` (days of the household's, both included, at most 92 and not after today),
+  `text` of up to 600 characters and up to 5 `findings` of up to 200 each, every one with a character that shows. The
+  days are in the years 1970 to 2200. Plain text on one line: what could hide words is a 422, never taken out, such as
+  line breaks, joined emoji, blank characters and more than 4 combining marks in a row. Accents, simple emoji and single
+  no-break spaces are fine. It needs the `reports` area and every account at
+  `transactions`. A token leaves at most 4 in a household day, then gets a 429 `busy` with `Retry-After`. Send an
+  `Idempotency-Key`, since a report can't be changed or deleted: for 24 hours the same request then answers the report it
+  left. A refusal isn't kept and frees the key; another body with the key of a report that was left is a 422
+  `idempotency_key_reuse`.
+- `GET /api/v1/agent-reports` lists the token's own reports, newest first, with `limit` and `after` as above. It never
+  shows another agent's, and is empty for a token that doesn't see every account at `transactions`.
 
 ### Accounts
 

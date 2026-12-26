@@ -11,7 +11,15 @@ const GUIDE: &str = include_str!("../../../../../docs/agent-net-worth.md");
 
 fn schema(name: &str) -> Value {
     let doc = serde_json::to_value(document()).unwrap();
-    doc["components"]["schemas"][name].clone()
+    let schemas = &doc["components"]["schemas"];
+    let mut schema = schemas[name].clone();
+    for alternative in schema["oneOf"].as_array_mut().into_iter().flatten() {
+        if let Some(target) = alternative["$ref"].as_str() {
+            let named = target.rsplit('/').next().unwrap();
+            *alternative = schemas[named].clone();
+        }
+    }
+    schema
 }
 
 fn described(schema: &Value, property: &str) -> String {

@@ -16,8 +16,10 @@ use crate::http::problem::{CommonProblems, Problem};
 /// whose an account is (`setAccountHolders`), holds the question whether anything changed
 /// until something does (`getChanges` with `since` and `wait`), says why net worth moved,
 /// with what was paid into investments against what they earned (`getNetWorthChange`), lists
-/// each bill, income and one-off to come by date (`getComing`), and says
-/// what changed since the revision a refused change was decided on (`stale` of a problem).
+/// each bill, income and one-off to come by date (`getComing`), says what changed since the
+/// revision a refused change was decided on (`stale` of a problem), gives each currency's
+/// decimals (`listCurrencies`), says `full` in the `view` of a full answer, counts what each
+/// agent changed (`getAgentActivity`), and lists the reports they left (`listAgentReports`).
 const LEVEL: u32 = 3;
 
 /// The least level an app has to be written for. It goes up only when something an older app
