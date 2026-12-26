@@ -213,7 +213,7 @@ every account at `write`. So nobody who reads either fact has an account hidden 
 
   `now` is the word in force today, `waiting` every later one, by day. `now: null` means that nobody said; `now` with `value: null` that somebody said it isn't known. A one-off's `from` is `null`, and its word is always `now`.
 - **A new filter `paid_from=<account id>` selects items:** those of which the word in force today or one that waits names that account. All bills of a selected item are listed, those another card paid too, each with its own
-  `paid_from`. It joins `item`, `state`, `from` and `to` with "and", and narrows `closed_by_agents` and `items_by_agents` as `item` does (`BillFilter::is_of`). A selected item without a bill to list
+  `paid_from`. It joins `item`, `state`, `from` and `to` with "and", and narrows `closed_by_agents`, `items_by_agents` and `lowered_by_agents` as `item` does (`Asked::is_of`). A selected item without a bill to list
   takes its place on the page, as the `item` asked for does today, so it answers "what does this card pay?" whole. An item that can't be read is selected by its words alone. A closed account may be asked for, and an unknown one is a 404.
 - **`items_by_agents`** gains the two facts as new values of `said`, `autopay` and `paid_from`, and two fields: `autopay` and `paid_from`, the value of the one that was said, else `null`. So "the agent took it back" is
   `said: "paid_from"` with both `null`. `from` and `said_by` are as for the others, and a one-off's `from` is its bill's date, as the field can't be `null`. It lists only words an agent said in the last 30 days that hold today or wait.

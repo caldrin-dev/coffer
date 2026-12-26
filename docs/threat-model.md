@@ -667,8 +667,8 @@
     the bank's own texts, or those somebody typed, which are marked `entered_by_hand`, so it needs the forecast's access, decided before anything is read: a token that doesn't see every account is
     refused in the same words whatever exists, an unknown item included. It writes nothing. The API says that the texts are data. What
     an agent's word closed beyond what was paid is listed there for 30 days, so that a member sees it. The list starts from what agents said, not from the bills there are, so an agent that pauses or
-    changes the item hides nothing: the bill is listed with why it is gone. Deleting the item deletes what was said of its bills, and the audit log
-    alone keeps both. The list is cut to the page's size with a count of the others, so many answers can push older ones out of a page, never out of the count. An item or a payment that can't be read hides no other, and the item is named as such.
+    changes the item hides nothing: the bill is listed with why it is gone. Deleting the item deletes what was said of its bills, which the audit log
+    alone keeps, but `lowered_by_agents` lists each unpaid bill that an agent deleted with it. Each list is cut to the page's size with a count of the others, so an agent that does much can push older lines out of a page, never out of the count. Asking for one `item` or a higher `limit` shows them. An item or a payment that can't be read hides no other, and the item is named as such.
     Comparing open bills with payments takes the longer the more are open: it runs in one of the few places for reports, on a thread that holds up no other request, and keeps
     its place to its end though its request went away. However many ways purchases are split, a bill is compared only with those partly in its category or
     filed nowhere, found by day and amount. A page holds no more items than its `limit`, and 20 of each list of an item with a count of the others. A made-up cursor is refused before the work.
@@ -693,10 +693,12 @@
       a member said nothing of; and change what a bill costs, which leaves the member's answer. **A lower amount can close a bill that was paid in part,** also by a payment a member linked: 400 of 1,000 are paid,
       and the agent makes the planned amount 400. The 600 are then owed no more, and `lowered_by_agents` of the bills lists that for 30 days. `answerBills` and `undoBillAnswer` refuse an agent that, unless it says
       `paid_in_full`, which is listed. A plain change of the item's `amount` is allowed and listed;
-    - **whatever an agent's write leaves owed for less, beyond what payments paid, is shown and not refused.** The commit compares each bill the write reached before and after (`bills/stored/lowered.rs`), so it needs to know
-      no way to lower one, and writes what it finds in the same transaction. An agent can't take an entry off but by giving back what it took. What isn't listed: bills of later months that nothing is linked to and nobody answered
-      for, which are the agent's to plan; and a bill paid at more than an agent plans since, whose payment the bank takes back later: it opens at the lower amount, by no agent's write. Nobody is told beyond that list,
-      and after 30 days only the audit log has it;
+    - **whatever an agent's write leaves owed for less, beyond what payments paid, is shown and not refused.** The commit compares each bill the write reached with what it came to before (`bills/stored/lowered.rs`), so it needs to
+      know no way to lower one. It writes a line in the same transaction, or the write fails. `lowered_by_agents` shows each line for 30 days, also beside another list that says the same. A line is never merged or changed. An agent ends one only by
+      giving back what was taken; else only a member's word on the bill does. An agent that lowers a bill in many steps leaves a line for each;
+    - **what is still unseen.** Bills of later months that nothing is linked to and nobody answered for have no line: they are the agent's to plan, and the plan shows them. Nor has what a bank does: once an agent plans less than a bill was paid at, and
+      the bank corrects that payment or takes it back, the bill opens at the lower amount (cof-1bz.40 for corrections). What an agent frees by marking a bill "approximate" before its payment comes has none either: the mark itself is listed.
+      An item that can't be read has none until it can. Nobody is told beyond the list, which only `listBills` has: no page shows it yet. After 30 days only the audit log has what the agent did;
     - **two sequences of allowed steps close a bill paid in part, and are listed like the rest.** A member linked 400 of 1,000. *Through a pause:* the agent says `paid_in_full` and plans 400, pauses the item,
       takes its answer back and resumes the item, and the 400 are then all of the bill. *Through "paid outside":* it links another payment of 600, says `paid_outside_from`, which nothing refuses as the bill is
       paid, and takes its own link back. Either way `lowered_by_agents` has the 600. The audit log has each step, and the forecast doesn't read these answers until step 9 of the design;
