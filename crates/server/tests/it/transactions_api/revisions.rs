@@ -156,6 +156,8 @@ async fn a_batch_with_one_version_changed_since_names_it_and_applies_nothing() {
     assert_eq!(refused["code"], "conflict");
     let detail = format!("operations[1]: transaction {changed} {READ_AGAIN}");
     assert_eq!(refused["detail"], detail);
+    let stale = json!([{"kind": "transaction", "id": changed}]);
+    assert_eq!(refused["stale"], stale);
     for one in &mut read {
         let now = get(&world, &id(one)).await;
         assert_eq!(now["review"], "unreviewed");

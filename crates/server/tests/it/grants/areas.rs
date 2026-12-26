@@ -5,6 +5,7 @@
 mod operations;
 mod pairs;
 mod replacing;
+mod stale;
 mod state;
 mod tool_lists;
 

@@ -206,7 +206,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   caller is served it, with its revision, a digest of exactly that, and the one check of a revision a
   change expects), `review_count` (how many wait for a review, in the accounts
   the actor reads), merging, un-merging and dismissing possible duplicates (`duplicates/asking_again.rs` says what an un-merge asks again, and its `carried.rs` alone what becomes of the questions that were open), `rules` (keeping them, with `run.rs` trying one and running it by hand in short batches, `undo.rs` taking that back, `kept.rs` what both leave as an agent's change would open a bill that a member closed, and `to_the_end.rs`, the task both go on in when the client leaves, ended between batches when the server stops; `coffer_domain::rules::decide` alone says what they fill), `transfer_links` (two
-  transactions that are one movement of money); `unseen.rs` holds what a token with grants
+  transactions that are one movement of money); `stale.rs` is the one refusal of an older revision, with what the problem's `stale` lists; `unseen.rs` holds what a token with grants
   doesn't get of a transaction it can read: duplicate candidates and transfer links with a side in
   accounts it can't read and goal links it can't see); `fx` (the `RateProvider` interface,
   the ECB's data API over `egress`, and the two jobs `serve` starts: fetching the

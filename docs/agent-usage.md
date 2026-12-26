@@ -588,7 +588,8 @@ opposite of `amount`: an `amount_raw` of `"12.30"` beside an `amount` of
   again is a 409 too: read the transaction, and your change is there. `PATCH` takes it too, `DELETE` as the query parameter
   `?expected_revision=`, and a merge as `expected_revision` for the transaction in the path and
   `expected_duplicate_revision` for the duplicate. A revision is opaque and belongs to the token
-  that read it: only compare it. An upgrade of coffer may change them all once.
+  that read it: only compare it. An upgrade of coffer may change them all once. The answer lists what
+  changed in [`stale`](#which-revision-was-stale).
 
 - `POST /api/v1/transactions/{transaction_id}/merge` (`write`) merges
   `{"duplicate": "<transaction id>"}` into this transaction: the
@@ -1871,6 +1872,27 @@ echoes what you sent, an unknown name included. A problem may carry a `Retry-Aft
 same number as `retry_after` in its body, absent when there is no wait: wait
 that long before retrying. It is only timing, and never says that nothing was done.
 Request bodies are limited to 256 KiB.
+
+### Which revision was stale?
+
+A 409 `conflict` because the revision you sent is no longer the one there has `stale`, which lists what changed. Every
+other 409 is without it.
+
+```json
+{
+  "type": "urn:coffer:problem:conflict",
+  "title": "Conflict",
+  "status": 409,
+  "code": "conflict",
+  "detail": "operations[1]: transaction 0199a3c4-7d10-7c3e-9b52-3f1d6a80e2b7 has changed since the revision you sent: read it again, look at what it says now, and send the revision it has then",
+  "stale": [{"kind": "transaction", "id": "0199a3c4-7d10-7c3e-9b52-3f1d6a80e2b7"}]
+}
+```
+
+`kind` is `transaction`, or `plan_item` for `PUT /api/v1/plan-items/{item_id}/bills` and `PUT /api/v1/bill-names`. More
+kinds may come. Read what is listed again and decide again. A batch stops at the first that changed, so others may have
+too; a merge lists both transactions if both changed. Where you send what you read instead of a revision (`was`, or the
+`candidates` of a dismissal), a 409 `conflict` has no `stale`: `detail` says that it changed.
 
 ### Was my change made?
 

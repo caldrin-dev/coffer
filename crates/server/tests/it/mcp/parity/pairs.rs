@@ -355,6 +355,8 @@ async fn a_merge_at_a_stale_revision_is_refused() {
             panic!("a stale revision must be refused");
         };
         assert_eq!(refused["code"], "conflict");
+        let stale = json!([{"kind": "transaction", "id": changed}]);
+        assert!(refused["stale"] == stale, "the agent isn't told which");
     }
 }
 

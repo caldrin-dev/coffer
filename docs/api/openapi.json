@@ -27509,6 +27509,16 @@
             "description": "Whole seconds to wait before retrying, the same number as `Retry-After`. Absent\nwhen there is no wait.",
             "minimum": 0
           },
+          "stale": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StaleThing"
+            },
+            "description": "What has changed since the revision you sent for it: read each again and decide again.\nOnly the 409 `conflict` of an operation that takes a revision has it, when that was why,\nand it is never empty. A batch lists the first that changed, and there may be others; a\nmerge lists both transactions if both did."
+          },
           "status": {
             "type": "integer",
             "format": "int32",
@@ -29410,6 +29420,31 @@
           },
           "id": {
             "$ref": "#/components/schemas/SplitId"
+          }
+        }
+      },
+      "StaleKind": {
+        "type": "string",
+        "description": "What kind of thing changed. More may be added: read one you don't know as something to\nread again.",
+        "enum": [
+          "transaction",
+          "plan_item"
+        ]
+      },
+      "StaleThing": {
+        "type": "object",
+        "description": "One thing that has changed since the revision sent for it.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id, written as every answer writes it."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StaleKind"
           }
         }
       },

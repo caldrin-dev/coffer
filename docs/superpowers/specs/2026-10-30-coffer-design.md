@@ -1223,7 +1223,8 @@ differs: all its records write as they always did.
 changed it in between. So every transaction is served with a `revision`, an opaque value that says which
 version it is, and a change may name the one it was decided on. If the transaction is no longer that, the
 change is a 409 `conflict`, nothing is written, and the answer names the transaction and says to read it
-again. Naming none compares nothing, as before revisions.
+again. The problem's `stale` lists it by kind and id, for a program to read, as it does for a planned item whose
+bills or their names changed; no other conflict has that field. Naming none compares nothing, as before revisions.
 
 - **What it is.** A digest of the transaction exactly as this caller is served it. Nothing is stored, so no
   writer can forget to move it, and each caller has its own.

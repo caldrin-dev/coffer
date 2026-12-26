@@ -19,7 +19,7 @@ use utoipa::ToSchema;
 
 use super::orders::OrderView;
 use crate::ledger::unseen::{Reader, Seen, view_in_tx, views_in_tx};
-use crate::ledger::{LedgerError, digest_of};
+use crate::ledger::{LedgerError, Stale, digest_of};
 
 /// Who made a change: a member, possibly through one of their agent
 /// tokens, or the system with its reason.
@@ -127,14 +127,24 @@ pub(in crate::ledger) async fn check_revision(
     current: &TransactionRecord,
     expected: Option<&Revision>,
 ) -> Result<(), LedgerError> {
-    let Some(expected) = expected else {
-        return Ok(());
-    };
-    if view_in_tx(tx, access, current).await?.revision == *expected {
+    if is_as_read(tx, access, current, expected).await? {
         Ok(())
     } else {
-        Err(LedgerError::ChangedSince(current.id))
+        Err(LedgerError::ChangedSince(Stale::Transaction(current.id)))
     }
+}
+
+/// Whether `current` is still the revision `expected`, if there is one.
+pub(in crate::ledger) async fn is_as_read(
+    tx: &mut StoreTx,
+    access: &Reader,
+    current: &TransactionRecord,
+    expected: Option<&Revision>,
+) -> Result<bool, LedgerError> {
+    let Some(expected) = expected else {
+        return Ok(true);
+    };
+    Ok(view_in_tx(tx, access, current).await?.revision == *expected)
 }
 
 /// The revision of each of `records` as a person with `access` would be served it now. It covers

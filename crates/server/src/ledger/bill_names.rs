@@ -24,7 +24,7 @@ use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Ledger, LedgerError, audit, digest_of};
+use super::{Ledger, LedgerError, Stale, audit, digest_of};
 use crate::bills::naming::{BillsStanding, WordsRead, is_approximate, is_bill, write_mark};
 use crate::bills::whose::{About, Speaker};
 use crate::http::problem::ProblemCode;
@@ -47,8 +47,6 @@ const NOT_A_BILL: &str = "the planned item is not a bill, so nobody can be named
 const ONLY_AGENTS_PROPOSE: &str = "a person says it or leaves it out: only an agent proposes";
 const SAYS_AND_PROPOSES: &str = "send `approximate` when you are sure and `proposes_approximate` \
      when you aren't, not both";
-const CHANGED: &str = "the names of this bill changed since the revision you sent: read them \
-     again, decide again, and send the revision they have then";
 const MEMBERS_NAME: &str = "a member confirmed a name that this would change or take off, and an \
      agent can't: send it as it is, and tell the member";
 const MEMBER_REFUSED: &str = "a member took this name off this bill, and an agent can't give it \
@@ -543,7 +541,7 @@ impl Moment<'_> {
             return Err(LedgerError::Invalid(NOT_A_BILL));
         }
         if revision_of(&bills)? != asked.revision {
-            return Err(LedgerError::Conflict(ProblemCode::Conflict, CHANGED));
+            return Err(LedgerError::ChangedSince(Stale::BillNames(item)));
         }
         let mut refused = BTreeSet::new();
         for (name, _) in &asked.names {
@@ -691,8 +689,9 @@ impl Ledger {
     /// [`LedgerError::Denied`] unless [`Self::authorize_plan_write`] allows it, whatever is sent;
     /// otherwise [`LedgerError::Operation`] with the place of the first bill refused:
     /// [`LedgerError::NotFound`] for an unknown item, [`LedgerError::Invalid`] for a name nobody
-    /// may have or an item that is no bill, [`LedgerError::Conflict`] when the bill isn't as
-    /// `revision` says any more or an agent would change what a member said. Storage failures.
+    /// may have or an item that is no bill, [`LedgerError::ChangedSince`] when the bill isn't as
+    /// `revision` says any more, [`LedgerError::Conflict`] when an agent would change what a
+    /// member said. Storage failures.
     pub async fn set_bill_names(
         &self,
         actor: &Actor,

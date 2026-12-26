@@ -32,6 +32,7 @@ pub mod settings;
 pub mod settlements;
 pub mod spending;
 mod spending_comparison;
+mod stale;
 pub mod thresholds;
 pub mod transactions;
 pub mod transfer_links;
@@ -57,6 +58,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
+pub use self::stale::Stale;
 use self::unseen::Readers;
 use crate::auth::{AccessResolver, AuthError, denied_message};
 use crate::config::{Config, FxProviderKind};
@@ -322,13 +324,11 @@ pub enum LedgerError {
          again"
     )]
     PaysOtherBills { on: Date, dates: String },
-    /// The caller decided on a version of this transaction that is no longer what it would
-    /// read. Named only to a caller who may write to it.
-    #[error(
-        "transaction {0} has changed since the revision you sent: read it again, look at what \
-         it says now, and send the revision it has then"
-    )]
-    ChangedSince(TransactionId),
+    /// The caller sent the revision of a version that is no longer what it would read. Every
+    /// refusal for a revision is this one. What changed is named only to a caller who may
+    /// change it.
+    #[error("{0}")]
+    ChangedSince(Stale),
     /// No place came free to run a rule or take back its work in, or the server is stopping.
     /// Nothing was started, so the same request can be sent again.
     #[error("Nothing was done: coffer is running other rules or stopping. Try again shortly.")]
@@ -485,8 +485,12 @@ impl From<LedgerError> for Problem {
             .with_detail(message)
             // The commit refuses all of it. A rule that did a part before says so over this.
             .with_outcome(Outcome::NotStarted),
-            LedgerError::ChangedSince(_)
-            | LedgerError::PartsBill(_)
+            LedgerError::ChangedSince(stale) => {
+                Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")
+                    .with_detail(message)
+                    .with_stale(stale.things())
+            }
+            LedgerError::PartsBill(_)
             | LedgerError::MayHavePaid { .. }
             | LedgerError::PaysOtherBills { .. } => {
                 Self::new(StatusCode::CONFLICT, ProblemCode::Conflict, "Conflict")

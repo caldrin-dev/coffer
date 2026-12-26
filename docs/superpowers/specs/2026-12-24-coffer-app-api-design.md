@@ -304,7 +304,7 @@ Every operation of `/api/v1` is open to it at the member's role, but for §3.4's
 
 **Rules for the app**
 
-- Always send `expected_revision`. On a 409 read the transaction again. If it already says what the person asked for,
+- Always send `expected_revision`. On a 409 with `stale`, read each transaction it lists again. If it already says what the person asked for,
   that is success; otherwise show both and let them choose. Never resend with the new revision by itself.
 - Send an `Idempotency-Key`, a new UUID for each action, on every create that takes one. Before the first sending,
   store it with the form and the time; keep all three across retries and restarts of the app.
