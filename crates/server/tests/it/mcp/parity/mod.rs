@@ -357,7 +357,34 @@ fn cases(household: &Household) -> Vec<Case> {
     cases.extend(category_cases(household));
     cases.extend(plan_cases(household));
     cases.extend(bank_cases(household));
+    cases.extend(report_cases());
     cases
+}
+
+/// What agents changed, and a report left before the token's own are listed.
+fn report_cases() -> Vec<Case> {
+    let report = json!({"from": "2026-10-01", "to": "2026-10-05", "text": "A quiet week.",
+                        "findings": ["Nothing waits for a member."]});
+    vec![
+        get(
+            "get_agent_activity",
+            json!({"from": "2026-10-01", "to": "2026-10-07"}),
+            "/api/v1/agent-activity?from=2026-10-01&to=2026-10-07",
+        ),
+        Case {
+            tool: "create_agent_report",
+            arguments: report.clone(),
+            method: Method::POST,
+            uri: "/api/v1/agent-reports".to_owned(),
+            body: Some(report),
+        },
+        get("list_agent_reports", json!({}), "/api/v1/agent-reports"),
+        get(
+            "list_agent_reports",
+            json!({"limit": 1}),
+            "/api/v1/agent-reports?limit=1",
+        ),
+    ]
 }
 
 /// The balance and sync tools and the reads beside them. The sync tool asks for the second

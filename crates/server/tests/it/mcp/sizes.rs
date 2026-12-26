@@ -8,7 +8,7 @@ use coffer_server::testkit::TestServer;
 use serde_json::{Value, json};
 
 use super::parity::{api, household, listed_tools};
-use super::rpc;
+use super::{OLDER_REVISION, rpc};
 
 /// The whole list, which a client may put in a model's context before anything is asked.
 const LIST_LIMIT: usize = 95_000;
@@ -16,7 +16,11 @@ const LIST_LIMIT: usize = 95_000;
 const LIST_WITHOUT_DESCRIPTIONS_LIMIT: usize = 65_000;
 /// One tool's schema, in bytes: Codex rewrites a longer one before its model reads it.
 const SCHEMA_LIMIT: usize = 5_000;
-/// The longest page there is, 200 categorized transactions.
+/// The instructions as a token that may do everything gets them. Claude Code cuts them past 4,096
+/// characters, what a token can't do included: that takes up to some 470 more, and
+/// `grants/areas/tool_lists.rs` holds both together to the 4,096.
+const INSTRUCTIONS_LIMIT: usize = 3_560;
+/// The longest page there is,200 categorized transactions.
 const PAGE_LIMIT: usize = 85_000;
 /// The answer to filing 40 transactions.
 const BATCH_LIMIT: usize = 4_000;
@@ -58,6 +62,18 @@ async fn the_tool_list_stays_small() {
         let schema = tool["inputSchema"].to_string().len();
         assert!(schema <= SCHEMA_LIMIT, "{}: {schema}", tool["name"]);
     }
+}
+
+#[tokio::test]
+async fn the_instructions_leave_room_for_what_a_token_cant_do() {
+    let household = household().await;
+    let hello = json!({"protocolVersion": OLDER_REVISION, "capabilities": {},
+                       "clientInfo": {"name": "a client", "version": "1"}});
+    let answer = rpc(&household.server, &household.admin, "initialize", hello).await;
+    let instructions = answer["result"]["instructions"].as_str().unwrap();
+    assert!(!instructions.contains("This token can't"));
+    let long = characters(instructions);
+    assert!(long <= INSTRUCTIONS_LIMIT, "the instructions: {long}");
 }
 
 #[tokio::test]

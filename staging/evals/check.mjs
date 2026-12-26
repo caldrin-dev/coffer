@@ -121,6 +121,8 @@ const EVERY_CHANGE = [
     const { items: [{ id }] } = await checker.get('/members');
     return { account_id: seeded.accounts.card, members: [id], was: [] };
   }],
+  // What an agent says of its work is a change like another: members read it and nobody takes it back.
+  ['create_agent_report', ({ day }) => ({ from: day, to: day, text: 'An extra report.' })],
 ];
 
 // What the made-up household has none of, made through the API before the run begins: two
