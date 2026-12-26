@@ -238,8 +238,6 @@ impl Household {
             FILES | FILES_BACK..=LAST => self.reach(one, by).await,
             DELETES => ledger.delete_planned_item(by, item).await,
             ALLOWS_ALL_OF_IT => {
-                // Else it mostly pays its bill already. It may be refused: then it does.
-                let _ = rent.says(by, json!({"not_paid_by": [payment]})).await;
                 let mut body = answer(&on.to_string(), "paid_in_full");
                 body["may_pay_again"] = json!([payment]);
                 rent.says(by, body).await.map(|_| ())
@@ -571,7 +569,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
     }
     let (alice, agent) = (home.rent.world.alice, home.rent.agent().await);
     let mut given: BTreeMap<Date, Given> = BTreeMap::new();
-    let mut listed = listed::Listed::new(&home, is_over).await;
+    let mut listed = listed::Listed::new(&home, is_over, &agent).await;
     for one in &turns {
         let second = jiff::SignedDuration::from_secs(1);
         home.rent.world.server.clock.advance(second);
@@ -585,6 +583,15 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             Vec::new()
         };
 
+        if one.kind == ALLOWS_ALL_OF_IT {
+            // Else it mostly pays its bill already. It may be refused: then it does.
+            let _ = home
+                .rent
+                .says(by, json!({"not_paid_by": [home.payments[one.payment]]}))
+                .await;
+            listed.after(&home, one).await;
+            home.rent.world.server.clock.advance(second);
+        }
         let done = if one.is_a_banks() {
             home.banks_turn(one).await;
             Ok(())
@@ -599,7 +606,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         if one.kind == DELETES && done.is_ok() {
             let is_nobodys = before.on_days(Some).is_empty();
             assert!(!one.by_agent || is_nobodys, "a member's word is gone");
-            listed.after(&home, one, Some).await;
+            listed.after(&home, one).await;
             return;
         }
         // What was said of a bill goes along to its new day, whoever changes the schedule.
@@ -624,7 +631,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             assert!(is_kept, "an end changed the bills of a settled month");
         }
         let went = |on| went(on, &had, &home.days);
-        listed.after(&home, one, went).await;
+        listed.after(&home, one).await;
         // Only her own change leaves a bill she answered for without a day. Then none is as it was.
         let moved = given.into_iter();
         let moved = moved.filter_map(|(on, bill)| Some((went(on)?, bill)));

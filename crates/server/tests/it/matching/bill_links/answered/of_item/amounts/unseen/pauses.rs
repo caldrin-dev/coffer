@@ -45,8 +45,8 @@ impl Rent {
         let mut shown: Vec<String> = shown.collect();
         shown.sort();
         let lines = lines.iter();
-        let lines = lines
-            .map(|(on, before, after, by)| json!([on, before, after, by.agent()]).to_string());
+        let lines =
+            lines.map(|(on, before, after, by)| json!([on, before, after, by.agent()]).to_string());
         let mut lines: Vec<String> = lines.collect();
         lines.sort();
         assert!(shown == lines, "{case}: other lines are listed");
@@ -103,10 +103,7 @@ async fn the_months_a_member_skips_are_not_an_agents() {
 
     rent.deleted_by(&agent).await;
 
-    let lines = [
-        (NOVEMBER, 1_000, 0, agent),
-        (FEBRUARY, 1_000, 0, agent),
-    ];
+    let lines = [(NOVEMBER, 1_000, 0, agent), (FEBRUARY, 1_000, 0, agent)];
     rent.lists(&lines, "deleted").await;
 }
 
@@ -120,10 +117,7 @@ async fn an_item_deleted_while_an_agent_paused_it_lists_every_bill() {
 
     rent.deleted_by(&agent).await;
 
-    let lines = [
-        (NOVEMBER, 1_000, 0, agent),
-        (DECEMBER, 1_000, 0, agent),
-    ];
+    let lines = [(NOVEMBER, 1_000, 0, agent), (DECEMBER, 1_000, 0, agent)];
     rent.lists(&lines, "deleted").await;
 }
 
@@ -146,10 +140,6 @@ async fn a_cut_under_a_members_pause_is_listed_but_for_the_months_it_covers() {
     rent.lists(&[second], "taken up").await;
 
     rent.deleted_by(&agent).await;
-    let gone = [
-        second,
-        (NOVEMBER, 700, 0, agent),
-        (FEBRUARY, 400, 0, agent),
-    ];
+    let gone = [second, (NOVEMBER, 700, 0, agent), (FEBRUARY, 400, 0, agent)];
     rent.lists(&gone, "deleted").await;
 }

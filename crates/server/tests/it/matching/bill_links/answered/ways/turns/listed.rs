@@ -1,198 +1,391 @@
-//! Whatever an agent's turn leaves closed or lower than payments explain is on a list of what agents
-//! did, and no turn of a member's or of a bank's puts anything there. Worked out from the bills as
-//! anybody reads them, and from none of the rules that write the lists.
+//! The bills listed as left owed for less are, after every turn, exactly those that the turns so far
+//! left so: worked out from what the API answers of the bills before and after each, beside the list
+//! and by none of the rules that write it.
+
+use coffer_domain::ids::AgentTokenId;
+use coffer_store::LinkMadeBy;
+use jiff::Timestamp;
 
 use super::*;
 
-/// A bill as it was before the agent's turns: since the last turn that wasn't an agent's.
-struct Owed {
-    /// Every day it had since.
-    days: Vec<Date>,
-    /// Whether it still has one.
-    is_there: bool,
-    /// What payments paid of it and what was left.
-    comes_to: i64,
-    paid: i64,
-    /// Whether a member had said that it is paid where coffer can't see. It closes once its day is
-    /// over, whoever moves that day.
-    is_paid_outside: bool,
-}
-
-/// Whose pause it is that lasts.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pause {
-    Members,
-    /// `is_known` once a member took a turn since, which may be a word on the item.
-    Agents {
-        is_known: bool,
-    },
-}
-
-/// What the turns go by. The bills aren't known while the item is paused, unless only agents took
-/// turns since it was.
-pub(super) struct Listed {
-    last_month: Date,
-    bills: Option<Vec<Owed>>,
-    pause: Option<Pause>,
-}
+/// No turn says anything of a bill after this day.
+const LAST_DAY: &str = "2026-12-31";
 
 fn minor(of: &Value) -> i64 {
+    assert_eq!(of["currency"], "USD");
     of["minor_units"].as_i64().unwrap()
-}
-
-/// What payments paid of `bill` and what is left. One that a member's word closed is as good as paid.
-fn comes_to(bill: &Value) -> i64 {
-    let (amount, left) = (minor(&bill["amount"]), minor(&bill["left"]));
-    let answer = &bill["answer"];
-    let is_a_members = answer.is_object() && {
-        assert!(answer["said_by"].is_object(), "an answer says whose it is");
-        answer["said"] != "still_owed" && answer["said_by"]["agent"].is_null()
-    };
-    if is_a_members && left == 0 {
-        return amount;
-    }
-    minor(&bill["paid"]).min(amount) + left
 }
 
 fn day(of: &Value) -> Date {
     of.as_str().unwrap().parse().unwrap()
 }
 
-/// Those of `list` that are about the rent.
-fn of_rent<'a>(home: &Household, list: &'a Value) -> Vec<&'a Value> {
-    let shown = list["shown"].as_array().unwrap().iter();
-    shown.filter(|one| one["item"] == home.rent.item).collect()
+fn all(of: &Value) -> &[Value] {
+    of.as_array().unwrap()
 }
 
-/// Whether `one` says that the item is paused, and not that it was.
-fn is_of_a_pause(one: &Value) -> bool {
-    one["said"] == "paused" && one["taken_up_on"].is_null()
+fn in_month(days: &[Date], on: Date) -> Vec<Date> {
+    let days = days.iter().copied();
+    days.filter(|day| day.first_of_month() == on.first_of_month())
+        .collect()
+}
+
+/// A line that the list is to have until something ends it.
+struct Line {
+    item: PlannedItemId,
+    /// The day the bill had, and which one of its month it was.
+    on: Date,
+    place: usize,
+    before: i64,
+    after: i64,
+    at: Timestamp,
+}
+
+impl Line {
+    fn bill(&self) -> (Date, usize) {
+        (self.on.first_of_month(), self.place)
+    }
+}
+
+/// A bill as the API shows it.
+struct Bill {
+    shown: Value,
+    /// What payments paid of it and what is left to pay.
+    comes_to: i64,
+    paid: i64,
+}
+
+/// An item with its bills. One that is paused is read as it would be if it weren't.
+struct State {
+    /// The days it has bills on, by its plan. None once it is deleted.
+    days: Vec<Date>,
+    bills: BTreeMap<Date, Bill>,
+    /// What is said of the item. `Null` once it is deleted.
+    said: Value,
+    is_paused: bool,
+    /// What a bill of each month costs, by the month's first day.
+    costs: Vec<(Date, String)>,
+    schedules: String,
+}
+
+impl State {
+    async fn read(home: &Household, id: PlannedItemId, days: &[Date]) -> Self {
+        let (server, alice) = (&home.rent.world.server, &home.rent.world.alice);
+        let ledger = server.app_state().ledger;
+        let Ok(item) = ledger.get_planned_item(alice, id).await else {
+            return Self {
+                days: Vec::new(),
+                bills: BTreeMap::new(),
+                said: Value::Null,
+                is_paused: false,
+                costs: Vec::new(),
+                schedules: String::new(),
+            };
+        };
+        let filter = BillFilter {
+            item: Some(id),
+            limit: Some(200),
+            ..BillFilter::default()
+        };
+        let page = if item.active {
+            json!(ledger.list_bills(alice, &filter).await.unwrap())
+        } else {
+            let (copy, _dir) = server.ledger_without_pause(id).await;
+            json!(copy.list_bills(alice, &filter).await.unwrap())
+        };
+        let mut said = page["plan_items"][0].clone();
+        said["closed_by_agents"] = page["closed_by_agents"]["shown"].clone();
+        let last: Date = LAST_DAY.parse().unwrap();
+        let mut bills = BTreeMap::new();
+        for shown in all(&page["items"]) {
+            let (on, bill) = (day(&shown["due_on"]), Bill::of(shown, &said));
+            if on <= last {
+                bills.insert(on, bill);
+            } else {
+                assert!(!bill.is_spoken_of(), "a turn reached a later bill");
+            }
+        }
+
+        let mut tx = server.store.begin().await.unwrap();
+        let month: coffer_domain::plan::CalendarMonth = NOVEMBER_MONTH.parse().unwrap();
+        let record = tx.get_planned_item(id, month).await.unwrap();
+        let months = [month, month.next(), month.next().next()];
+        let costs = months.map(|month| {
+            let values = record.values_in(month);
+            let cost = (values.amount, values.direction, values.spending);
+            (month.first_day(), format!("{cost:?}"))
+        });
+        Self {
+            days: days.to_vec(),
+            bills,
+            said,
+            is_paused: !item.active,
+            costs: costs.into(),
+            schedules: format!("{:?}", record.schedules),
+        }
+    }
+
+    fn is_deleted(&self) -> bool {
+        self.said.is_null()
+    }
+
+    /// Which bill of its month that of `on` is.
+    fn place(&self, on: Date) -> usize {
+        let mut days = in_month(&self.days, on).into_iter();
+        days.position(|day| day == on).unwrap()
+    }
+
+    /// Whether what is said of `on` is about the bill of `line`.
+    fn is_of(&self, line: &Line, on: Date) -> bool {
+        if self.days.contains(&on) {
+            (on.first_of_month(), self.place(on)) == line.bill()
+        } else {
+            on == line.on
+        }
+    }
+
+    /// The links to bills that count for nothing.
+    fn idle(&self) -> impl Iterator<Item = &Value> {
+        let links = self.said["links_not_counted"]["shown"].as_array();
+        links.into_iter().flatten()
+    }
+
+    /// Whether a payment is linked to the bill of `on` or somebody answered for it.
+    fn is_spoken_of(&self, on: Date) -> bool {
+        self.bills.get(&on).is_some_and(Bill::is_spoken_of)
+            || self.idle().any(|link| day(&link["due_on"]) == on)
+    }
+
+    /// The links to the bill of `line`.
+    fn links(&self, line: &Line) -> Vec<&Value> {
+        let bills = self.bills.iter().filter(|(on, _)| self.is_of(line, **on));
+        let counted = bills.flat_map(|(_, bill)| all(&bill.shown["payments"]));
+        let idle = self.idle();
+        let idle = idle.filter(|link| self.is_of(line, day(&link["due_on"])));
+        counted.chain(idle).collect()
+    }
+
+    /// All that somebody said of the bill of `line` and of the item from its day on.
+    fn words(&self, line: &Line) -> Vec<String> {
+        let bills = self.bills.iter().filter(|(on, _)| self.is_of(line, **on));
+        let answers = bills.map(|(_, bill)| &bill.shown["answer"]);
+        let answers = answers.filter(|answer| !answer.is_null());
+        let answers = answers.map(|one| format!("{} {}", one["said"], one["said_by"]));
+        let links = self.links(line).into_iter();
+        let links = links.filter(|link| !link["linked_by"].is_null());
+        let links = links.map(|link| format!("{} {}", link["transaction"], link["linked_by"]));
+        let of_item = [("ended", "on"), ("paid_outside", "from")].into_iter();
+        let of_item = of_item.filter_map(|(word, from)| {
+            let one = &self.said[word];
+            let is_of_it = !one.is_null() && day(&one[from]) <= line.on;
+            is_of_it.then(|| format!("{word} {} {}", one[from], one["said_by"]))
+        });
+        // An agent's answer for a day that has no bill any more is shown among those alone.
+        let gone = self.said["closed_by_agents"].as_array();
+        let gone = gone.into_iter().flatten();
+        let gone = gone.filter(|one| !one["no_bill"].is_null());
+        let gone = gone.filter(|one| self.is_of(line, day(&one["due_on"])));
+        let gone = gone.map(|one| format!("{} {}", one["said"], one["said_by"]));
+        let words = answers.chain(links).chain(of_item).chain(gone);
+        let mut words: Vec<String> = words.collect();
+        words.sort();
+        words
+    }
+
+    /// Whether a member whose turn left the item as it `is` spoke of the bill of `line`. New days are
+    /// those of `this_month` and later, whether she sent a schedule or said that the item ended.
+    fn is_known(&self, is: &Self, line: &Line, this_month: Date) -> bool {
+        let refused = is.said["refused_payments"]["shown"].as_array();
+        let mut refused = refused.into_iter().flatten();
+        let links = self.links(line);
+        let costs = self.costs.iter().zip(&is.costs);
+        let mut costs = costs.filter(|(was, is)| was != is);
+        is.is_deleted()
+            || self.words(line) != is.words(line)
+            || refused.any(|no| {
+                let mut links = links.iter();
+                links.any(|link| link["transaction"] == no["transaction"])
+            })
+            || costs.any(|((from, _), _)| *from <= line.on)
+            || (self.schedules != is.schedules && line.on >= this_month)
+    }
+}
+
+impl Bill {
+    /// One that is let go, as the item is paid outside from its day on or before, has nothing left to
+    /// pay though its day is to come.
+    fn of(shown: &Value, said: &Value) -> Self {
+        let outside = &said["paid_outside"];
+        let is_let_go = !outside.is_null()
+            && day(&outside["from"]) <= day(&shown["due_on"])
+            && shown["answer"]["said"] != "still_owed";
+        let left = if is_let_go { 0 } else { minor(&shown["left"]) };
+        let paid = minor(&shown["paid"]).min(minor(&shown["amount"]));
+        Self {
+            shown: shown.clone(),
+            comes_to: paid + left,
+            paid,
+        }
+    }
+
+    fn is_spoken_of(&self) -> bool {
+        !self.shown["answer"].is_null() || !all(&self.shown["payments"]).is_empty()
+    }
+}
+
+/// What the turns so far leave to be listed.
+pub(super) struct Listed {
+    agent: Option<AgentTokenId>,
+    this_month: Date,
+    /// The rent and the storage, which shares payments with it.
+    items: [PlannedItemId; 2],
+    states: [State; 2],
+    lines: Vec<Line>,
+    /// When the rent was paused and whether by the agent, as long as it is.
+    paused: Option<(Timestamp, bool)>,
 }
 
 impl Listed {
-    pub(super) async fn new(home: &Household, is_over: bool) -> Self {
-        let last_month = [NOVEMBER, DECEMBER][usize::from(is_over)];
-        let mut listed = Self {
-            last_month: last_month.parse::<Date>().unwrap().first_of_month(),
-            bills: None,
-            pause: None,
-        };
-        listed.bills = Some(listed.read(home).await);
-        listed
+    pub(super) async fn new(home: &Household, is_over: bool, agent: &Actor) -> Self {
+        let this_month = [NOVEMBER, DECEMBER][usize::from(is_over)];
+        let items = [id(&home.rent.item), home.storage];
+        Self {
+            agent: agent.agent(),
+            this_month: this_month.parse::<Date>().unwrap().first_of_month(),
+            items,
+            states: Self::read(home, items).await,
+            lines: Vec::new(),
+            paused: None,
+        }
     }
 
-    /// The bills up to this month's, and those of later that something paid.
-    async fn read(&self, home: &Household) -> Vec<Owed> {
-        let shown = home.rent.shown().await;
-        let outside = &shown["plan_item"]["paid_outside"];
-        let is_a_members = outside.is_object() && outside["said_by"]["agent"].is_null();
-        let outside_from = is_a_members.then(|| day(&outside["from"]));
-        let bills = shown["bills"].as_array().unwrap().iter();
-        let bills = bills.map(|bill| {
-            let (on, comes_to) = (day(&bill["due_on"]), comes_to(bill));
-            Owed {
-                days: vec![on],
-                is_there: true,
-                comes_to,
-                paid: comes_to - minor(&bill["left"]),
-                is_paid_outside: outside_from.is_some_and(|from| from <= on),
+    async fn read(home: &Household, [rent, storage]: [PlannedItemId; 2]) -> [State; 2] {
+        [
+            State::read(home, rent, &home.days).await,
+            State::read(home, storage, &days_of(&monthly(NOVEMBER))).await,
+        ]
+    }
+
+    /// Checks the lists after a turn. No other write is of its second.
+    pub(super) async fn after(&mut self, home: &Household, one: &Move) {
+        let at = home.rent.world.server.clock.now();
+        let now = Self::read(home, self.items).await;
+        let was = std::mem::replace(&mut self.states, now);
+        for (item, was) in self.items.into_iter().zip(&was) {
+            self.goes_by(one, item, was, at);
+        }
+        let page = read(&home.rent, "/api/v1/bills?limit=200").await;
+        self.check(&page);
+        self.check_pause(home, one, &page, at).await;
+    }
+
+    fn is(&self, item: PlannedItemId) -> &State {
+        &self.states[usize::from(item != self.items[0])]
+    }
+
+    /// Ends the lines of `item` that the turn ends, and adds those that it makes.
+    fn goes_by(&mut self, one: &Move, item: PlannedItemId, was: &State, at: Timestamp) {
+        let is_a_members = !one.by_agent && !one.is_a_banks();
+        let mut lines = std::mem::take(&mut self.lines);
+        let is = self.is(item);
+        let mut back = Vec::new();
+        lines.retain(|line| {
+            if line.item != item {
+                return true;
             }
+            let on = in_month(&is.days, line.on).get(line.place).copied();
+            let now = on.and_then(|on| is.bills.get(&on));
+            if now.is_some_and(|now| now.comes_to >= line.before) {
+                back.push(line.bill());
+            }
+            let is_known = is_a_members && was.is_known(is, line, self.this_month);
+            !is_known && !back.contains(&line.bill())
         });
-        let bills =
-            bills.filter(|bill| bill.days[0].first_of_month() <= self.last_month || bill.paid > 0);
-        bills.collect()
-    }
-
-    /// Checks the lists after a turn, given where it took the bill of each day.
-    pub(super) async fn after(
-        &mut self,
-        home: &Household,
-        one: &Move,
-        went: impl Fn(Date) -> Option<Date>,
-    ) {
-        let page = read(&home.rent, "/api/v1/bills").await;
-        let lowered = of_rent(home, &page["lowered_by_agents"]);
-        let closed = of_rent(home, &page["closed_by_agents"]);
-        let of_item = of_rent(home, &page["items_by_agents"]);
-        if !one.by_agent {
-            // No other turn is of this second.
-            let now = home.rent.world.server.clock.now().to_string();
-            let mut all = lowered.iter().chain(&closed).chain(&of_item);
-            let is_new = all.any(|one| one.to_string().contains(&now));
-            assert!(!is_new, "what no agent did is listed as an agent's");
-        }
-        // A deletion may be refused, and a paused item without links isn't among those of the page.
-        let ledger = home.rent.world.server.app_state().ledger;
-        let item = ledger.get_planned_item(&home.rent.world.alice, id(&home.rent.item));
-        let item = item.await.ok();
-        let is_deleted = item.is_none();
-        let is_paused = item.is_some_and(|item| !item.active);
-        self.check_pause(one, is_paused, &of_item);
-        for bill in self.bills.iter_mut().flatten().filter(|bill| bill.is_there) {
-            match went(*bill.days.last().unwrap()).filter(|_| !is_deleted) {
-                Some(on) => bill.days.push(on),
-                None => bill.is_there = false,
+        for (&on, bill) in was.bills.iter().filter(|_| one.by_agent) {
+            let to = went(on, &was.days, &is.days).filter(|_| !is.is_deleted());
+            let now = to.and_then(|to| is.bills.get(&to));
+            let is_later = on.first_of_month() > self.this_month;
+            let is_spoken_of = was.is_spoken_of(on) || to.is_some_and(|to| is.is_spoken_of(to));
+            // A later one is the agent's to plan, or has a day that is too far to be read.
+            if is_later && (!is_spoken_of || (to.is_some() && now.is_none())) {
+                continue;
             }
-        }
-        if !one.by_agent {
-            self.bills = None;
-        } else if !is_paused {
-            let bills = if is_deleted {
-                Vec::new()
-            } else {
-                home.rent.shown().await["bills"].as_array().unwrap().clone()
+            let line = Line {
+                item,
+                on,
+                place: was.place(on),
+                before: bill.comes_to,
+                after: now.map_or(bill.paid, |now| now.comes_to),
+                at,
             };
-            for bill in self.bills.iter().flatten() {
-                let on = bill.days.last().unwrap();
-                let is = bills.iter().find(|one| day(&one["due_on"]) == *on);
-                // One that is gone is as paid as it was, by a member's word too.
-                let is = is.filter(|_| bill.is_there);
-                let as_paid = [bill.paid, bill.comes_to][usize::from(bill.is_paid_outside)];
-                let comes_to = is.map_or(as_paid, |is| {
-                    if bill.is_paid_outside && minor(&is["left"]) == 0 {
-                        minor(&is["amount"])
-                    } else {
-                        comes_to(is)
-                    }
-                });
-                let is_of_it = |one: &&Value| bill.days.contains(&day(&one["due_on"]));
-                let mut of_bills = lowered.iter().chain(&closed).copied();
-                let is_listed = of_bills.any(|one| is_of_it(&one))
-                    || of_item
-                        .iter()
-                        .any(|one| !is_of_a_pause(one) && day(&one["from"]) <= *on);
-                assert!(
-                    comes_to >= bill.comes_to || is_listed,
-                    "an agent left a bill owed for less, and no list says so"
-                );
+            if line.after < line.before && !back.contains(&line.bill()) {
+                lines.push(line);
             }
         }
-        if !is_paused && !is_deleted {
-            self.bills = Some(self.read(home).await);
-        }
+        self.lines = lines;
     }
 
-    /// An agent's pause is listed from the turn that made it, for as long as it lasts and no member
-    /// may have spoken since. A member's never is.
-    fn check_pause(&mut self, one: &Move, is_paused: bool, of_item: &[&Value]) {
-        self.pause = match self.pause {
-            _ if !is_paused => None,
-            None if one.by_agent => Some(Pause::Agents { is_known: false }),
-            None => Some(Pause::Members),
-            Some(Pause::Agents { .. }) if !one.by_agent && !one.is_a_banks() => {
-                Some(Pause::Agents { is_known: true })
-            }
-            lasts => lasts,
-        };
-        let listed = of_item.iter().filter(|one| is_of_a_pause(one)).count();
-        match self.pause {
-            Some(Pause::Agents { is_known: false }) => {
-                assert_eq!(listed, 1, "an agent's pause isn't listed once");
-            }
-            Some(Pause::Agents { is_known: true }) => {}
-            None | Some(Pause::Members) => {
-                assert_eq!(listed, 0, "a pause is listed that is no agent's");
+    /// Whether another list shows the very write that made `line`.
+    fn is_shown_beside(&self, line: &Line, page: &Value) -> bool {
+        let is_its =
+            |one: &Value| one["item"] == json!(line.item) && one["said_by"]["at"] == json!(line.at);
+        let mut closed = all(&page["closed_by_agents"]["shown"]).iter();
+        let mut of_item = all(&page["items_by_agents"]["shown"]).iter();
+        closed.any(|one| is_its(one) && self.is(line.item).is_of(line, day(&one["due_on"])))
+            || of_item
+                .any(|one| is_its(one) && (one["said"] == "paused" || day(&one["from"]) <= line.on))
+    }
+
+    /// The list has each line once and nothing else.
+    fn check(&self, page: &Value) {
+        let shown = all(&page["lowered_by_agents"]["shown"]).iter();
+        let shown = shown.map(|one| {
+            let (by, on) = (&one["lowered_by"], &one["due_on"]);
+            let [before, after] = [&one["before"], &one["after"]].map(minor);
+            json!([one["item"], on, before, after, by["agent"], by["at"]]).to_string()
+        });
+        let lines = self.lines.iter();
+        let lines = lines.filter(|line| !self.is_shown_beside(line, page));
+        let lines = lines.map(|line| {
+            let (before, after) = (line.before, line.after);
+            json!([line.item, line.on, before, after, self.agent, line.at]).to_string()
+        });
+        let (mut shown, mut lines): (Vec<_>, Vec<_>) = (shown.collect(), lines.collect());
+        shown.sort();
+        lines.sort();
+        let missing = lines.iter().any(|line| !shown.contains(line));
+        assert!(!missing, "a bill left owed for less has no line of its own");
+        assert!(shown == lines, "a line is listed that no turn accounts for");
+    }
+
+    /// An agent's pause is listed once from the turn that made it, for as long as it lasts and no
+    /// member spoke of the rent since. A member's never is.
+    async fn check_pause(&mut self, home: &Household, one: &Move, page: &Value, at: Timestamp) {
+        self.paused = self.paused.or(Some((at, one.by_agent)));
+        self.paused = self.paused.filter(|_| self.states[0].is_paused);
+        let mut expected = Vec::new();
+        if let Some((since, true)) = self.paused {
+            let stored = home.rent.stored().await;
+            let mut tx = home.rent.world.server.store.begin().await.unwrap();
+            let of_item = tx.bill_item_answers(self.items[0]).await.unwrap();
+            let answers = stored.answers.iter();
+            let answers = answers.filter(|one| one.answer.bill.item == self.items[0]);
+            let links = stored.payments.iter();
+            let links = links.filter(|one| one.bill.item == self.items[0]);
+            let links = links.filter_map(|one| match one.made_by {
+                LinkMadeBy::Person(by) => Some((by, one.created_at)),
+                LinkMadeBy::Name | LinkMadeBy::Exact => None,
+            });
+            let words = answers.map(|one| (one.by, one.at)).chain(links);
+            let mut words = words.chain(of_item.iter().map(|one| (one.by, one.at)));
+            if !words.any(|(by, at)| by.agent.is_none() && at > since) {
+                expected.push(json!([self.agent, since]));
             }
         }
+        let shown = all(&page["items_by_agents"]["shown"]).iter();
+        let shown = shown.filter(|one| one["said"] == "paused");
+        let shown = shown.map(|one| json!([one["said_by"]["agent"], one["said_by"]["at"]]));
+        let shown: Vec<Value> = shown.collect();
+        assert!(shown == expected, "the pauses listed aren't the agent's");
     }
 }
