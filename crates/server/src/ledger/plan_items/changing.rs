@@ -14,8 +14,9 @@ use jiff::civil::Date;
 
 use super::patch::{CheckedPatch, NewSchedule, Planned};
 use super::{ENTITY, invalid_month, pauses};
-use crate::bills::PlanBefore;
 use crate::bills::whose::{About, Speaker};
+use crate::bills::{PlanBefore, bill_days};
+use crate::ledger::bill_names::listed_at_the_earliest;
 use crate::ledger::settlements::{end_outdated, settlements_value};
 use crate::ledger::{LedgerError, audit};
 
@@ -108,7 +109,7 @@ pub(in crate::ledger) async fn change_in(
         }
     }
     let new_days = schedule.as_ref();
-    let new_days = new_days.map(|new| first_spoken_of(&current.schedules, new));
+    let spoken_of = new_days.map(|new| SpokenOf::by(&current.schedules, new));
     tx.update_planned_item(id, changes, now).await?;
     if let Some(new) = schedule {
         let from = EffectiveFrom::Month(new.asked);
@@ -128,10 +129,8 @@ pub(in crate::ledger) async fn change_in(
         audited = before.keep(tx, now, speaker, audited).await?;
     }
     let record = tx.get_planned_item(id, this_month).await?;
-    if let Some(from) = new_days.filter(|_| speaker.is_member()) {
-        // One that an end takes away is spoken of by the day it had until then.
-        let schedules = [&record.schedules, &current.schedules];
-        end_lines_from(tx, id, schedules, (from, now)).await?;
+    if let Some(spoken_of) = spoken_of.filter(|_| speaker.is_member()) {
+        end_lines_of(tx, [&current, &record], &spoken_of, (now, today)).await?;
     }
     // A settlement was made on what its month then owed and when, so a change to either ends
     // it. It errs toward counting, and the member can settle again.
@@ -150,41 +149,59 @@ pub(in crate::ledger) async fn change_in(
     })
 }
 
-/// The first day whose bill a member speaks of who gives `new` to an item that `had` these schedules.
-/// Another end alone is about the bills it takes away or gives back, in the months before too.
-fn first_spoken_of(had: &PlanSchedules, new: &NewSchedule) -> Date {
-    let held = had.in_force(new.asked);
-    let is_an_end = new.schedule.has_dates_of(&held) && had.pending_after(new.asked).is_none();
-    let ends = [held, new.schedule]
-        .into_iter()
-        .filter_map(|one| match one {
+/// Which bills a member speaks of who gives an item a schedule.
+enum SpokenOf {
+    /// Those from this day on.
+    From(Date),
+    /// Only the end is another, whatever else waited: those that it takes away or gives back. One that
+    /// was no bill any more is over if it was due from this day on.
+    End(Option<Date>),
+}
+
+impl SpokenOf {
+    /// By `new`, given to an item that `had` these schedules.
+    fn by(had: &PlanSchedules, new: &NewSchedule) -> Self {
+        let held = had.in_force(new.asked);
+        if !new.schedule.has_dates_of(&held) {
+            return Self::From(new.asked.first_day());
+        }
+        let ends = [held, new.schedule].into_iter();
+        let ends = ends.filter_map(|one| match one {
             PlanSchedule::Recurring { end_on, .. } => end_on,
             _ => None,
         });
-    let after_the_end = ends.min().and_then(|end| end.tomorrow().ok());
-    let after_the_end = after_the_end.filter(|_| is_an_end);
-    after_the_end.unwrap_or_else(|| new.asked.first_day())
+        Self::End(ends.min().and_then(|end| end.tomorrow().ok()))
+    }
+
+    /// Whether the bill of `on` is one, which `was` on that day before the change and `is` on this
+    /// one since.
+    fn has(&self, on: Date, was: Option<Date>, is: Option<Date>) -> bool {
+        match self {
+            Self::From(first) => is.or(was).unwrap_or(on) >= *first,
+            Self::End(over_from) if was.is_none() && is.is_none() => {
+                over_from.is_some_and(|first| on >= first)
+            }
+            Self::End(_) => was.is_some() != is.is_some(),
+        }
+    }
 }
 
-/// Ends at `now` what is listed as left owed for less by agents of the bills of `id` from the day
-/// `from` on: by the day that each has now, which the first of `schedules` to have it says, whatever
-/// day it had when an agent did that. One that none has keeps the day it had then.
-async fn end_lines_from(
+/// Ends at `now` what is listed as left owed for less by agents of the bills that a member speaks of
+/// who left the item, which `was` so, as it `is`. Each is told by its place in its month, whatever day
+/// it had when an agent did that.
+async fn end_lines_of(
     tx: &mut StoreTx,
-    id: PlannedItemId,
-    schedules: [&PlanSchedules; 2],
-    (from, now): (Date, Timestamp),
+    [was, is]: [&PlannedItemRecord; 2],
+    spoken_of: &SpokenOf,
+    (now, today): (Timestamp, Date),
 ) -> Result<(), LedgerError> {
-    let of_item = BTreeSet::from([id]);
-    for (seq, entry) in tx.lowered_bills_of(&of_item, Timestamp::MIN).await? {
-        let had = entry.bill.on;
-        let month = CalendarMonth::of(had).map_err(invalid_month)?;
+    let since = listed_at_the_earliest(today)?;
+    for (seq, entry) in tx.lowered_bills_of(&BTreeSet::from([is.id]), since).await? {
+        let on = entry.bill.on;
+        let month = CalendarMonth::of(on).map_err(invalid_month)?;
         let place = usize::try_from(entry.place).ok();
-        let on = place.and_then(|place| {
-            let mut days = schedules.iter().map(|one| one.occurrences_in(month));
-            days.find_map(|days| days.get(place).copied())
-        });
-        if on.unwrap_or(had) >= from {
+        let day = |item| bill_days(item, month, today).get(place?).copied();
+        if spoken_of.has(on, day(was), day(is)) {
             tx.end_lowered_bill(seq, now).await?;
         }
     }

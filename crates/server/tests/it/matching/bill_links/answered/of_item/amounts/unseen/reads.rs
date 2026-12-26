@@ -77,6 +77,35 @@ impl Rent {
     }
 }
 
+/// Alice gives the rent an end, 20 days after two cuts or 80. A line that is too old to be listed isn't
+/// read: her write asks as much as if she had made the first cut herself, which has no line.
+#[tokio::test]
+async fn an_end_reads_no_line_that_is_listed_no_more() {
+    let mut ends = monthly(NOVEMBER);
+    ends["end_on"] = json!("2027-06-30");
+    let patch = json!({"schedule": ends});
+    for (days, is_read) in [(20, true), (80, false)] {
+        let mut rows = Vec::new();
+        for by_agent in [true, false] {
+            let rent = rent().await;
+            if by_agent {
+                rent.agent_plans(700).await;
+            } else {
+                rent.change(&plans(700, "this_month")).await;
+            }
+            rent.agent_plans(400).await;
+            rent.days_go_by(days);
+            let patch = serde_json::from_value(patch.clone()).unwrap();
+            let ledger = rent.world.server.app_state().ledger;
+            let change = ledger.update_planned_item(&rent.world.alice, id(&rent.item), patch);
+            let (changed, asked) = count_statements(change).await;
+            changed.unwrap();
+            rows.push(asked.rows);
+        }
+        assert_eq!(rows[0] > rows[1], is_read, "after {days} days");
+    }
+}
+
 #[tokio::test]
 async fn a_write_that_reached_no_bill_reads_nothing_of_what_stood_before() {
     let rent = rent().await;

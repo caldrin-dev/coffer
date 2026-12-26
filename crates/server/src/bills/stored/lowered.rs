@@ -21,14 +21,14 @@ use coffer_store::{
     BillItemSaid, BillPauseRecord, BillPaymentScope, ItemBills, LinkMadeBy, LoweredBill, SaidBy,
     StoreError, StoreTx,
 };
+use jiff::Timestamp;
 use jiff::civil::Date;
-use jiff::{Span, Timestamp};
 
 use super::super::input::{self, ReadItem};
 use super::super::{Household, Matcher};
 use super::whole::{ONE_BY_ONE, item};
 use super::{Payments, Plan, is_open, whole};
-use crate::ledger::bill_names::listed_from;
+use crate::ledger::bill_names::listed_at_the_earliest;
 
 /// The days an item has bills on.
 #[derive(Clone, Copy)]
@@ -314,9 +314,8 @@ impl Matcher {
         asked: Option<(SaidBy, Timestamp)>,
     ) -> Result<(), StoreError> {
         let zone = self.zone(tx.household_zone().await?.as_ref());
-        let today = self.clock.now().to_zoned_datetime(zone.clone()).date();
-        // In another zone, one that is too old to be shown here may still be.
-        let since = listed_from(today.saturating_sub(Span::new().days(2)), &zone);
+        let today = self.clock.now().to_zoned_datetime(zone).date();
+        let since = listed_at_the_earliest(today);
         let since = since.map_err(|_| StoreError::Invalid("no such day"))?;
         let entries = tx.lowered_bills_of(items, since).await?;
         let by_agent = asked.filter(|(by, _)| by.weight() != Weight::Member);

@@ -49,6 +49,7 @@ use self::kept::{LinkKey, Standing, is_coffers};
 use self::standing::Beside;
 use crate::tasks::{Backoff, pause, supervise};
 
+pub(crate) use self::input::bill_days;
 pub(crate) use self::kept::PlanBefore;
 pub(crate) use self::said::{ItemSaid, Matched, SaidOfBills};
 

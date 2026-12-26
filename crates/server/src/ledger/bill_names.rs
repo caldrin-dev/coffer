@@ -796,8 +796,15 @@ pub(super) fn is_listed_since(today: Date, zone: TimeZone) -> impl Fn(Timestamp)
     move |at| at.to_zoned_datetime(zone.clone()).date() >= since
 }
 
+/// A time before which nothing that an agent did is listed from `today` on, in whatever zone the
+/// household is or moves to: no midnight is as far as a day from that of UTC, and today is two days
+/// earlier only in zones west of it.
+pub(crate) fn listed_at_the_earliest(today: Date) -> Result<Timestamp, LedgerError> {
+    listed_from(today.saturating_sub(Span::new().days(2)), &TimeZone::UTC)
+}
+
 /// The time from which on what an agent did is listed `today`.
-pub(crate) fn listed_from(today: Date, zone: &TimeZone) -> Result<Timestamp, LedgerError> {
+pub(super) fn listed_from(today: Date, zone: &TimeZone) -> Result<Timestamp, LedgerError> {
     let midnight = first_listed(today).to_datetime(jiff::civil::Time::midnight());
     let begins = midnight.to_zoned_datetime(zone.clone());
     let begins =
