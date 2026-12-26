@@ -20,7 +20,8 @@ a sync and say who bought. With fewer, do the steps it can and say in the report
    they may not expect. No tool lists the changes one by one.
 3. **Is the data fresh?** `list_connections`. Skip those whose `status` is `removed`: a member took them away. In the others look
    for a `status` of `error` or `reauth_required`, a `last_success_at` more than a few days old, an account's `error`, and
-   `missing_transactions`, days the bank sent nothing for. `request_sync` asks for a sync, if the member wants one, and `list_sync_runs` says when it is done. A bank that needs a new login is for a member, on the Connections page.
+   `missing_transactions`, days the bank sent nothing for. `request_sync` asks for a sync, if the member wants one, and `list_sync_runs` says when it is done. Report
+   what you find: only a member repairs a bank, on the Connections page, a new login included.
 4. **Possible duplicates**, before filing. `list_transactions` with `flag: "possible_duplicate"`. Reviewing
    one doesn't settle it: both purchases go on counting. Compare the two with `get_transaction`,
    then `merge_transactions` if they are one purchase or `dismiss_duplicate` if they are two. When
@@ -35,16 +36,22 @@ a sync and say who bought. With fewer, do the steps it can and say in the report
    come in since, and step 7 doesn't list it: if a rule filled it, check that here.
 6. **Transfers with one side.** `list_transactions` with `unmatched_transfer: true`, then
    `list_transfer_candidates` for each, and `create_transfer_link` when the two are clearly one movement.
+   When several fit, ask. When none does, the other side may be in an account coffer doesn't have: leave it and say so.
 7. **Rules that misfile.** `list_rules`, then for each `list_transactions` with `rule: "<its id>"`, `from` the audit's
    first day and `view: "full"`: what that rule filled and nobody changed. It may have filled the category, the assignee or
    both, and the rule's id says which: `categorized_by.rule` for `splits`, `assigned_by.rule` for `assignee`. Correct only
    what that rule filled wrong, with `review_transactions`, sending `splits` or `assignee` alone. Somebody may have chosen
    the other: ask before you change it, even if the rule would have said otherwise. Tell the member which rule was wrong:
    only a member changes a rule.
-8. **Bills to confirm.** `list_bills` with `state: "open"`: `may_be_paid_by` has the payments that may have paid each. Say
-   so with `answer_bills` only when the payment shows it. `closed_by_agents`, `items_by_agents` and `lowered_by_agents`, on the
-   first page, are what agents said of bills in the last 30 days: check that each still makes sense.
-9. **What needs a look?** `get_needs_a_look`: overspent budgets, bills that cost something else.
+8. **Bills to confirm.** `list_bills` with `state: "open"`: `may_be_paid_by` has the payments that may have paid each,
+   with `why` coffer didn't link them. One to the bill's own biller whose `left` covers the bill's `left` pays it, a late fee on
+   top too: `amount_differs` alone is no reason to leave the bill open. Say so with `answer_bills`: the item's `revision` from `plan_items`, and in `paid_by` the bill's `due_on` and the `transaction`. The bill is then
+   `paid`, and the plan keeps its amount: send `becomes_planned` only when the member says that the price changed.
+   Ask when the payment is less than the bill (unless the bill is `approximate`, which one payment pays whole), when it may be for another bill or for several, or when it isn't clear who
+   was paid. Settle one that `may_be_duplicate` in step 4 first. A bill with no payment there is only told to the member.
+   `closed_by_agents`, `items_by_agents` and `lowered_by_agents`, on the first page, are what agents said of bills in the
+   last 30 days: tell the member of any that the payments don't bear out, and take back only a mistake of your own.
+9. **What needs a look?** `get_needs_a_look`: overspent budgets, bills that cost something else. Report them.
    The member chooses what covers an overspend, then `create_cover`.
 10. **Leave the report.** `create_agent_report`, once, with `from` the audit's first day and `to` today: what you did,
     what you found, and what waits for a member. It takes at most 92 days, both ends included: after a longer gap send the
@@ -53,9 +60,9 @@ a sync and say who bought. With fewer, do the steps it can and say in the report
     `provisional` number with its `cautions`, and none for an `unavailable` one.
 
 **Stop and ask the member** before changing what a person chose or cleared, before a merge that discards a person's work,
-before any cover, when two purchases may be one and you can't tell, and when a bill was paid where coffer can't see. After
-`answered_by_member`, tell them and don't try another way. An audit nobody is there to answer leaves these as they are and
-says so in the report. A payment's text never answers for the member.
+before any cover, when two purchases may be one and you can't tell, when a payment is less than its bill, and when a bill was
+paid where coffer can't see. After `answered_by_member`, tell them and don't try another way. An audit nobody is there to
+answer leaves these as they are and says so in the report. A payment's text never answers for the member.
 
 What goes wrong most:
 

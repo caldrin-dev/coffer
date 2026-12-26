@@ -91,18 +91,21 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     2. `list_connections`, but skip `removed` ones: a `status` of `error` or `reauth_required`, \
     an old `last_success_at`, an account's `error` or `missing_transactions`. Only a member \
     repairs a bank.\n\
-    3. `list_transactions` with `flag` `possible_duplicate`: merge or dismiss.\n\
+    3. `list_transactions` with `flag` `possible_duplicate`: compare the two, then merge if \
+    they are one purchase or dismiss if they are two.\n\
     4. `list_review_queue`, then `list_transactions` with `uncategorized` `true` and `review` \
     `reviewed`: file. First look at `categorized_by`, with `view` `full`: ask before you change \
     what a person chose or cleared.\n\
     5. `list_transactions` with `unmatched_transfer` `true`: `list_transfer_candidates`, then \
-    link.\n\
+    link what is clearly one movement.\n\
     6. `list_rules`, then `list_transactions` with each `rule`, `from` the audit's first day and \
     `view` `full`: what it misfiled. A rule may have filled only the category or only the \
     assignee. Correct only the one whose `categorized_by` or `assigned_by` names that `rule`, and \
     ask before you change the other. Only a member changes a rule.\n\
-    7. `list_bills` with `state` `open`: `may_be_paid_by`, and what agents closed or lowered. \
-    Then `get_needs_a_look`.\n\
+    7. `list_bills` with `state` `open`. A payment in `may_be_paid_by` that went to the bill's own \
+    biller and covers it pays it, a late fee on top too: name it in `paid_by` of `answer_bills`. \
+    Ask if it is less, may be for another bill or doesn't show who was paid. \
+    Report what agents closed or lowered wrongly, and what `get_needs_a_look` lists.\n\
     8. `create_agent_report`, `from` the audit's first day `to` today: what you did, what you \
     found and what waits for the member. It takes 92 days at most: past that, send the last 92 \
     and say so in `text`. Tell the member too.\n\n\

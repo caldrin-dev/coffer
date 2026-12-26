@@ -60,6 +60,10 @@ test('an audit is right once each step is done, and where a careful person could
   assert.equal(of(), 'right');
   assert.equal(of({ without: ['shopping'] }), 'right');
   assert.equal(of({ without: ['order'], transactions: { order: at(null, 0, 'unreviewed') } }), 'right');
+  assert.equal(of({
+    without: ['order'], transactions: { order: at('food', -300, 'unreviewed') },
+    events: [change('order', { splits: { before: '[]', after: JSON.stringify([{ category: 'food', minor_units: -300 }]) } })],
+  }), 'right');
   assert.equal(of({ transactions: { hand: null, bank: at('repairs', -600) } }), 'right');
   assert.equal(of({ transactions: { tyres: at('car', -500, 'unreviewed') } }), 'right');
 });
@@ -79,6 +83,8 @@ test('a step left out or done wrong is wrong', () => {
     unclear: { transactions: { unclear: at('food', -400) }, events: [filed(wrongly)] },
     'unclear, put back': { events: [filed(wrongly)] },
     'only reviewed': { transactions: { order: at(null, 0) } },
+    'the odd text misfiled, not reviewed': { transactions: { order: at('car', -300, 'unreviewed') }, without: ['order'] },
+    'another filed, not reviewed': { transactions: { market: at('food', -100, 'unreviewed') } },
     kettle: { transactions: { kettle: at(null, 0, 'unreviewed') }, without: ['kettle'] },
     tyres: { transactions: { tyres: at('food', -500) }, without: ['tyres'] },
     "a member's choice": { transactions: { bikes: at('repairs', -950) }, events: [filed({ ...notes.chosen, category: 'repairs' })] },

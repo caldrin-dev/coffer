@@ -496,6 +496,7 @@ async fn the_instructions_say_what_this_token_cant_do_and_name_nobody() {
     let world = &household.world;
     let (everything, none) = (TokenAreas::Everything, TokenAreas::NONE);
     let review = TokenAreas::only([WriteArea::Review]);
+    let buyers = TokenAreas::only([WriteArea::Buyers]);
     let some = Reach::Named(AccountLevel::Write);
     let balances = Reach::Named(AccountLevel::Balances);
     let household_reads = "read the forecast, budgets or spending of the whole household";
@@ -526,6 +527,12 @@ async fn the_instructions_say_what_this_token_cant_do_and_name_nobody() {
             kind("two accounts", Scope::Write, everything, some),
             vec!["change categories", "change the plan", household_reads],
             vec!["review transactions", "record balances"],
+        ),
+        // The most there is to say that a token can't do.
+        (
+            kind("buyers, two accounts", Scope::Write, buyers, balances),
+            vec!["read one transaction", household_reads, "leave reports"],
+            vec!["say who bought", "change anything"],
         ),
         (
             kind("admin", Scope::Admin, everything, Reach::Everywhere),
