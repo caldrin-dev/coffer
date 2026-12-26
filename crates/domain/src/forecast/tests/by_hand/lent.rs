@@ -6,7 +6,7 @@ use jiff::civil::{Date, date};
 
 use super::super::{cash, eur, every, goal, monthly, one_off, spent, stored, usd};
 use super::in_part::{cover, line_of};
-use super::{Answers, DEC_10, bill, budget, by_date, id, planning, reading};
+use super::{Answers, DEC_10, bill, budget, by_date, id, planning};
 use crate::bills::{Bill, ClosedBy, LentTo};
 use crate::forecast::{
     Caution, CoverInput, ForecastInput, ItemInput, LooseEnds, compute_forecast, compute_free_money,
@@ -376,9 +376,8 @@ fn a_bill_no_longer_held_takes_nothing_off_a_closed_month() {
         ..bill(&gym, sep_1, 80, &[], None)
     };
     let missed = lending(missed, &[(&lent, 30)]);
-    let (free_money, forecast) = reading(by_date(vec![missed]), || {
-        (compute_free_money(&input), compute_forecast(&input))
-    });
+    let input = by_date(&input, vec![missed]);
+    let (free_money, forecast) = (compute_free_money(&input), compute_forecast(&input));
 
     let need = &free_money.unwrap().currencies[0].still_need;
     assert_eq!(need.total, usd(530));

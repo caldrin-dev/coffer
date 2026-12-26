@@ -2,7 +2,7 @@
 //! amount than the plan's, or gone. The stored bills are such (bill matching design §8), so each
 //! test hands the readers its own [`Bills`], on 15 November 2026.
 
-use std::cell::RefCell;
+use std::sync::Arc;
 
 use jiff::civil::{Date, date};
 
@@ -11,10 +11,10 @@ use crate::bills::{
     Bill, BillId, BillState, Bills, ByTodaysRules, Candidates, ClosedBy, PaidWith, TakenFromBudgets,
 };
 use crate::forecast::{
-    Bucket, Buckets, BucketsInput, CashProjection, Caution, Coming, CoverInput, Forecast,
-    ForecastInput, FreeMoney, ItemInput, LineSource, LookEntry, NeedsALook, NeedsALookInput,
-    coming_through, compute_buckets, compute_cash_projection, compute_coming, compute_forecast,
-    compute_free_money, needs_a_look,
+    BillsSource, Bucket, Buckets, BucketsInput, CashProjection, Caution, Coming, CoverInput,
+    Forecast, ForecastInput, FreeMoney, ItemInput, LineSource, LookEntry, NeedsALook,
+    NeedsALookInput, coming_through, compute_buckets, compute_cash_projection, compute_coming,
+    compute_forecast, compute_free_money, needs_a_look,
 };
 use crate::ids::{CategoryId, CoverId, PlannedItemId, TransactionId};
 use crate::plan::{CalendarMonth, CoverSource, PlanTier, SettlementKind, Thresholds};
@@ -23,32 +23,22 @@ mod in_part;
 mod in_part_properties;
 mod kept;
 mod lent;
+mod old_rule_alone;
 
-thread_local! {
-    static BY_HAND: RefCell<Option<Bills>> = const { RefCell::new(None) };
+/// `bills`, which take nothing off budgets, for the readers to take. Their covers are an item's as
+/// a whole, as today's rules have them.
+fn handed_in(bills: impl IntoIterator<Item = Bill>) -> BillsSource {
+    let bills = Bills::by_todays_rules(bills, TakenFromBudgets::default());
+    BillsSource::HandedIn(Arc::new(bills))
 }
 
-/// The bills a test made by hand, or else `todays`.
-pub(in crate::forecast) fn instead_of(todays: Bills) -> Bills {
-    BY_HAND.with_borrow(Clone::clone).unwrap_or(todays)
-}
-
-/// `bills` as today's rules hand them over, whose covers are an item's as a whole.
-fn by_item(bills: Vec<Bill>) -> Bills {
-    Bills::by_todays_rules(bills, TakenFromBudgets::default())
-}
-
-/// `bills` as the stored ones are, which say what covers took of each.
-fn by_date(bills: Vec<Bill>) -> Bills {
-    by_item(bills).lending_by_date()
-}
-
-/// What `read` says while the bills are `bills`.
-fn reading<T>(bills: Bills, read: impl FnOnce() -> T) -> T {
-    BY_HAND.set(Some(bills));
-    let answer = read();
-    BY_HAND.set(None);
-    answer
+/// `input` with `bills` handed in as the stored ones are, which say what covers took of each.
+fn by_date(input: &ForecastInput, bills: Vec<Bill>) -> ForecastInput {
+    let bills = Bills::by_todays_rules(bills, TakenFromBudgets::default()).lending_by_date();
+    ForecastInput {
+        bills: BillsSource::HandedIn(Arc::new(bills)),
+        ..input.clone()
+    }
 }
 
 /// Everything the readers say of one household.
@@ -64,14 +54,18 @@ struct Answers {
 
 impl Answers {
     fn of(input: &ForecastInput, bills: Vec<Bill>) -> Self {
-        reading(by_item(bills), || Self::read(input))
+        Self::read(&ForecastInput {
+            bills: handed_in(bills),
+            ..input.clone()
+        })
     }
 
     /// [`Self::of`], with bills that say what covers took of each.
     fn by_date(input: &ForecastInput, bills: Vec<Bill>) -> Self {
-        reading(by_date(bills), || Self::read(input))
+        Self::read(&by_date(input, bills))
     }
 
+    /// By the bills that `input` says.
     fn read(input: &ForecastInput) -> Self {
         let free_money = compute_free_money(input).unwrap();
         let buckets = compute_buckets(&BucketsInput {

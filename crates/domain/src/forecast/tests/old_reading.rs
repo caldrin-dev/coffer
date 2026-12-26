@@ -54,12 +54,10 @@ struct Old<'a> {
 }
 
 impl<'a> Old<'a> {
-    fn new(
-        input: &'a ForecastInput,
-        reduction: &Reduction,
-        closed: Option<&'a MonthsRecord>,
-    ) -> Self {
-        let bills = reduction.bills.iter().zip(&reduction.matching.seen);
+    fn new(input: &'a ForecastInput, closed: Option<&'a MonthsRecord>) -> Self {
+        let until = months_after(input.as_of, input.horizon_months);
+        let read = crate::forecast::old_rule::read(input, until, input.as_of, closed).unwrap();
+        let bills = read.looked_at.iter().zip(&read.matching.seen);
         Self {
             input,
             rows: closed.map_or(&input.spent_transactions, |record| &record.rows),
@@ -356,7 +354,7 @@ proptest! {
     fn each_date_reads_as_before(input in with_versions()) {
         let until = months_after(input.as_of, input.horizon_months);
         let reduction = reduce(&input, until, input.as_of).unwrap();
-        reads_as_before(&Old::new(&input, &reduction, None), &reduction)?;
+        reads_as_before(&Old::new(&input,None), &reduction)?;
     }
 
     /// The same on the last day of the month before, which is closed.
@@ -376,7 +374,7 @@ proptest! {
         let input = ForecastInput { today: input.as_of, as_of: last, ..input };
         let until = months_after(last, input.horizon_months);
         let reduction = reduce_with(&input, until, last, Some(&record)).unwrap();
-        reads_as_before(&Old::new(&input, &reduction, Some(&record)), &reduction)?;
+        reads_as_before(&Old::new(&input,Some(&record)), &reduction)?;
     }
 
     /// What is coming, and what was settled, at the amounts planned for each month.
@@ -385,7 +383,7 @@ proptest! {
         let through = coming_through(input.as_of);
         let until = through.tomorrow().unwrap();
         let reduction = reduce(&input, until, input.as_of).unwrap();
-        let old = Old::new(&input, &reduction, None);
+        let old = Old::new(&input,None);
         let mut expected = Vec::new();
         for (index, (item, adjustment)) in input.items.iter().zip(&reduction.by_item).enumerate() {
             let LineSource::PlannedItem { id } = item.source else { continue };

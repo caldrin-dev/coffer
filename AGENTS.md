@@ -36,7 +36,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `settled_pools.rs` says what a settled bill leaves its category's budgets, and `projection.rs` the cash
   projection, day by day over 3 months with its low point and, in `projection/causes.rs`, what caused it, so the three can't disagree;
   `coming.rs` lists the dates those lines count and the late ones, one by one, with the goals due, and works out none itself;
-  `todays_bills.rs` is the one builder of `bills::Bills` by today's rules, which everything here that asks
+  `old_rule.rs` is the one builder of `bills::Bills` by today's rules, which everything here that asks
   what became of a bill reads, `bills_paid.rs` alone says from it what each date of an item costs, what it still needs and what paid it, `income_arrived.rs` which planned
   income already arrived and which may have (spec R9d),
   `months.rs` keeps the one record of closed months (spec R9c) that past buckets, long budgets and
@@ -54,7 +54,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   two currencies against a rate, which changes no amount; `net_worth`, the daily values, the
   periods, the report and, in `net_worth/change.rs`, why it moved between two days (`change/stay.rs` which balances of an account are compared,
   `change/links.rs` what each side of a link means, `change/pieces.rs` one account's change in pieces that add up in its own currency); `bills`, which payment paid which bill by links and answers
-  (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), whose `Bills` the forecast's readers read, still built by today's rules (`forecast/todays_bills.rs`)
+  (`docs/superpowers/specs/2026-12-23-coffer-bill-matching-design.md`), whose `Bills` the forecast's readers read, still built by today's rules (`forecast/old_rule.rs`)
   until step 9 of the design: `types.rs`
   what it is given, `names.rs` a biller's name and which payments it fits, `book.rs` what is paid of
   each bill and whether it is closed, `matching.rs` with `judge_payments`, the only place that links a
@@ -138,7 +138,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   arrive, `api/` JSON v1 (`transactions/compact.rs`, the short
   `view` of a page of transactions and of a batch, and `bills/compact.rs`, that of the bills, the default of the tools) and, in `api/mcp/`, its tools over
   MCP at `/mcp` (`tools/`, one row per tool, each calling its operation's handler: `read.rs`,
-  then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs`, `plan.rs`, `bills.rs` (what became of bills, the listing too), `buyers.rs` and `agent_reports.rs` (what agents changed, and a token's reports), with what creates share in
+  then by what they change `write.rs`, `pairs.rs` (duplicates and transfer links), `categories.rs`, `plan.rs`, `bills.rs` (what became of bills, the listing too), `buyers.rs`, `agent_questions.rs` (asking the household, and reading its answers) and `agent_reports.rs` (what agents changed, and a token's reports), with what creates share in
   `create.rs`, each row with its own short description and, in `needs.rs`, what it needs of a token,
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document, which `schema/shorter.rs` writes in fewer characters without changing what it
@@ -466,8 +466,8 @@ a throwaway server and seed. What holds it together:
   takes, calls that handler and answers what it answers, and `tests/it/mcp/parity/` fails until a
   new one has a row comparing the two. Its description says what it does, when to use it and what
   surprises, under 2,048 characters. Its schema keeps the document's words but for a row of
-  `mcp/schema/words.rs`, added only for what the agent still reads elsewhere: a test fails when the document's
-  words change under a row. A new tool's arguments have no row, so they say what the document says. What a schema
+  `mcp/schema/words.rs`, a new tool's too, added only for what the agent still reads elsewhere: a test fails when the document's
+  words change under a row. How long a text or a list may be stays in the words, since some clients drop the keywords that say it. An argument with no row says what the document says. What a schema
   accepts is compared by `tools/inputs_tests/accepts.rs`, which takes nothing from `shorter.rs` and fails on a keyword it doesn't know. The list's limits (`tests/it/mcp/sizes.rs`, `parity/guide.rs`) are never raised. A writing tool has an example in `docs/agent-usage.md`
   (`tests/it/mcp/parity/guide.rs` runs them). No tool manages tokens, members or secrets. The MCP library
   (`rmcp`) stays silent in every log (`without_mcp_library` in `cli.rs`): it logs answers.
