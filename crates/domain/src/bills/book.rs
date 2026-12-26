@@ -13,7 +13,7 @@ use super::types::{
     WhyNotCounted,
 };
 use super::{EARLY_DAYS, LATE_DAYS, SAME_AMOUNT_DAYS};
-use crate::ids::{PlannedItemId, TransactionId};
+use crate::ids::{CategoryId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 
 /// How many days `later` is after `on`, negative when it is before.
@@ -153,6 +153,9 @@ pub(super) struct Paid<'a> {
     /// What it is linked to, and by whose word.
     pub links: Vec<(BillId, Weight)>,
     linked_minor: i128,
+    /// What of that is linked to the bills of each category, history too. What is linked to a date
+    /// that is gone is in none.
+    pub linked_in: BTreeMap<Option<CategoryId>, i128>,
 }
 
 impl Paid<'_> {
@@ -180,8 +183,8 @@ pub(super) struct Book<'a> {
     pub payments: Vec<Paid<'a>>,
     /// The links that count for nothing, the heaviest word first.
     pub not_counted: Vec<LinkNotCounted>,
-    /// Dates that owe nothing any more. What paid one stays linked to it.
-    history: BTreeSet<BillId>,
+    /// Dates that owe nothing any more, with their categories. What paid one stays linked to it.
+    history: BTreeMap<BillId, Option<CategoryId>>,
     /// The heaviest word that refused each payment for an item.
     refused: BTreeMap<(TransactionId, PlannedItemId), Weight>,
     /// The place of each payment in `payments`.
@@ -210,7 +213,7 @@ impl<'a> Book<'a> {
             bills: BTreeMap::new(),
             payments: payments(input),
             not_counted: Vec::new(),
-            history: BTreeSet::new(),
+            history: BTreeMap::new(),
             refused: BTreeMap::new(),
             places: BTreeMap::new(),
             by_amount: BTreeMap::new(),
@@ -223,7 +226,7 @@ impl<'a> Book<'a> {
                     on: due.on,
                 };
                 if due.on < first {
-                    book.history.insert(id);
+                    book.history.insert(id, due.category);
                     continue;
                 }
                 let standing = Standing {
@@ -283,7 +286,9 @@ impl<'a> Book<'a> {
                 };
                 bill.paid_minor -= i128::from(less);
                 if let Some(&at) = self.places.get(&link.transaction) {
-                    self.payments[at].linked_minor -= i128::from(less);
+                    let paid = &mut self.payments[at];
+                    paid.linked_minor -= i128::from(less);
+                    *paid.linked_in.entry(bill.due.category).or_default() -= i128::from(less);
                 }
                 if less == link.amount_minor {
                     let why = WhyNotCounted::NothingLeft;
@@ -321,9 +326,13 @@ impl<'a> Book<'a> {
             return Some(WhyNotCounted::NothingLeft);
         }
         let Some(bill) = self.bills.get_mut(&link.bill) else {
-            let is_history = self.history.contains(&link.bill);
-            return (!is_history).then_some(WhyNotCounted::DateGone);
+            let Some(category) = self.history.get(&link.bill) else {
+                return Some(WhyNotCounted::DateGone);
+            };
+            *paid.linked_in.entry(*category).or_default() += amount;
+            return None;
         };
+        *paid.linked_in.entry(bill.due.category).or_default() += amount;
         if bill.due.amount.currency != paid.payment.amount.currency {
             return Some(WhyNotCounted::OtherCurrency);
         }
@@ -402,6 +411,7 @@ fn payments(input: &BillsInput) -> Vec<Paid<'_>> {
             named: named(payment),
             links: Vec::new(),
             linked_minor: 0,
+            linked_in: BTreeMap::new(),
         })
         .collect();
     payments.sort_by_key(|paid| (paid.payment.posted_on, paid.payment.transaction));

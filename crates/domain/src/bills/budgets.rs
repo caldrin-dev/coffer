@@ -27,6 +27,7 @@ use jiff::civil::Date;
 
 use super::asked::{Asked, pool};
 use super::book::{Book, Paid};
+use super::state::to_minor;
 use crate::ids::{CategoryId, TransactionId};
 use crate::money::Money;
 
@@ -65,10 +66,9 @@ struct Share<'a> {
 impl Share<'_> {
     /// `None` for nothing.
     fn money(&self, minor_units: i128) -> Option<Money> {
-        // It is between 0 and what is filed there, or that itself.
-        let minor_units = i64::try_from(minor_units).ok()?;
+        // The parts of a payment in one category can add up to more than an amount can be.
         (minor_units != 0).then_some(Money {
-            minor_units,
+            minor_units: to_minor(minor_units),
             ..self.paid.payment.amount
         })
     }
@@ -106,15 +106,18 @@ impl<'a> Shares<'a> {
         spent.collect()
     }
 
-    /// What is filed nowhere is in no budget, so what bills take of that isn't said.
-    pub fn taken(&self) -> Vec<TakenOfPayment> {
+    /// Each with exactly how much it is, for whoever adds them up: `amount` says no more than an
+    /// amount can be. What is filed nowhere is in no budget, so what bills take of that isn't said.
+    pub fn taken(&self) -> Vec<(TakenOfPayment, i128)> {
         let taken = self.0.iter().filter_map(|share| {
-            Some(TakenOfPayment {
+            let minor = share.filed - share.spent;
+            let taken = TakenOfPayment {
                 transaction: share.paid.payment.transaction,
                 posted_on: share.paid.payment.posted_on,
                 category: share.category?,
-                amount: share.money(share.filed - share.spent)?,
-            })
+                amount: share.money(minor)?,
+            };
+            Some((taken, minor))
         });
         taken.collect()
     }
@@ -124,32 +127,42 @@ fn shares<'a>(book: &'a Book<'a>, least_held: &BTreeMap<usize, i128>) -> Vec<Sha
     let mut shares = Vec::new();
     for (at, paid) in book.payments.iter().enumerate() {
         let rest = paid.rest();
-        let mut linked = paid.amount() - rest;
-        let mut parts = Vec::new();
-        for (category, filed) in by_category(book, paid) {
+        let mut of_payment = by_category(paid);
+        if rest == 0 {
             // Once all of it is linked, what a split gave back is no budget's either.
-            let spent = if rest == 0 {
-                0
-            } else {
-                filed - take(&mut linked, filed)
-            };
-            parts.push((category, filed, spent));
+            for share in &mut of_payment {
+                share.spent = 0;
+            }
+        } else if paid.is_linked() {
+            take_linked(paid, &mut of_payment);
         }
-        let spends: i128 = parts.iter().map(|(_, _, spent)| (*spent).max(0)).sum();
+        let spends: i128 = of_payment.iter().map(|share| share.spent.max(0)).sum();
         // It pays no more of a bill than its rest, which is less than it spends if it gave some back.
         let held = least_held.get(&at);
         let mut excess = held.map_or(0, |held| (spends - rest.min(*held)).max(0));
-        for (category, filed, spent) in parts {
-            shares.push(Share {
-                paid,
-                category,
-                filed,
-                spent,
-                excess: take(&mut excess, spent),
-            });
+        for share in &mut of_payment {
+            share.excess = take(&mut excess, share.spent);
         }
+        shares.append(&mut of_payment);
     }
     shares
+}
+
+/// Takes what is linked of `paid` out of its `shares`: what it paid of each bill out of that bill's
+/// category, and only once every bill has had its own, what isn't filed there out of the others. 100
+/// are 50 of groceries and 50 of clothes, and paid a grocery bill of 10 and a coat of 40: 40 of
+/// groceries and 10 of clothes are spending.
+fn take_linked(paid: &Paid<'_>, shares: &mut [Share<'_>]) {
+    let mut linked = paid.amount() - paid.rest();
+    for share in &mut *shares {
+        let mut own = paid.linked_in.get(&share.category).copied().unwrap_or(0);
+        let taken = take(&mut own, share.spent);
+        share.spent -= taken;
+        linked -= taken;
+    }
+    for share in shares {
+        share.spent -= take(&mut linked, share.spent);
+    }
 }
 
 /// Takes as much of `from` as fits in `most`, which is below 0 for money given back.
@@ -159,18 +172,18 @@ fn take(from: &mut i128, most: i128) -> i128 {
     taken
 }
 
-/// What of it is filed in each category, that of a bill it paid first: what it paid comes out of
-/// there.
-fn by_category(book: &Book<'_>, paid: &Paid<'_>) -> Vec<(Option<CategoryId>, i128)> {
-    let paid_in = |category: Option<CategoryId>| {
-        let mut bills = paid.links.iter().filter_map(|(id, _)| book.bills.get(id));
-        bills.any(|bill| bill.due.category == category)
-    };
+/// What of it is filed in each category, all of it spent.
+fn by_category<'a>(paid: &'a Paid<'a>) -> Vec<Share<'a>> {
     let mut filed: BTreeMap<_, i128> = BTreeMap::new();
     for part in &paid.payment.parts {
         *filed.entry(part.category).or_default() += i128::from(part.amount_minor);
     }
-    let mut filed: Vec<_> = filed.into_iter().collect();
-    filed.sort_by_key(|(category, _)| !paid_in(*category));
-    filed
+    let shares = filed.into_iter().map(|(category, filed)| Share {
+        paid,
+        category,
+        filed,
+        spent: filed,
+        excess: 0,
+    });
+    shares.collect()
 }

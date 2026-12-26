@@ -4,7 +4,7 @@ use jiff::civil::{Date, date};
 
 use super::Home;
 use crate::bills::{BillId, BillLent, BillSaid, LinkBasis, PaymentPart};
-use crate::ids::CategoryId;
+use crate::ids::{CategoryId, TransactionId};
 
 const NOV: Date = date(2026, 11, 1);
 
@@ -137,6 +137,76 @@ fn two_parts_in_one_category_are_one_payment() {
     home.payment(paid).parts = vec![part, part];
     assert_eq!(home.matches(), 0);
     assert_eq!(taken(&home), 10);
+}
+
+/// Files a payment under groceries, the home's category, and clothes.
+fn split(home: &mut Home, paid: TransactionId, groceries: i64, clothes: (CategoryId, i64)) {
+    let part = |category, amount_minor| PaymentPart {
+        category: Some(category),
+        amount_minor,
+    };
+    let usual = home.category;
+    home.payment(paid).parts = vec![part(usual, groceries), part(clothes.0, clothes.1)];
+}
+
+/// Before and after the home's category in the order of ids.
+fn clothes_of_either_order() -> [CategoryId; 2] {
+    [uuid::Uuid::nil(), uuid::Uuid::max()].map(CategoryId::from_uuid)
+}
+
+/// 100 at a shop are 50 of groceries and 50 of clothes, and paid a grocery bill of 10 and a coat of
+/// 40. So 40 were spent on groceries and 10 on clothes, whichever category is listed first, and
+/// whether or not the bills are history by now.
+#[test]
+fn each_bill_takes_from_its_own_category_first() {
+    for clothes in clothes_of_either_order() {
+        for owed_from in [Date::MIN, date(2026, 11, 2)] {
+            let mut home = Home::on(date(2026, 11, 10));
+            let (delivery, coat) = (home.bill(10, &[NOV]), home.bill(40, &[NOV]));
+            home.item(coat).dates[0].category = Some(clothes);
+            let paid = home.pay("SHOP", 100, NOV);
+            split(&mut home, paid, 50, (clothes, 50));
+            home.link(paid, delivery, NOV, 10);
+            home.link(paid, coat, NOV, 40);
+            for item in [delivery, coat] {
+                home.item(item).owed_from = owed_from;
+            }
+            let spent = (taken(&home), taken_in(&home, clothes));
+            assert_eq!(spent, (40, 10), "owed from {owed_from}");
+        }
+    }
+}
+
+/// The groceries' bill took 60 of that payment and the coat 10. Only 50 are filed under groceries, so
+/// the other 10 are clothes too: 30 were spent on them. The coat's 10 come first.
+#[test]
+fn what_a_bill_paid_beyond_its_category_comes_from_the_others() {
+    for clothes in clothes_of_either_order() {
+        let mut home = Home::on(date(2026, 11, 10));
+        let (delivery, coat) = (home.bill(60, &[NOV]), home.bill(10, &[NOV]));
+        home.item(coat).dates[0].category = Some(clothes);
+        let paid = home.pay("SHOP", 100, NOV);
+        split(&mut home, paid, 50, (clothes, 50));
+        home.link(paid, delivery, NOV, 60);
+        home.link(paid, coat, NOV, 10);
+        assert_eq!((taken(&home), taken_in(&home, clothes)), (0, 30));
+    }
+}
+
+/// coffer linked those 100 to a grocery bill of 100, and a person says that 70 of another payment
+/// paid it. The bill asks 30 of the first then: 20 were spent on groceries and all 50 on clothes.
+#[test]
+fn a_link_takes_only_what_its_bill_asks_of_it() {
+    for clothes in clothes_of_either_order() {
+        let mut home = Home::on(date(2026, 11, 10));
+        let delivery = home.named("shop", 100, &[NOV]);
+        let paid = home.pay("SHOP", 100, NOV);
+        split(&mut home, paid, 50, (clothes, 50));
+        assert_eq!(home.matches(), 1);
+        let by_hand = home.pay("TRANSFER", 70, NOV);
+        home.link(by_hand, delivery, NOV, 70);
+        assert_eq!((taken(&home), taken_in(&home, clothes)), (20, 50));
+    }
 }
 
 /// The fifth thing on the design's list that can raise the need (I5), and rightly: the rent is

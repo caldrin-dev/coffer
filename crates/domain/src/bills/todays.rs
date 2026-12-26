@@ -56,8 +56,11 @@ pub struct TakenFromBudgets {
 }
 
 impl TakenFromBudgets {
-    /// By today's rules. `by_budgets` is more than `of_payments` add up to where a bill settled as
-    /// paid takes what no transaction shows.
+    /// By today's rules. What budgets have left is then worked out from [`of`](Self::of) and never
+    /// from [`payments`](Self::payments). Where `is_assumed` the payments can add up to less, as a
+    /// bill settled as paid takes what no transaction shows, or to more, as settling one never raises
+    /// what its category needs. Beside a budget of 2, a payment of 14 paid a bill of 13 that is
+    /// settled as paid: the payment is taken whole, and of it bills take 13, so the budget has 1.
     pub(crate) fn by_todays_rules(
         by_budgets: impl IntoIterator<Item = (BudgetsOf, Taken)>,
         of_payments: impl IntoIterator<Item = TakenOfPayment>,
@@ -70,10 +73,10 @@ impl TakenFromBudgets {
         }
     }
 
-    /// What is taken of `payments`, by their day, and nothing else.
-    pub(crate) fn of_payments(payments: Vec<TakenOfPayment>) -> Self {
+    /// What is taken of `payments`, by their day, each with exactly how much, and nothing else.
+    pub(crate) fn of_payments(payments: Vec<(TakenOfPayment, i128)>) -> Self {
         let mut by_budgets: BTreeMap<BudgetsOf, Taken> = BTreeMap::new();
-        for one in &payments {
+        for (one, minor) in &payments {
             // No budget has a day that is in no month.
             let Ok(month) = CalendarMonth::of(one.posted_on) else {
                 continue;
@@ -84,12 +87,12 @@ impl TakenFromBudgets {
                 currency: one.amount.currency,
             };
             let taken = by_budgets.entry(budgets).or_default();
-            taken.in_the_forecast += i128::from(one.amount.minor_units);
+            taken.in_the_forecast += minor;
             taken.in_the_months = taken.in_the_forecast;
         }
         Self {
             by_budgets,
-            of_payments: payments,
+            of_payments: payments.into_iter().map(|(one, _)| one).collect(),
         }
     }
 

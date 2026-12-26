@@ -86,8 +86,10 @@ pub struct PaidWith {
     pub amount_minor: i64,
 }
 
-/// A date of an item from before anything can be known of it: it owes nothing, and nobody can say
-/// that it was paid.
+/// A date of an item from before the history began: it owes nothing, whether or not a payment is
+/// linked to it. By today's rules it is in [`Bills::iter`] too, marked
+/// [`before_history`](ByTodaysRules::before_history), so whoever reads both leaves out one of the
+/// two. By the new ones it is only here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BeforeHistory {
     pub bill: BillId,
@@ -96,14 +98,15 @@ pub struct BeforeHistory {
 }
 
 impl Bill {
-    /// Whether payments close it: they are all that it asks, or a part of it that its mark, or what
-    /// was `said` of it, makes all.
+    /// Whether payments close it, by whichever rules made it: they do by themselves, as `closed_by`
+    /// says, or are a part of it that what was `said` of it makes all.
     #[must_use]
     pub fn is_closed_by_payments(&self, said: Option<BillSaid>) -> bool {
-        let is_all = self.is_approximate
-            || said == Some(BillSaid::PaidInFull)
-            || self.payments.iter().any(|link| link.closes);
-        self.paid_minor > 0 && (is_all || self.paid_minor >= self.amount.minor_units)
+        let by_themselves = matches!(
+            self.closed_by,
+            Some(ClosedBy::FullPayment | ClosedBy::ApproximatePayment)
+        );
+        by_themselves || said == Some(BillSaid::PaidInFull) && self.paid_minor > 0
     }
 
     /// How somebody's word about this bill settled it, whatever payments paid of it before. One
@@ -319,6 +322,9 @@ fn read(
         BillState::Open => age < HELD_DAYS || is_said_owed || is_seen || bill.item.matching_failed,
         BillState::Paid | BillState::Skipped => false,
     };
+    // A date lends no more than it costs now, whatever was paid of it: if its amount fell, what a
+    // cover took beyond that isn't there to lend.
+    let lent = lent.min(bill.amount());
     let unpaid = if closed_by.is_none() { bill.left() } else { 0 };
     let held = if is_held { (unpaid - lent).max(0) } else { 0 };
     let paid_by = bill.links.iter().filter_map(|link| {

@@ -4,12 +4,14 @@
 use std::collections::BTreeMap;
 
 use jiff::civil::{Date, date};
-use proptest::{prop_assert, prop_assert_eq, proptest};
+use proptest::test_runner::TestCaseError;
+use proptest::{collection, prop_assert, prop_assert_eq, proptest};
 
 use super::Home;
 use super::properties::{day, home, matched};
 use crate::bills::{
-    BeforeHistory, BillId, BillLent, BillSaid, BillState, Bills, BudgetsOf, ClosedBy, PaymentPart,
+    BeforeHistory, BillId, BillLent, BillSaid, BillState, Bills, BillsInput, BudgetsOf, ClosedBy,
+    PaymentPart,
 };
 use crate::ids::CategoryId;
 use crate::plan::{CalendarMonth, SettlementKind};
@@ -104,6 +106,33 @@ fn a_bill_says_what_covers_took() {
     assert_eq!(read(&home), (0, 0, 50));
 }
 
+/// The cleaner's 80 lent all of it, and now costs 50, so 50 are lent and the budget they went to is
+/// short of 30. Paying the cleaner takes nothing back from it.
+#[test]
+fn a_cover_lends_no_more_than_its_date_costs_now() {
+    let mut home = Home::on(date(2026, 11, 10));
+    let cleaner = home.bill(80, &[NOV]);
+    home.input.lent.push(BillLent {
+        bill: BillId {
+            item: cleaner,
+            on: NOV,
+        },
+        amount_minor: 80,
+    });
+    let read = |home: &Home| {
+        let bill = home.get(cleaner, NOV);
+        (bill.left_minor, bill.held_minor, bill.lent_minor)
+    };
+    assert_eq!(read(&home), (80, 0, 80));
+    home.item(cleaner).dates[0].amount.minor_units = 50;
+    assert_eq!(read(&home), (50, 0, 50));
+    let paid = home.pay("TRANSFER", 20, NOV);
+    home.link(paid, cleaner, NOV, 20);
+    assert_eq!(read(&home), (30, 0, 50), "paid in part");
+    home.say(cleaner, NOV, BillSaid::PaidInFull);
+    assert_eq!(read(&home), (0, 0, 50), "paid");
+}
+
 /// October's rent, paid before anything was known, is no bill with 1,000 left. What paid it is the
 /// budgets' no more than November's is.
 #[test]
@@ -181,6 +210,56 @@ fn what_a_split_gave_back_is_the_bills_too_once_all_of_it_is_linked() {
     assert_eq!(taken, expected);
 }
 
+/// I3. In each category what bills take of a payment and what budgets have of it are what it has
+/// there. Bills take no more than that, and no less than what the payment paid of the category's own
+/// bills. The budgets of a month have what its payments say.
+fn is_shared(input: &BillsInput) -> Result<(), TestCaseError> {
+    let bills = Bills::new(input);
+    let mut of_budgets: BTreeMap<BudgetsOf, i128> = BTreeMap::new();
+    let payments = input.payments.iter();
+    for payment in payments.filter(|one| one.posted_on <= input.day) {
+        let mut filed: BTreeMap<_, i128> = BTreeMap::new();
+        for part in &payment.parts {
+            *filed.entry(part.category).or_default() += i128::from(part.amount_minor);
+        }
+        for (category, filed) in filed {
+            let Some(category) = category else { continue };
+            let taken = bills.taken().payments().iter();
+            let mut taken = taken
+                .filter(|one| one.transaction == payment.transaction && one.category == category);
+            let one = taken.next();
+            prop_assert!(taken.next().is_none(), "twice");
+            let taken = one.map_or(0, |one| i128::from(one.amount.minor_units));
+            let spent = bills.spending().iter();
+            let spent = spent
+                .filter(|one| one.transaction == payment.transaction)
+                .filter(|one| one.category == Some(category));
+            let spent: i128 = spent.map(|one| i128::from(one.amount.minor_units)).sum();
+            prop_assert_eq!(taken + spent, filed);
+            let there_is = filed.min(0)..=filed.max(0);
+            prop_assert!(there_is.contains(&taken), "more than it holds");
+            let own = bills.iter().filter(|bill| bill.category == Some(category));
+            let own = own.flat_map(|bill| &bill.payments);
+            let own = own.filter(|link| link.transaction == payment.transaction);
+            let own: i128 = own.map(|link| i128::from(link.amount_minor)).sum();
+            prop_assert!(
+                taken >= own.min(filed),
+                "another category's bill took its part"
+            );
+            let budgets = BudgetsOf {
+                month: CalendarMonth::of(payment.posted_on).unwrap(),
+                category,
+                currency: payment.amount.currency,
+            };
+            *of_budgets.entry(budgets).or_default() += taken;
+        }
+    }
+    for (budgets, taken) in of_budgets {
+        prop_assert_eq!(bills.taken().of(budgets).in_the_months, taken);
+    }
+    Ok(())
+}
+
 proptest! {
     /// A bill says what closed it exactly when it is closed, and says that payments did when they do.
     #[test]
@@ -201,44 +280,63 @@ proptest! {
         }
     }
 
-    /// I3. In each category what bills take of a payment and what budgets have of it are what it has
-    /// there. Bills take no more than that, and the budgets of a month what its payments say.
+    /// I3, for any household.
     #[test]
     fn bills_and_budgets_share_each_payment(input in home()) {
-        let input = matched(input);
-        let bills = Bills::new(&input);
-        let mut of_budgets: BTreeMap<BudgetsOf, i128> = BTreeMap::new();
-        for payment in input.payments.iter().filter(|one| one.posted_on <= input.day) {
-            let mut filed: BTreeMap<_, i64> = BTreeMap::new();
-            for part in &payment.parts {
-                *filed.entry(part.category).or_default() += part.amount_minor;
-            }
-            for (category, filed) in filed {
-                let Some(category) = category else { continue };
-                let taken = bills.taken().payments().iter();
-                let mut taken = taken
-                    .filter(|one| one.transaction == payment.transaction && one.category == category);
-                let one = taken.next();
-                prop_assert!(taken.next().is_none(), "twice");
-                let taken = one.map_or(0, |one| one.amount.minor_units);
-                let spent = bills.spending().iter();
-                let spent = spent
-                    .filter(|one| one.transaction == payment.transaction)
-                    .filter(|one| one.category == Some(category));
-                let spent: i64 = spent.map(|one| one.amount.minor_units).sum();
-                prop_assert_eq!(taken + spent, filed);
-                prop_assert!((filed.min(0)..=filed.max(0)).contains(&taken), "more than it holds");
-                let budgets = BudgetsOf {
-                    month: CalendarMonth::of(payment.posted_on).unwrap(),
-                    category,
-                    currency: payment.amount.currency,
-                };
-                *of_budgets.entry(budgets).or_default() += i128::from(taken);
+        is_shared(&matched(input))?;
+    }
+
+    /// I3, where what is filed in a category is more than an amount can be: groceries in parts near
+    /// the most there is, with as much taken back in clothes, so that at most 100 were paid. What
+    /// budgets lose is exact, and each payment still says the most that an amount can.
+    #[test]
+    fn no_category_is_too_large_to_be_shared(
+        payments in collection::vec(
+            (1_i64..=100, collection::vec(i64::MAX - 100..=i64::MAX, 1..4), 1_i64..=100),
+            1..3,
+        ),
+    ) {
+        let mut home = Home::on(date(2026, 11, 10));
+        let (usual, clothes) = (home.category, CategoryId::new());
+        let mut expected = [0_i128; 2];
+        let mut rows = 0;
+        for (amount, large, linked) in payments {
+            let linked = linked.min(amount);
+            let bill = home.bill(100, &[NOV]);
+            let paid = home.pay("TRANSFER", amount, NOV);
+            let part = |category, amount_minor| PaymentPart {
+                category: Some(category),
+                amount_minor,
+            };
+            let bought = large.iter().map(|&minor| part(usual, minor));
+            let back = large.iter().map(|&minor| part(clothes, -minor));
+            home.payment(paid).parts.extend(bought.chain(back));
+            home.link(paid, bill, NOV, linked);
+            // So that no bill is held, and nothing is in question.
+            home.say(bill, NOV, BillSaid::PaidInFull);
+            let large: i128 = large.into_iter().map(i128::from).sum();
+            if linked == amount {
+                expected[0] += large + i128::from(amount);
+                expected[1] -= large;
+                rows += 2;
+            } else {
+                expected[0] += i128::from(linked);
+                rows += 1;
             }
         }
-        for (budgets, taken) in of_budgets {
-            prop_assert_eq!(bills.taken().of(budgets).in_the_months, taken);
+        let bills = home.bills();
+        for (category, expected) in [usual, clothes].into_iter().zip(expected) {
+            let budgets = BudgetsOf {
+                month: CalendarMonth::of(NOV).unwrap(),
+                category,
+                currency: bills.iter().next().unwrap().amount.currency,
+            };
+            prop_assert_eq!(bills.taken().of(budgets).in_the_months, expected);
         }
+        prop_assert_eq!(bills.taken().payments().len(), rows);
+        // Those linked in part leave budgets a row in each category, and those linked whole none.
+        let parts = 2 * home.input.payments.len() - bills.spending().len();
+        prop_assert_eq!(parts, bills.taken().payments().iter().filter(|one| one.amount.minor_units < 0).count() * 2);
     }
 
     /// I7, with dates from before the history: the order things are listed in changes nothing.

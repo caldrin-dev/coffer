@@ -75,6 +75,10 @@ payment take 450 off the budget: 500, never under any reading's need. With sever
 paid by one of them at most, so lowering the ones it lowers most covers every reading. It goes by category because the
 bill may be any one's: a film ticket of 10 is held, and 30 in groceries or 31 in clothes may have paid it. Both take 10.
 
+What a payment paid of each bill comes out of what is filed in that bill's category. Only once every bill has had its
+own does what isn't filed there come out of the payment's other categories. 100 are 50 of groceries and 50 of clothes, and
+paid a grocery bill of 10 and a coat of 40: 40 were spent on groceries and 10 on clothes.
+
 A split can give money back. Groceries of 150 with 50 of clothes taken back are a payment of 100, and may be a bill of
 100. If it was the bill's, no budget has any of it and the groceries' 150 are still needed. So the 150 are lowered to the
 100 that the payment can pay of the bill, and the 50 given back count in full. Once all of a payment is linked, what it
@@ -523,7 +527,8 @@ more than the date still holds. That is chosen when it is made, and the upgrade 
 - *The date is paid, skipped, or its 60 days are over:* the cover stays. "Still owed" then holds what is left of the
   bill, less its cover.
 - *The date ends,* by "it ended on this day" or by a schedule that no longer has it, *or its amount falls:* the cover
-  shrinks to what the date still holds. The freed part goes back, so the bucket it had covered is over again by that
+  shrinks to what the date costs now, nothing once it is gone. Of 80 lent by a bill that now costs 50, 50 are lent, and
+  paying the bill afterwards takes nothing more back. The freed part goes back, so the bucket it had covered is over again by that
   much, and the answer lists it. Example: the cleaner's 80 on 28 October lent 30 to groceries, and the cleaner ended on
   the 20th. The 80 are no longer owed, 30 of them pay for the groceries, and 50 are newly free.
 
@@ -569,8 +574,9 @@ with 100,000 households each, and I3 with 1,000,000. Seven things can raise the 
   need goes from 1,000 to 2,000;
 - a date that ends, when its payment is then in question for another bill;
 - a split that gave money back and is no longer linked whole, because its date ends or a link by hand leaves less of the
-  bill to coffer's own. Groceries of 82 with 27 of clothes taken back paid 55 of a bill of 60. The date ends, so it is
-  spending again, and the clothes have 27 more to spend.
+  bill to coffer's own. This raises the need by no more than the split gave back. Groceries of 82 with 27 of clothes
+  taken back are 55, which coffer linked to a bill of 60 by its name. The date ends, so they are spending again, and the
+  clothes have 27 more to spend. Had a person linked them, the date couldn't end (§7).
 
 ## 9. Measured
 
