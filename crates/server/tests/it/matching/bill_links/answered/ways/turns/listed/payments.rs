@@ -42,13 +42,19 @@ impl Payment {
 pub(super) struct Payments {
     all: BTreeMap<TransactionId, Payment>,
     pub(super) links: Vec<BillPaymentRecord>,
+    /// The items that somebody said a payment doesn't pay, with the weight of their word. coffer's link
+    /// to such an item goes only once the item isn't paused any more, and pays nothing until then.
+    refused: BTreeMap<(TransactionId, PlannedItemId), u8>,
+}
+
+fn weight_of(by: SaidBy) -> u8 {
+    if by.agent.is_none() { 2 } else { 1 }
 }
 
 /// The heaviest word first.
 fn weight(link: &BillPaymentRecord) -> u8 {
     match link.made_by {
-        LinkMadeBy::Person(by) if by.agent.is_none() => 2,
-        LinkMadeBy::Person(_) => 1,
+        LinkMadeBy::Person(by) => weight_of(by),
         LinkMadeBy::Name | LinkMadeBy::Exact => 0,
     }
 }
@@ -59,7 +65,11 @@ pub(super) fn is_coffers(link: &BillPaymentRecord) -> bool {
 
 impl Payments {
     pub(super) async fn read(home: &Household) -> Self {
-        let links = home.rent.stored().await.payments;
+        let stored = home.rent.stored().await;
+        let links = stored.payments;
+        let refused = stored.refusals.iter();
+        let refused = refused.map(|one| ((one.transaction, one.item), weight_of(one.by)));
+        let refused = refused.collect();
         let mut tx = home.rent.world.server.store.begin().await.unwrap();
         let listed = tx.transactions_fed_by(home.bank.fed).await.unwrap();
         let mut all: BTreeMap<TransactionId, Payment> = listed
@@ -79,7 +89,17 @@ impl Payments {
                 Err(error) => panic!("a payment can't be read: {error:?}"),
             }
         }
-        Self { all, links }
+        Self {
+            all,
+            links,
+            refused,
+        }
+    }
+
+    /// Whether nobody of more weight said that the payment of `link` doesn't pay its item.
+    fn counts(&self, link: &BillPaymentRecord) -> bool {
+        let refused = self.refused.get(&(link.transaction, link.bill.item));
+        refused.is_none_or(|by| *by <= weight(link))
     }
 
     /// Whether a turn left every payment as it was.
@@ -103,13 +123,14 @@ impl Payments {
     /// What each payment that is there pays of `bill`, whether or not it counts for now: together no
     /// more of it than it is, the heaviest word first.
     pub(super) fn paid_of(&self, bill: BillId) -> BTreeMap<TransactionId, i64> {
-        let there = self.of(bill).filter_map(|link| {
+        let counted = self.of(bill).filter(|link| self.counts(link));
+        let there = counted.filter_map(|link| {
             let payment = self.all.get(&link.transaction)?;
             payment.is_there.then_some((link.transaction, payment))
         });
         let shares = there.map(|(id, payment)| {
             let of_it = self.links.iter().filter(|link| link.transaction == id);
-            let mut of_it: Vec<_> = of_it.collect();
+            let mut of_it: Vec<_> = of_it.filter(|link| self.counts(link)).collect();
             of_it.sort_by_key(|link| (Reverse(weight(link)), link.bill));
             let before = of_it.iter().take_while(|link| link.bill != bill);
             let before: i64 = before.map(|link| link.amount_minor).sum();
@@ -160,6 +181,7 @@ impl Payments {
         Self {
             all: now.all.clone(),
             links,
+            refused: now.refused.clone(),
         }
     }
 }

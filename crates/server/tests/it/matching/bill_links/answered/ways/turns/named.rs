@@ -53,6 +53,30 @@ async fn a_paid_bill_keeps_its_amount_until_the_day_of_its_payment_comes_again()
     }
 }
 
+/// The rent was paid until the bank took 2 off a payment of it, so it goes on costing the 800 it was
+/// paid at, whatever is planned since. An agent pauses it, and Alice says that this payment didn't pay
+/// it. coffer's link stays until the rent is taken up again and pays nothing from then on, so the bill
+/// costs what is planned.
+#[tokio::test]
+async fn a_payment_refused_while_the_rent_is_paused_pays_nothing_beside_its_link() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 0,
+        on,
+        by_agent,
+    };
+    let (plans_1_200, refuses, less) = (13, 1, 1);
+    let turns = vec![
+        turn(COSTS_ABOUT_WHAT_IS_PAID, 0, false),
+        turn(bank::CORRECTS, less, false),
+        turn(plans_1_200, 0, false),
+        turn(PAUSES, 0, true),
+        turn(refuses, 0, false),
+        turn(RESUMES, 0, false),
+    ];
+    members_words_stand(false, false, turns).await;
+}
+
 /// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and
 /// Alice says that what paid it was all of it, that it is still owed, and at once that the payment
 /// may pay again and was all of it.
