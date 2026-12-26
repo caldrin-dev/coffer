@@ -561,6 +561,10 @@ window does not cover whole. Reading a month's `lines`:
   already spent against them, and the first month holds everything that built
   up before it. It is not what the schedule alone would set aside.
 
+One item may have several lines in `items`: one for each version of it, by `effective_from`, and one
+for each currency its bills are in, as when a bill was paid before its amount changed currency. A
+month's [buckets](#buckets) have one for each currency too. Never look an item up by its id alone.
+
 `payments` on a stored recurring bill's or one-off's line says which transaction paid
 which occurrence: one entry per occurrence from the first of last month up to and
 including `as_of`, and one for each later occurrence a payment already paid, by date,
@@ -844,8 +848,8 @@ ready. Until that version no answer holds any of it:
 - `bill` in each of a line's `payments`, a line's `awaiting_balance` and the `dates` of a `settled` entry;
 - `earlier` and `awaiting_balance` beside a month's [buckets](#buckets).
 
-Every answer with these cautions will hold the new kinds, so a client that refuses a kind it doesn't know can't read
-that answer.
+The forecast, a what-if, free money, the cash projection, the buckets and what needs a look can all hold the new
+cautions then. A client that refuses a `kind` it doesn't know won't be able to read such an answer at all.
 
 For example, the two cautions the household below ends up with once a fuel
 purchase posts:

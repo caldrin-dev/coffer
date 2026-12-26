@@ -44,7 +44,8 @@ pub struct Buckets {
     pub as_of: Date,
     /// Whether `month` is the household's current one.
     pub current: bool,
-    /// By tier (`must_pay`, `essentials`, `flexible`), then name, then item.
+    /// By tier (`must_pay`, `essentials`, `flexible`), then name, then item. One item may have
+    /// several: one for each currency its bills of the month are in.
     pub buckets: Vec<Bucket>,
     /// By name, then item.
     pub goals: Vec<GoalBucket>,
@@ -67,8 +68,9 @@ pub struct Buckets {
     /// `totals`. Not sent yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<KeptForBills>,
-    /// What is kept for bills already paid, by payments that their account's balance doesn't show
-    /// yet. It is in none of `buckets` and `totals`. Not sent yet.
+    /// What payments already paid of bills, all of one or a part, while their account's balance
+    /// doesn't show it: it is kept until a newer balance does. It is in none of `buckets` and
+    /// `totals`. Not sent yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub awaiting_balance: Vec<KeptForBills>,
 }

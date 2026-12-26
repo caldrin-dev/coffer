@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use coffer_domain::bills::BillSaid;
 use coffer_domain::forecast::{
-    Blocker, Caution, FeedProblemReason, FeedStatus, HintEffect, LineSource, RuleFiledTransfers,
-    UnpaidBillCandidates, UnpaidBills,
+    BillClosedByWord, Blocker, Caution, FeedProblemReason, FeedStatus, HintEffect, ItemNotMatched,
+    ItemUnpaid, LineSource, RuleFiledTransfers, UnpaidBillCandidates, UnpaidBills,
 };
 use coffer_domain::ids::{
     AccountId, CategoryId, ConnectionId, CoverId, PlannedItemId, ProviderAccountId, TransactionId,
@@ -37,19 +37,21 @@ const ON: Date = date(2026, 11, 7);
 
 /// Those that read each bill's payments and answers, which nothing sends yet.
 fn cautions_of_matched_bills(item: LineSource) -> Vec<Caution> {
-    let unpaid = |dates, no_longer_held, payments| Caution::BillUnpaid {
-        item,
-        dates,
-        first_on: ON,
-        amounts: vec![UnpaidBills {
-            left: usd(60_000),
-            held: usd(54_000),
-            no_longer_held: usd(no_longer_held),
-        }],
-        may_be_paid_by: UnpaidBillCandidates {
-            shown: vec![TransactionId::new(); payments],
-            others: 0,
-        },
+    let unpaid = |dates, no_longer_held, payments| {
+        Caution::BillUnpaid(ItemUnpaid {
+            item,
+            dates,
+            first_on: ON,
+            amounts: vec![UnpaidBills {
+                left: usd(60_000),
+                held: usd(54_000),
+                no_longer_held: usd(no_longer_held),
+            }],
+            may_be_paid_by: UnpaidBillCandidates {
+                shown: vec![TransactionId::new(); payments],
+                others: 0,
+            },
+        })
     };
     let mut all = vec![
         unpaid(1, 0, 0),
@@ -57,18 +59,21 @@ fn cautions_of_matched_bills(item: LineSource) -> Vec<Caution> {
         unpaid(10, 0, 0),
         unpaid(10, 6_000, 2),
     ];
-    all.extend([None, Some(ON)].map(|since| Caution::BillMatchingFailed { item, since }));
+    let not_matched = |since| Caution::BillMatchingFailed(ItemNotMatched { item, since });
+    all.extend([None, Some(ON)].map(not_matched));
     let said = [
         BillSaid::PaidInFull,
         BillSaid::PaidAnotherWay,
         BillSaid::Skipped,
         BillSaid::StillOwed,
     ];
-    all.extend(said.map(|said| Caution::BillClosedByAgent {
-        item,
-        on: ON,
-        said,
-        amount: usd(8_000),
+    all.extend(said.map(|said| {
+        Caution::BillClosedByAgent(BillClosedByWord {
+            item,
+            on: ON,
+            said,
+            amount: usd(8_000),
+        })
     }));
     all
 }

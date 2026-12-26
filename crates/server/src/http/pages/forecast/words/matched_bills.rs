@@ -1,51 +1,26 @@
-//! The cautions about bills that read each one's payments and answers (bill matching design §8).
+//! The cautions about bills that read each one's payments and answers (bill matching design §8). Each
+//! kind has a type of its own and a function that takes it, so one without words doesn't compile.
 
 use coffer_domain::bills::BillSaid;
-use coffer_domain::forecast::{Caution, LineSource, UnpaidBillCandidates, UnpaidBills};
-use coffer_domain::money::Money;
-use jiff::civil::Date;
+use coffer_domain::forecast::{BillClosedByWord, ItemNotMatched, ItemUnpaid, UnpaidBills};
 
 use super::Names;
 use crate::http::pages::amounts::{day, magnitude};
 
-/// The sentence of one of these cautions, and nothing for any other: `caution_sentence`, whose
-/// `match` names every kind, sends only these here, and the tests read a sample of each.
-pub(super) fn sentence(caution: &Caution, names: &Names<'_>) -> String {
-    match caution {
-        Caution::BillUnpaid {
-            item,
-            dates,
-            first_on,
-            amounts,
-            may_be_paid_by: payments,
-        } => unpaid(names, *item, (*dates, *first_on), amounts, payments),
-        Caution::BillMatchingFailed { item, since } => matching_failed(names, *item, *since),
-        Caution::BillClosedByAgent {
-            item,
-            on,
-            said,
-            amount,
-        } => closed_by_agent(names, *item, *on, *said, *amount),
-        _ => String::new(),
-    }
-}
-
 /// An item's open bills: how many since when, what they come to and what may have paid them.
-fn unpaid(
-    names: &Names<'_>,
-    item: LineSource,
-    (dates, first_on): (u32, Date),
-    amounts: &[UnpaidBills],
-    payments: &UnpaidBillCandidates,
-) -> String {
-    let name = names.item(item).unwrap_or("A bill");
-    let since = day(first_on);
-    let mut said = vec![if dates == 1 {
+pub(super) fn unpaid(names: &Names<'_>, bills: &ItemUnpaid) -> String {
+    let name = names.item(bills.item).unwrap_or("A bill");
+    let since = day(bills.first_on);
+    let mut said = vec![if bills.dates == 1 {
         format!("{name} has been unpaid since {since}.")
     } else {
-        format!("{name} has {dates} unpaid dates, the first on {since}.")
+        format!(
+            "{name} has {} unpaid dates, the first on {since}.",
+            bills.dates
+        )
     }];
-    said.extend(amounts.iter().map(left));
+    said.extend(bills.amounts.iter().map(left));
+    let payments = &bills.may_be_paid_by;
     let shown = u32::try_from(payments.shown.len()).unwrap_or(u32::MAX);
     match shown.saturating_add(payments.others) {
         0 => {}
@@ -68,27 +43,21 @@ fn left(amount: &UnpaidBills) -> String {
 }
 
 /// An item whose payments coffer couldn't match.
-fn matching_failed(names: &Names<'_>, item: LineSource, since: Option<Date>) -> String {
-    let since = since.map_or_else(
+pub(super) fn not_matched(names: &Names<'_>, one: &ItemNotMatched) -> String {
+    let since = one.since.map_or_else(
         || " yet".to_owned(),
         |since| format!(" since {}", day(since)),
     );
     format!(
         "Coffer hasn't been able to match payments with {}{since}, so its unpaid bills all count \
          as needed, however old. It will try again by itself.",
-        names.item(item).unwrap_or("a bill"),
+        names.item(one.item).unwrap_or("a bill"),
     )
 }
 
-/// A bill that an agent's word closed, with `amount` that no payment paid.
-fn closed_by_agent(
-    names: &Names<'_>,
-    item: LineSource,
-    on: Date,
-    said: BillSaid,
-    amount: Money,
-) -> String {
-    let what = match said {
+/// A bill that an agent's word closed beyond what payments paid.
+pub(super) fn closed_by_agent(names: &Names<'_>, bill: &BillClosedByWord) -> String {
+    let what = match bill.said {
         BillSaid::PaidInFull => "was paid in full",
         BillSaid::PaidAnotherWay => "was paid another way",
         BillSaid::Skipped => "was skipped",
@@ -97,8 +66,8 @@ fn closed_by_agent(
     format!(
         "An agent said that {}, due on {}, {what}. No payment was seen for {} of it, which no \
          longer counts as needed. If that isn't right, take back what the agent said.",
-        names.item(item).unwrap_or("a bill"),
-        day(on),
-        magnitude(amount),
+        names.item(bill.item).unwrap_or("a bill"),
+        day(bill.on),
+        magnitude(bill.amount),
     )
 }

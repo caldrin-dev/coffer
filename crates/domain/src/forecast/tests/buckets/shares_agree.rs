@@ -303,11 +303,22 @@ fn holds_nothing_ahead_of_its_time(answer: &serde_json::Value) -> bool {
 proptest! {
     #[test]
     fn no_answer_holds_what_only_stored_bills_say(input in many_budgets()) {
+        let (buckets, free_money) = (buckets_of(&input), compute_free_money(&input).unwrap());
+        let look = crate::forecast::needs_a_look(&crate::forecast::NeedsALookInput {
+            forecast: &input,
+            buckets: &buckets,
+            free_money: &free_money,
+            months: Some(&months_of(&input)),
+            thresholds: &BTreeMap::new(),
+            to_review: 1,
+            possible_duplicates: 1,
+        });
         let answers = [
             serde_json::to_value(crate::forecast::compute_forecast(&input).unwrap()),
-            serde_json::to_value(compute_free_money(&input).unwrap()),
+            serde_json::to_value(&free_money),
             serde_json::to_value(crate::forecast::compute_cash_projection(&input).unwrap()),
-            serde_json::to_value(buckets_of(&input)),
+            serde_json::to_value(&buckets),
+            serde_json::to_value(look.unwrap()),
         ];
         for answer in answers {
             prop_assert!(holds_nothing_ahead_of_its_time(&answer.unwrap()));
