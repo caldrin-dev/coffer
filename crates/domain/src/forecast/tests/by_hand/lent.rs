@@ -9,7 +9,7 @@ use super::in_part::{cover, line_of};
 use super::{Answers, DEC_10, bill, budget, by_date, id, planning, reading};
 use crate::bills::{Bill, ClosedBy, LentTo};
 use crate::forecast::{
-    Caution, CoverInput, ForecastInput, ItemInput, compute_forecast, compute_free_money,
+    Caution, CoverInput, ForecastInput, ItemInput, LooseEnds, compute_forecast, compute_free_money,
 };
 use crate::ids::{CategoryId, PlannedItemId};
 use crate::money::Money;
@@ -386,6 +386,68 @@ fn a_bill_no_longer_held_takes_nothing_off_a_closed_month() {
     assert_eq!(forecast.months[0].lines[0].outflows, usd(530));
     let mut of_gym = forecast.items.iter().filter(|line| line.name == "Gym");
     assert!(of_gym.all(|line| line.counted == usd(0)));
+}
+
+/// A late repair of 80 has nothing to hold: it lent all of it, or nothing is held for it any more.
+/// So every reader says what it says without the repair, and asks about no spending that might have
+/// paid it, whether it was due this month or last, in dollars or in the only euros there are.
+#[test]
+fn a_late_bill_with_nothing_held_is_no_doubt() {
+    let earlier = CoverInput {
+        month: "2026-10".parse().unwrap(),
+        ..cover(&planning(&[]), &repair(), &food(), usd(80))
+    };
+    let loose = |amount: Money| LooseEnds {
+        currency: amount.currency,
+        uncategorized_count: 2,
+        uncategorized_minor: amount.minor_units,
+        possible_duplicates: 1,
+    };
+    let loose = vec![loose(usd(70)), loose(eur(70))];
+    let without = ForecastInput {
+        loose_ends: loose.clone(),
+        last_month_loose_ends: loose,
+        ..planning(&[])
+    };
+    let expected = Answers::by_date(&without, Vec::new());
+    for on in [date(2026, 11, 4), date(2026, 10, 20)] {
+        for amount in [usd(80), eur(80)] {
+            let repair = flexible(one_off("Repair", amount, on, CategoryId::new()));
+            let late = Bill {
+                amount,
+                ..bill(&repair, on, 80, &[], None)
+            };
+            let gone = Bill {
+                is_held: false,
+                held_minor: 0,
+                ..late.clone()
+            };
+            for (name, late) in [
+                ("lent whole", lending(late, &[(&earlier, 80)])),
+                ("no longer held", gone),
+            ] {
+                let case = format!("{name}, {amount:?} on {on}");
+                let input = ForecastInput {
+                    items: vec![repair.clone()],
+                    ..without.clone()
+                };
+                let answers = Answers::by_date(&input, vec![late]);
+
+                assert_eq!(answers.counted("Repair"), 0, "{case}");
+                let (is, was) = (&answers.forecast, &expected.forecast);
+                assert_eq!(is.cautions, was.cautions, "{case}");
+                assert_eq!((is.status, &is.totals), (was.status, &was.totals), "{case}");
+                assert_eq!(is.blockers, was.blockers, "{case}");
+                assert_eq!(answers.free_money, expected.free_money, "{case}");
+                assert_eq!(answers.projection, expected.projection, "{case}");
+                assert_eq!(answers.dates(), [], "{case}");
+                assert_eq!(answers.look.entries, expected.look.entries, "{case}");
+                let (is, was) = (&answers.buckets, &expected.buckets);
+                assert_eq!(is.cautions, was.cautions, "{case}");
+                assert_eq!(is.status, was.status, "{case}");
+            }
+        }
+    }
 }
 
 /// The repair lent 600 to this month's food and was moved to December since. December holds 400 of

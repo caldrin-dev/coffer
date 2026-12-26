@@ -528,6 +528,11 @@ fn record(
         return Ok(());
     }
 
+    // Lent whole, or no longer held, it leaves no gap: there is nothing to ask for, and no spending
+    // still to be found changes what is needed for it.
+    if bill.held_minor == 0 {
+        return Ok(());
+    }
     let held = i128::from(bill.held_minor);
     adjustment.unpaid += held;
     outcome.spending_sensitive_currencies.insert(currency);
