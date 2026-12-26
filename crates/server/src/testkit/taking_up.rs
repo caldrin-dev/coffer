@@ -73,6 +73,10 @@ impl TestServer {
         let tried = matcher.whole_bills(&mut tx, day).await.expect("a trial");
 
         let said = tx.bills_said_whole().await.expect("the bills");
+        if said.is_empty() {
+            // Of no bill, there is nothing to say however the items are taken up.
+            return [tried, Vec::new()];
+        }
         let items: BTreeSet<_> = said.iter().map(|bill| bill.item).collect();
         for item in items {
             let record = tx.get_planned_item(item, month).await.expect("an item");

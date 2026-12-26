@@ -11,6 +11,7 @@ use super::*;
 mod bank;
 mod kinds;
 mod listed;
+mod saved;
 
 use kinds::*;
 
@@ -356,8 +357,8 @@ impl Household {
     }
 
     /// How each bill stands that a member answered for, by its day.
-    async fn given(&self) -> BTreeMap<Date, Given> {
-        let shown = self.rent.shown().await;
+    async fn given(&self, listed: &listed::Listed) -> BTreeMap<Date, Given> {
+        let shown = listed.shown(self).await;
         self.open_bills_cost_what_is_planned(&shown).await;
         let bills = shown["bills"].as_array().unwrap();
         let answers = members_words(self.rent.stored().await).answers;
@@ -387,8 +388,9 @@ impl Household {
         &self,
         all_of: Option<Date>,
         before: &BTreeMap<Date, Given>,
+        listed: &listed::Listed,
     ) -> BTreeMap<Date, Given> {
-        let mut now = self.given().await;
+        let mut now = self.given(listed).await;
         for (on, bill) in &mut now {
             if Some(*on) == all_of {
                 continue;
@@ -625,7 +627,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
                 let is_hers = home.is_paid_by_members_links(on).await;
                 assert!(is_hers, "what was all of a bill isn't whole the member's");
             }
-            given = home.given_by_her(all_of, &given).await;
+            given = home.given_by_her(all_of, &given, &listed).await;
             continue;
         }
         // What she said of a payment goes along with it as it is merged, or goes with it.
@@ -633,7 +635,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         let words = home.words().await.without(&gone).on_days(Some);
         let is_as_before = words == before.without(&gone).on_days(went);
         assert!(is_as_before, "a member's word changed");
-        let now = home.given().await;
+        let now = home.given(&listed).await;
         let is_paused = home.is_paused().await;
         for (on, was) in &mut given {
             let now = now.get(on);
@@ -646,6 +648,16 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             was.is_closed |= now.is_some_and(|now| was.is_whole_with(now));
         }
     }
+}
+
+/// Runs one case on this thread alone, as `#[tokio::test]` does: the threads of a runtime of many
+/// would be started for each case, and have next to nothing to do.
+fn hold(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let case = members_words_stand(is_weekly, is_over, turns);
+    runtime.unwrap().block_on(case);
 }
 
 /// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and
@@ -721,28 +733,24 @@ proptest! {
     /// The rent is due every month when the turns begin, in November.
     #[test]
     fn no_turn_of_an_agents_changes_a_members_word_on_monthly_bills(turns in turns()) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(false, false, turns));
+        hold(false, false, turns);
     }
 
     /// The same once November is over and settled.
     #[test]
     fn no_turn_of_an_agents_changes_a_members_word_on_settled_monthly_bills(turns in turns()) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(false, true, turns));
+        hold(false, true, turns);
     }
 
     /// The rent is due every week when the turns begin, in November.
     #[test]
     fn no_turn_of_an_agents_changes_a_members_word_on_weekly_bills(turns in turns()) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(true, false, turns));
+        hold(true, false, turns);
     }
 
     /// The same once November is over and settled.
     #[test]
     fn no_turn_of_an_agents_changes_a_members_word_on_settled_weekly_bills(turns in turns()) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(members_words_stand(true, true, turns));
+        hold(true, true, turns);
     }
 }

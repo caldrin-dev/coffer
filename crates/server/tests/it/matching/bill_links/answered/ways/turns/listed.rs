@@ -85,8 +85,25 @@ struct State {
     schedules: String,
 }
 
+/// What the page of every bill, `whole`, says of the item `id`, as the page of that item alone does.
+/// `None` for one that has no place on it, as it has neither bills nor links.
+fn of_item(whole: &Value, id: PlannedItemId) -> Option<Value> {
+    // Nothing of any item is on another page.
+    assert!(whole["next"].is_null() && whole["closed_by_agents"]["others"] == 0);
+    let of = |list: &Value| -> Vec<Value> {
+        let its = all(list).iter().filter(|one| one["item"] == json!(id));
+        its.cloned().collect()
+    };
+    let item = of(&whole["plan_items"]);
+    let closed = json!({"shown": of(&whole["closed_by_agents"]["shown"])});
+    (!item.is_empty()).then(
+        || json!({"plan_items": item, "items": of(&whole["items"]), "closed_by_agents": closed}),
+    )
+}
+
 impl State {
-    async fn read(home: &Household, id: PlannedItemId, days: &[Date]) -> Self {
+    /// `whole` is the page of every bill as they are now.
+    async fn read(home: &Household, id: PlannedItemId, days: &[Date], whole: &Value) -> Self {
         let (server, alice) = (&home.rent.world.server, &home.rent.world.alice);
         let ledger = server.app_state().ledger;
         let item = ledger.get_planned_item(alice, id).await;
@@ -109,7 +126,10 @@ impl State {
             ..BillFilter::default()
         };
         let page = if item.active {
-            json!(ledger.list_bills(alice, &filter).await.unwrap())
+            match of_item(whole, id) {
+                Some(page) => page,
+                None => json!(ledger.list_bills(alice, &filter).await.unwrap()),
+            }
         } else {
             let (copy, _dir) = server.ledger_without_pause(id).await;
             json!(copy.list_bills(alice, &filter).await.unwrap())
@@ -351,6 +371,8 @@ pub(super) struct Listed {
     /// The rent and the storage, which shares payments with it.
     items: [PlannedItemId; 2],
     states: [State; 2],
+    /// Every bill as the API shows it after the last turn.
+    page: Value,
     lines: Vec<Line>,
     /// When the rent was paused and whether by the agent, as long as it is.
     paused: Option<(Timestamp, bool)>,
@@ -360,27 +382,40 @@ impl Listed {
     pub(super) async fn new(home: &Household, is_over: bool, agent: &Actor) -> Self {
         let this_month = [NOVEMBER, DECEMBER][usize::from(is_over)];
         let items = [id(&home.rent.item), home.storage];
+        let (page, states) = Self::read(home, items).await;
         Self {
             agent: agent.agent(),
             this_month: this_month.parse::<Date>().unwrap().first_of_month(),
             items,
-            states: Self::read(home, items).await,
+            states,
+            page,
             lines: Vec::new(),
             paused: None,
         }
     }
 
-    async fn read(home: &Household, [rent, storage]: [PlannedItemId; 2]) -> [State; 2] {
-        [
-            State::read(home, rent, &home.days).await,
-            State::read(home, storage, &days_of(&monthly(NOVEMBER))).await,
-        ]
+    async fn read(home: &Household, items: [PlannedItemId; 2]) -> (Value, [State; 2]) {
+        let page = read(&home.rent, "/api/v1/bills?limit=200").await;
+        let [rent, storage] = items;
+        let states = [
+            State::read(home, rent, &home.days, &page).await,
+            State::read(home, storage, &days_of(&monthly(NOVEMBER)), &page).await,
+        ];
+        (page, states)
+    }
+
+    /// The rent as the list of bills showed it after the last turn, paused or not.
+    pub(super) async fn shown(&self, home: &Household) -> Value {
+        match of_item(&self.page, self.items[0]) {
+            Some(page) => json!({"plan_item": page["plan_items"][0], "bills": page["items"]}),
+            None => home.rent.shown().await,
+        }
     }
 
     /// Checks the lists after a turn, `is_done` unless it was refused. No other write is of its second.
     pub(super) async fn after(&mut self, home: &Household, one: &Move, is_done: bool) {
         let at = home.rent.world.server.clock.now();
-        let now = Self::read(home, self.items).await;
+        let (page, now) = Self::read(home, self.items).await;
         let was = std::mem::replace(&mut self.states, now);
         // A member who settles a month speaks of every bill the rent had in it, gone ones too.
         if is_done && !one.by_agent && SETTLES.contains(&one.kind) {
@@ -391,9 +426,9 @@ impl Listed {
         for (item, was) in self.items.into_iter().zip(&was) {
             self.goes_by(one, item, was, at);
         }
-        let page = read(&home.rent, "/api/v1/bills?limit=200").await;
         self.check(&page);
         self.check_pause(home, one, &page, at).await;
+        self.page = page;
     }
 
     fn is(&self, item: PlannedItemId) -> &State {
