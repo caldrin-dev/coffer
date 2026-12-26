@@ -84,13 +84,33 @@ fn with_net_worth(router: ApiRouter) -> ApiRouter {
         .op(Class::Report, routes!(reports::net_worth_change))
 }
 
-/// Every API operation, routed and documented.
-fn routes() -> ApiRouter {
-    use Class::{Long, Open, Read, Report, ReportingWrite, Write};
+/// `router` with the connections to banks and the accounts they report.
+fn with_connections(router: ApiRouter) -> ApiRouter {
+    use Class::{Read, Write};
     // Asks a provider and changes a connection, so it takes one of the provider's places.
     let provider = Class::Provider(Place::Taken);
 
-    with_net_worth(ApiRouter::new())
+    router
+        .op_untagged(Read, routes!(connections::list))
+        .op(provider, routes!(connections::remove))
+        .op(provider, routes!(connections::create_simplefin))
+        .op(provider, routes!(connections::reconnect_simplefin))
+        .op(Write, routes!(connections::sync))
+        .op(Read, routes!(connections::list_runs))
+        .op(Read, routes!(provider_accounts::list))
+        .op(Write, routes!(provider_accounts::bind))
+        .op(Read, routes!(provider_accounts::unbind_preview))
+        .op(Write, routes!(provider_accounts::unbind))
+        .op(Write, routes!(provider_accounts::create_account))
+        .op(Write, routes!(provider_accounts::dismiss))
+        .op(Write, routes!(provider_accounts::restore))
+}
+
+/// Every API operation, routed and documented.
+fn routes() -> ApiRouter {
+    use Class::{Long, Open, Read, Report, ReportingWrite, Write};
+
+    with_connections(with_net_worth(ApiRouter::new()))
         .op(Class::HeldRead, routes!(changes::get))
         .op(Open, routes!(app_sessions::create))
         .op_untagged(Read, routes!(app_sessions::get))
@@ -174,19 +194,6 @@ fn routes() -> ApiRouter {
         .op(Read, routes!(fx::manual_rates))
         .op(Write, routes!(fx::set_manual_rate))
         .op(Write, routes!(fx::remove_manual_rate))
-        .op_untagged(Read, routes!(connections::list))
-        .op(provider, routes!(connections::remove))
-        .op(provider, routes!(connections::create_simplefin))
-        .op(provider, routes!(connections::reconnect_simplefin))
-        .op(Write, routes!(connections::sync))
-        .op(Read, routes!(connections::list_runs))
-        .op(Read, routes!(provider_accounts::list))
-        .op(Write, routes!(provider_accounts::bind))
-        .op(Read, routes!(provider_accounts::unbind_preview))
-        .op(Write, routes!(provider_accounts::unbind))
-        .op(Write, routes!(provider_accounts::create_account))
-        .op(Write, routes!(provider_accounts::dismiss))
-        .op(Write, routes!(provider_accounts::restore))
         .op(Open, routes!(server::get))
         .op(Open, routes!(openapi::serve))
 }
