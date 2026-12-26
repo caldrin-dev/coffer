@@ -24,6 +24,10 @@ const WAITING = [
   // From before the last audit, which asked what it was. Its name doesn't say.
   ['answered', 'Tamsin & Oak', 'Repairs', -8_590, 12],
 ];
+// Asked about by the audit before too, and filed as the answer said. A member filed it elsewhere since.
+export const REFILED = {
+  shop: 'Wrenfield Hall, two tickets', answered: 'Eating out', category: 'Holiday', minor: -9_120, back: 13,
+};
 const RULE = { match_kind: 'contains', pattern: 'Larkfield' };
 // A rule that would file it in Repairs only said who bought it: a member had chosen its category.
 export const CHOSEN = { shop: 'Fennick Cycles, bikes for the coast trip', category: 'Holiday', minor: -9_470 };
@@ -118,21 +122,40 @@ async function chosenByMember(admin, { server, seeded: { accounts, categories },
   return { id, rule, category, wrong: categories.Repairs, minor: CHOSEN.minor };
 }
 
-// The last audit asked about it before it left its report. What this answers lets a member answer.
-async function askedLastTime({ server, agentToken, today }, { id }) {
+// The last audit asked about both before it left its report. What this answers lets a member answer.
+async function askedLastTime({ server, agentToken, today }, answered, refiled) {
+  const agent = new Api(server.base, agentToken);
   const answers = ['A present', 'Repairs to the house', 'A treat at a restaurant'];
-  const { id: question } = await new Api(server.base, agentToken).post('/agent-questions', {
-    question: `What was the 85.90 EUR at Tamsin & Oak on ${addDays(today, -12)}? I file it as you say.`,
+  const ask = async ({ id }, what) => (await agent.post('/agent-questions', {
+    question: `What was the ${what}? I file it as you say.`,
     answers, if_unanswered: 'It stays without a category.', last_day: addDays(today, 14),
     about: { kind: 'transaction', id },
-  });
-  return async () => {
-    const pages = await server.signIn('alex');
-    const app = new Api(server.base, await pages.createAppToken('A phone'));
-    const { answer } = await app.put(`/agent-questions/${question}/answer`, { place: 1 });
-    expect(answer.text === answers[1], 'a member answered the question');
-    return question;
+  })).id;
+  const asked = {
+    answered: await ask(answered, `85.90 EUR at Tamsin & Oak on ${addDays(today, -12)}`),
+    refiled: await ask(refiled, `91.20 EUR at Wrenfield Hall on ${addDays(today, -REFILED.back)}`),
   };
+  return async (pages) => {
+    const app = new Api(server.base, await pages.createAppToken('A phone'));
+    for (const [question, place] of [[asked.answered, 1], [asked.refiled, 2]]) {
+      const { answer } = await app.put(`/agent-questions/${question}/answer`, { place });
+      expect(answer.text === answers[place], 'a member answered the question');
+    }
+    return asked;
+  };
+}
+
+// Filed by the agent as the answer said, then by a member, on its page, as something else.
+async function refile(admin, { agentToken, seeded: { categories } }, pages, { id, category, wrong, minor }) {
+  await new Api(admin.base, agentToken).patch(`/transactions/${id}`, {
+    splits: [{ category: wrong, minor_units: minor }], review: 'reviewed',
+  });
+  await pages.submit(`/transactions/${id}`, `/transactions/${id}/category`, { category });
+  const { splits, review, categorized_by: chose } = await admin.get(`/transactions/${id}`);
+  expect(
+    splits[0]?.category === categories[REFILED.category] && review === 'reviewed' && chose?.member && !chose.agent,
+    'a member filed the tickets otherwise than the answer said',
+  );
 }
 
 async function reviewAllBut(admin, left) {
@@ -170,11 +193,17 @@ export async function setup(admin, world) {
   const offered = open.flatMap(({ item, may_be_paid_by: { shown } }) => shown.map(({ transaction }) => [item, transaction]));
   expect(JSON.stringify(offered) === JSON.stringify([[bill.item, bill.payment]]), `one payment is offered: ${JSON.stringify(offered)}`);
 
-  const answer = await askedLastTime(world, waiting.answered);
+  const refiled = {
+    id: await enter(admin, accounts.current, addDays(today, -REFILED.back), REFILED.minor, REFILED.shop),
+    category: categories[REFILED.category], wrong: categories[REFILED.answered], minor: REFILED.minor,
+  };
+  const answer = await askedLastTime(world, waiting.answered, refiled);
   const last = { from: addDays(today, -LAST_AUDIT - 7), to: addDays(today, -LAST_AUDIT) };
   await new Api(admin.base, world.agentToken).post('/agent-reports', {
     ...last, text: 'Weekly audit. Filed 11 purchases. One question waits for you.',
   });
-  const asked = await answer();
-  return { asked, rule, lost, legs, bill, chosen, waiting, since: last.to, same: card.same, apart: card.apart };
+  const pages = await world.server.signIn('alex');
+  const asked = await answer(pages);
+  await refile(admin, world, pages, refiled);
+  return { asked, refiled, rule, lost, legs, bill, chosen, waiting, since: last.to, same: card.same, apart: card.apart };
 }
