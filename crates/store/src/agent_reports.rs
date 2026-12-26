@@ -161,13 +161,12 @@ impl Store {
         let next = last.map(|row| text(row, "id")).transpose()?;
         let mut items = Vec::with_capacity(rows.len());
         for row in &rows {
-            match from_row(row) {
-                Ok(report) => items.push(report),
-                Err(_) => {
-                    // The error could hold the words, so only the id is logged.
-                    let id = text(row, "id")?;
-                    tracing::error!(report = %id, "an agent's report can't be read");
-                }
+            if let Ok(report) = from_row(row) {
+                items.push(report);
+            } else {
+                // The error could hold the words, so only the id is logged.
+                let id = text(row, "id")?;
+                tracing::error!(report = %id, "an agent's report can't be read");
             }
         }
         Ok(Page { items, next })
