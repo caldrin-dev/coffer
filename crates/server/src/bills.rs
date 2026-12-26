@@ -202,14 +202,16 @@ impl Matcher {
         corrected::follow(tx, now, (day, month)).await?;
         // A bill that is open again costs what is planned, and all is read again with that before
         // any payment is offered to it. Each round but the last takes off an amount that was kept.
+        // Whether banks left too little of a payment is asked of that amount, so it is said once.
+        let mut too_little = BTreeSet::new();
         let (household, mut unreadable) = loop {
             let (read, mut unreadable) = input::read_items(tx, month, touched).await?;
             // Those of before are read by themselves, as nothing below may reach them.
             let before = tx.payments_for_bills(BillPaymentScope::Unreadable).await?;
             unreadable.extend(before.unreadable);
             let household = Household::new(read, day);
-            let matched = household.match_touched(tx, now, touched, &mut unreadable);
-            if matched.await? {
+            let found = (&mut too_little, &mut unreadable);
+            if household.match_touched(tx, now, touched, found).await? {
                 break (household, unreadable);
             }
         };
@@ -296,8 +298,13 @@ impl Household {
         unlinked_that_fit(tx, scope, (&amounts, &names), unreadable).await
     }
 
-    /// Every link there is, by what is to be done with it.
-    async fn parted(&self, tx: &mut StoreTx) -> Result<Parted, StoreError> {
+    /// Every link there is, by what is to be done with it. Adds to `too_little` those to judge again
+    /// that don't stand, as banks left too little of their payments.
+    async fn parted(
+        &self,
+        tx: &mut StoreTx,
+        too_little: &mut BTreeSet<LinkKey>,
+    ) -> Result<Parted, StoreError> {
         let noted = tx.links_to_judge_again().await?;
         let corrected = tx.items_banks_took_from().await?;
         let mut parted = Parted::default();
@@ -310,9 +317,8 @@ impl Household {
                 }
                 ReadItem::Whole(bills) => {
                     let is_corrected = corrected.contains(&bills.item.id);
-                    let judged = self.judged_again(tx, bills, &noted, is_corrected);
-                    let (judged, too_little) = judged.await?;
-                    parted.too_little.extend(too_little);
+                    let judged = self.judged_again(tx, bills, (&noted, is_corrected), too_little);
+                    let judged = judged.await?;
                     let again = keys(&judged);
                     let links = bills.records.payments.iter().map(BillPaymentRecord::link);
                     let stay = links.filter(|one| !again.contains(&(one.transaction, one.bill)));
@@ -335,21 +341,21 @@ impl Household {
     /// pays its bill, so a link it has stays, and that bill takes no other payment.
     ///
     /// Answers whether it did. If a bill opened that a kept amount was read of, that amount goes
-    /// instead and no link changes: the household is to be read again first.
+    /// instead and no link changes: the household is to be read again first. `too_little` holds the links
+    /// found to close too little of their bills before that, which no other amount makes stand.
     async fn match_touched(
         &self,
         tx: &mut StoreTx,
         now: Timestamp,
         touched: &BillsTouched,
-        unreadable: &mut BTreeSet<String>,
+        (too_little, unreadable): (&mut BTreeSet<LinkKey>, &mut BTreeSet<String>),
     ) -> Result<bool, StoreError> {
         let Parted {
             mut kept,
             mut gone,
             judged,
-            too_little,
             taken,
-        } = self.parted(tx).await?;
+        } = self.parted(tx, too_little).await?;
         let since = self.since(tx, touched).await?;
         let mut may = self
             .may_pay(tx, BillPaymentScope::Touched, unreadable)
@@ -547,35 +553,35 @@ impl Household {
     }
 
     /// Those of coffer's links to an item's bills that are judged again, of the ones `noted` with a
-    /// reason, and which of them close too little to stand whatever else they rest on. That is only
-    /// asked of an item that `is_corrected`: banks took something off its links. While the item is
-    /// paused all stay, and are asked about once it is taken up again. So does one whose payment
-    /// doesn't count for now, until it does.
+    /// reason. Adds to `too_little` those that close too little to stand whatever else they rest on.
+    /// That is only asked of an item that `is_corrected`: banks took something off its links. While the
+    /// item is paused all stay, and are asked about once it is taken up again. So does one whose
+    /// payment doesn't count for now, until it does.
     async fn judged_again(
         &self,
         tx: &mut StoreTx,
         bills: &ItemBills,
-        noted: &BTreeMap<(TransactionId, BillId), WhyJudged>,
-        is_corrected: bool,
-    ) -> Result<(Vec<BillLink>, BTreeSet<LinkKey>), StoreError> {
-        let (mut again, mut too_little) = (Vec::new(), BTreeSet::new());
+        (noted, is_corrected): (&BTreeMap<LinkKey, WhyJudged>, bool),
+        too_little: &mut BTreeSet<LinkKey>,
+    ) -> Result<Vec<BillLink>, StoreError> {
+        let mut again = Vec::new();
         let links = bills.records.payments.iter().map(BillPaymentRecord::link);
         let links: Vec<BillLink> = links.collect();
         let is_noted = |link: &BillLink| noted.contains_key(&(link.transaction, link.bill));
         let is_any_asked = is_corrected || links.iter().any(is_noted);
         if !is_any_asked || !bills.item.active || bills.awaits_first_matching {
-            return Ok((again, too_little));
+            return Ok(again);
         }
         let dates = &self.dates[&bills.item.id];
         let standing = match Standing::read(tx, bills, dates, self.day).await {
             Ok(standing) => standing,
             Err(error) if error.is_database_fault() => return Err(error),
             // Nobody knows what its payments pay, so all stay until that can be read.
-            Err(_) => return Ok((again, too_little)),
+            Err(_) => return Ok(again),
         };
         for link in links {
             let key = (link.transaction, link.bill);
-            let closes_too_little = standing.closes_too_little(&link);
+            let closes_too_little = too_little.contains(&key) || standing.closes_too_little(&link);
             let why = noted.get(&key).copied();
             let Some(why) = closes_too_little.then_some(WhyJudged::Itself).or(why) else {
                 continue;
@@ -589,7 +595,7 @@ impl Household {
                 }
             }
         }
-        Ok((again, too_little))
+        Ok(again)
     }
 
     /// Whether coffer's own `link` is to a date its item has no more. It counts for nothing until
@@ -608,8 +614,6 @@ struct Parted {
     gone: Vec<BillLink>,
     /// Those to judge again.
     judged: Vec<BillLink>,
-    /// Those of `judged` that don't stand, as banks left too little of their payments.
-    too_little: BTreeSet<LinkKey>,
     /// The payments whose link can't be read.
     taken: BTreeSet<TransactionId>,
 }

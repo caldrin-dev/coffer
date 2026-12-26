@@ -326,6 +326,26 @@ async fn too_little_closes_an_approximate_bill_no_more() {
     }
 }
 
+/// 300 closed the approximate bill of 1,000, and another amount is planned since. The bank makes the
+/// payment 240, under a quarter of what the bill cost. That undoes the link whatever is planned now:
+/// the 300 were under a quarter of 1,300 too, and the 240 are more than one of 100.
+#[tokio::test]
+async fn too_little_closes_no_bill_whatever_is_planned_since() {
+    for planned in [1_300, 100, 1_000] {
+        let (rent, bank) = at_a_bank(true).await;
+        rent.is_approximate(true).await;
+        says(&rent, &bank, PAID, 300).await;
+        rent.agent_plans(planned).await;
+        assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+
+        says(&rent, &bank, PAID, 240).await;
+
+        assert_eq!(rent.links().await, [], "{planned}");
+        let open = json!(["open", planned, planned]);
+        assert_eq!(rent.stands(NOVEMBER).await, open, "{planned}");
+    }
+}
+
 /// The item is a budget as the bank makes it too little.
 #[tokio::test]
 async fn too_little_closes_no_approximate_bill_that_has_its_day_again() {
