@@ -497,7 +497,7 @@ async fn balances_level_grant_on_all_cannot_derive_spending() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let listed: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(listed, json!({"items": [], "next": null}));
+    assert_eq!(listed, json!({"items": [], "next": null, "view": "full"}));
     let (status, text) = world
         .send(Method::GET, PLAN_ITEMS, &token, None, None)
         .await;

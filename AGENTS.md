@@ -143,7 +143,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   from which `tools/list` and the instructions' sentence on what a token can't do are made; `schema.rs`, the schema of a tool's
   arguments read from the OpenAPI document, which `schema/shorter.rs` writes in fewer characters without changing what it
   accepts, leaving as it is any shape it has no rule for; `schema/words.rs` is the one table of what a tool says in place of the
-  document's words, each row for the places it names, which `schema/worded.rs` puts there), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone, at once or once it moves), `api/explain.rs` (why a request was refused, from the
+  document's words, each row for the places it names, which `schema/worded.rs` puts there), `api/state_tags.rs` (the `ETag` and `304` of the phone app's `GET`s; `api/changes.rs` answers the state alone, at once or once it moves), `api/openapi.rs` (the document; `openapi/unions.rs` names each alternative of a union and its tag, `openapi/nulls.rs` is the one table of the fields that `null` clears, `x-null-clears`), `api/explain.rs` (why a request was refused, from the
   schema's names alone), `health`,
   `pages/`, whose `layout.rs` frames every page under one of four tabs (Home, Money,
   Activity, More: inline links on a wide screen, a bar fixed to the bottom of a phone's),

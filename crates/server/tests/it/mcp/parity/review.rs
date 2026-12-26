@@ -88,7 +88,10 @@ async fn a_review_categorizes_assigns_and_is_audited_to_its_token() {
         seen["splits"][0]["category"].as_str(),
         Some(category.as_str())
     );
-    assert_eq!(answer, Answer::Value(json!({"items": [seen]})));
+    assert_eq!(
+        answer,
+        Answer::Value(json!({"view": "full", "items": [seen]}))
+    );
 
     let events = server
         .store
