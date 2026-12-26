@@ -128,7 +128,7 @@ async fn listed(store: &Store, limit: u32) -> Vec<AgentReportId> {
         assert!(page.items.len() <= limit as usize, "pages of {limit}");
         read.extend(page.items.iter().map(|report| report.id));
         let Some(next) = page.next else { return read };
-        after = Some(next.parse().expect("a next that is refused"));
+        after = Some(next.parse().unwrap());
     }
 }
 
