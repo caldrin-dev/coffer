@@ -65,12 +65,7 @@ fn discriminate(components: &mut Components) {
         .schemas
         .iter()
         .filter(|(union, _)| !RELEASED_WITHOUT_DISCRIMINATOR.contains(&union.as_str()))
-        .filter_map(|(union, schema)| {
-            let (RefOr::T(Schema::OneOf(_)) | RefOr::T(Schema::AnyOf(_))) = schema else {
-                return None;
-            };
-            Some((union.clone(), discriminator(schema, components)?))
-        })
+        .filter_map(|(union, schema)| Some((union.clone(), discriminator(schema, components)?)))
         .collect();
     for (union, discriminator) in found {
         match components.schemas.get_mut(&union) {

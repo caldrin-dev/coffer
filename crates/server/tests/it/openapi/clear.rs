@@ -148,6 +148,10 @@ fn every_union_and_its_alternatives_have_a_name_and_a_tag() {
 /// What is sent, as clients of the last release read it, and the alternative the document has
 /// for it.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table: a row for each union, and nothing to follow between them"
+)]
 fn a_union_is_sent_as_before_and_as_its_named_alternative_says() {
     let account = AccountId::new();
     let item = PlannedItemId::new();
@@ -462,6 +466,10 @@ struct Change {
 /// Fields that say how to change rather than what: they are kept nowhere.
 const KEPT_NOWHERE: [&str; 2] = ["expected_revision", "effective_from"];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table: a row for each operation, after the things they change"
+)]
 async fn changes(world: &World) -> Vec<Change> {
     let usd = |minor: i64| json!({"minor_units": minor, "currency": "USD"});
     let account = json!({"name": "Checking", "kind": "checking", "currency": "USD"});
