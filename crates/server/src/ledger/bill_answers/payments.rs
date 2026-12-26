@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::bills::{Bill, BillSaid};
+use coffer_domain::bills::{Bill, BillSaid, is_too_little};
 use coffer_domain::ids::TransactionId;
 use coffer_store::{
     BillPaymentRecord, BillPaymentScope, BillRefusalRecord, LinkMadeBy, PaymentRow, StoreError,
@@ -113,16 +113,43 @@ impl Writer<'_> {
     /// and no answer changes for it.
     fn confirms(&self, one: &BillPaidByInput) -> Option<BillPaymentRecord> {
         let bill = self.bill(one.due_on);
-        let link = self.links.get(one.transaction, bill)?;
-        let is_same = one.minor_units.is_none_or(|sent| sent == link.amount_minor);
+        let mut link = self.links.get(one.transaction, bill)?;
         let pays = self.links.pays(one.transaction, bill);
+        // coffer's own is of the whole payment, and theirs for the part that counts.
+        if person(&link).is_none() {
+            link.amount_minor = pays?;
+        }
+        let is_same = one.minor_units.is_none_or(|sent| sent == link.amount_minor);
         let stands = person(&link).is_some() || pays == Some(link.amount_minor);
         (is_same && stands).then_some(link)
     }
 
+    /// Whether the bill of `link`, coffer's own, is paid whole though only `rest` of its payment is
+    /// left for it, as somebody said that the others of it paid another bill. `stored` is as the
+    /// request found it, and what the request wrote since is of the item's own bills.
+    fn is_paid_with(&self, link: &BillPaymentRecord, rest: i64, stored: &StoredBills) -> bool {
+        let Some(bill) = stored.bills.get(link.bill) else {
+            return false;
+        };
+        let (pays, beside) = if link.bill.item == self.item {
+            let beside = self.links.paid_beside(link.transaction, link.bill);
+            (self.links.pays(link.transaction, link.bill), beside)
+        } else {
+            let mut own = bill.payments.iter();
+            let own = own.find(|one| one.transaction == link.transaction);
+            let pays = own.map(|one| one.amount_minor);
+            let beside = i128::from(bill.paid_minor) - i128::from(pays.unwrap_or(0));
+            (pays, beside)
+        };
+        let asks = bill.amount.minor_units;
+        let is_whole = beside + i128::from(rest) >= i128::from(asks);
+        let is_closed = link.closes && !is_too_little(rest, asks);
+        rest > 0 && pays.is_some() && (is_whole || is_closed)
+    }
+
     /// Makes room on `bill` for `amount_minor` of `payment`, linked by hand. coffer's own links give
-    /// way as far as the bill would be paid more than it asks, the smaller ones first, and their
-    /// payments are matched again. One payment pays an approximate bill, so there all of them do.
+    /// way as far as the bill is paid whole without them, the smaller ones first, and their payments
+    /// are matched again. One payment pays an approximate bill, so there all of them do.
     async fn make_room(
         &mut self,
         bill: &Bill,
@@ -147,17 +174,17 @@ impl Writer<'_> {
         if bill.is_approximate {
             room = 0;
         }
-        for link in self.links.without_room(payment, bill.id, room) {
+        for link in self.links.giving_way(payment, bill.id, room) {
             self.unlink(&link).await?;
         }
         Ok(())
     }
 
-    /// Links `paid` to the `bill` that `one` names.
+    /// Links `paid` to the `bill` that `one` names, of those `stored` as the request found them.
     async fn link(
         &mut self,
         one: &BillPaidByInput,
-        bill: &Bill,
+        (bill, stored): (&Bill, &StoredBills),
         paid: &PaymentRow,
     ) -> Result<(), LedgerError> {
         if paid.amount.currency != bill.amount.currency {
@@ -194,8 +221,14 @@ impl Writer<'_> {
         if matches!(said, Some(BillSaid::Skipped | BillSaid::PaidAnotherWay)) {
             self.delete_answer(bill.id.on).await?;
         }
+        // coffer's own of the payment stay on a bill that is paid whole with the rest of it.
+        let rest = rest - amount_minor;
         for link in self.links.coffers(one.transaction) {
-            self.unlink(&link).await?;
+            if link.bill == bill.id || !self.is_paid_with(&link, rest, stored) {
+                self.unlink(&link).await?;
+            } else if link.bill.item == self.item {
+                self.links.put(link, Some(rest.min(link.amount_minor)));
+            }
         }
         // Said for what it pays now, it is the same payment, though the bank made it less since.
         let pays = self.links.pays(one.transaction, bill.id);
@@ -277,7 +310,7 @@ impl Writer<'_> {
             }
         }
         for (one, bill, paid) in new {
-            self.link(one, bill, paid).await?;
+            self.link(one, (bill, stored), paid).await?;
         }
         Ok(())
     }

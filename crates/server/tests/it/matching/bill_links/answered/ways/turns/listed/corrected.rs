@@ -215,12 +215,15 @@ impl Corrected {
                 // so it costs what is planned, and what was taken off is forgotten unless somebody's
                 // word had closed it too.
                 let mut stay = pays.clone();
-                stay.retain(|id, _| paid.contains_key(id));
+                // What somebody said that a payment paid takes its place at once.
+                let is_said = bill == now && !one.is_a_banks() && one.kind != MERGES;
+                let said = had.said_since(has).filter(|link| link.bill == now);
+                let said: BTreeSet<_> = said.map(|link| link.transaction).collect();
+                stay.retain(|id, _| paid.contains_key(id) || is_said && said.contains(id));
                 let before = was.bills.get(&bill.on);
                 let is_exact = before.is_some_and(|before| before.shown["approximate"] == false);
-                if is_exact && bill == now && !one.is_a_banks() && one.kind != MERGES {
-                    let gave_way = kept.opened_by_a_word(bill, (had, has));
-                    stay.retain(|id, _| !gave_way.contains(id));
+                if is_said && is_exact && stood == Paid::Whole {
+                    kept.stays_paid_beside_words(bill, (had, has));
                 }
                 let held = kept.stands(&stay);
                 if stood != Paid::Not && held == Paid::Not {
@@ -240,22 +243,23 @@ impl Corrected {
 }
 
 impl Kept {
-    /// The payments whose links gave way to somebody's word that another payment paid `bill`, if what
-    /// then pays it is less than all of it (§6). It is open until they are matched again, so it costs
-    /// what is planned now, though the same links may pay it after. cof-1bz.41 is to keep it paid, and
-    /// then this goes.
-    fn opened_by_a_word(
-        &self,
-        bill: BillId,
-        (had, has): (&Payments, &Payments),
-    ) -> BTreeSet<TransactionId> {
-        let gave_way = had.gave_way(has, bill, self.costs.minor);
-        let mut rest = has.paid_of(bill);
-        rest.retain(|id, _| !gave_way.contains(id));
-        if self.stands(&rest) == Paid::Whole {
-            return BTreeSet::new();
+    /// `bill` was paid whole, and somebody said what a payment paid of it, or that one of its payments
+    /// paid another bill too. While what they said and what is left of coffer's payments come to all of
+    /// it, it is paid still (§6).
+    fn stays_paid_beside_words(&self, bill: BillId, (had, has): (&Payments, &Payments)) {
+        let is_its = |link: &BillPaymentRecord| {
+            let mut own = had.of(bill);
+            link.bill == bill || own.any(|one| one.transaction == link.transaction)
+        };
+        if !had.said_since(has).any(is_its) {
+            return;
         }
-        gave_way
+        let is_covered = self.stands(&had.beside_the_words(has, bill)) == Paid::Whole;
+        let is_paid = self.stands(&has.paid_of(bill)) == Paid::Whole;
+        assert!(
+            is_paid || !is_covered,
+            "a word opened a bill that its payments pay"
+        );
     }
 
     /// A bill that was paid before a turn and after it costs what it did, whatever the turn was.

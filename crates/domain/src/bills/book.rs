@@ -168,6 +168,14 @@ impl<'a> Book<'a> {
 
     /// Reads each item's dates from the day that `first` gives.
     pub fn since(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
+        let mut book = Self::uncut(input, first);
+        book.count_what_bills_ask();
+        book
+    }
+
+    /// Does so with coffer's own links counted for all that their payments can pay, whatever their
+    /// bills ask beside links by hand.
+    pub fn uncut(input: &'a BillsInput, first: impl Fn(&BillItem) -> Date) -> Self {
         let answers: BTreeMap<_, _> = input.answers.iter().map(|a| (a.bill, a.said)).collect();
         let mut book = Self {
             bills: BTreeMap::new(),
@@ -229,6 +237,46 @@ impl<'a> Book<'a> {
             if let Some(why) = why {
                 self.not_counted.push(LinkNotCounted { link, why });
             }
+        }
+    }
+
+    /// Beside what somebody linked to a bill, coffer's own links count only for what the bill still
+    /// asks, the largest first. The rest of their payments is spending, which coffer links to
+    /// nothing by itself. An approximate bill asks for no amount.
+    fn count_what_bills_ask(&mut self) {
+        for bill in self.bills.values_mut() {
+            let asks = bill.amount();
+            let by_hand = || {
+                let links = bill.links.iter();
+                links.filter(|link| link.basis.weight() > Weight::Coffer)
+            };
+            let is_over = bill.paid_minor > asks && by_hand().next().is_some();
+            if !is_over || bill.due.is_approximate {
+                continue;
+            }
+            let of_hand: i128 = by_hand().map(|link| i128::from(link.amount_minor)).sum();
+            let mut left = (asks - of_hand).max(0);
+            let coffers = bill.links.iter_mut();
+            let mut coffers: Vec<&mut BillLink> = coffers
+                .filter(|link| link.basis.weight() == Weight::Coffer)
+                .collect();
+            coffers.sort_by_key(|link| (Reverse(link.amount_minor), link.transaction));
+            for link in coffers {
+                let could = i128::from(link.amount_minor);
+                let pays = could.min(left);
+                left -= pays;
+                bill.paid_minor -= could - pays;
+                if let Some(&at) = self.places.get(&link.transaction) {
+                    self.payments[at].linked_minor -= could - pays;
+                }
+                if pays == 0 {
+                    let why = WhyNotCounted::NothingLeft;
+                    self.not_counted.push(LinkNotCounted { link: *link, why });
+                }
+                // It is no more than the link had, so it fits.
+                link.amount_minor = i64::try_from(pays).unwrap_or(0);
+            }
+            bill.links.retain(|link| link.amount_minor > 0);
         }
     }
 

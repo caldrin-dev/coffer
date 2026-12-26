@@ -1,7 +1,7 @@
 //! What a request answers for bills, and what is taken back. What an answer does to payments is
 //! decided from the bill as the request found it, whatever else the request says of its payments.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{Bill, BillSaid, EARLY_DAYS, Weight};
 use coffer_domain::ids::TransactionId;
@@ -37,10 +37,19 @@ impl Writer<'_> {
         let bills = whole.filter_map(|one| stored.bills.get(self.bill(one.due_on)));
         let links = bills.flat_map(|bill| &bill.payments);
         let others = links.filter(|link| link.basis.weight() < Weight::Member);
-        let others: BTreeSet<_> = others.map(|link| (link.transaction, link.bill)).collect();
-        let records = stored.links();
-        let records = records.filter(|one| others.contains(&(one.transaction, one.bill)));
-        let records: Vec<BillPaymentRecord> = records.copied().collect();
+        let others: BTreeMap<_, _> = others
+            .map(|link| ((link.transaction, link.bill), link))
+            .collect();
+        let records = stored.links().filter_map(|one| {
+            let counts = others.get(&(one.transaction, one.bill))?;
+            let mut record = *one;
+            // coffer's own is of the whole payment, and theirs for the part that counts.
+            if counts.basis.weight() == Weight::Coffer {
+                record.amount_minor = counts.amount_minor;
+            }
+            Some(record)
+        });
+        let records: Vec<BillPaymentRecord> = records.collect();
         for link in &records {
             self.take_over(*link).await?;
         }

@@ -163,43 +163,47 @@ impl Payments {
         others.map(|(id, _)| *id).collect()
     }
 
-    /// The payments whose links, coffer's own, had no room on `bill`, which costs `minor`, beside what
-    /// somebody said in the turn that another payment paid of it: the smaller ones give way first (§6).
-    pub(super) fn gave_way(&self, now: &Self, bill: BillId, minor: i64) -> BTreeSet<TransactionId> {
-        let (paid, pays) = (self.paid_of(bill), now.paid_of(bill));
-        // To say what a link says already takes no room.
-        let is_said_already = |new: &BillPaymentRecord| {
-            let mut had = self.of(bill);
-            had.any(|link| {
+    /// The links by which somebody said, in the turn that left them as they are `now`, that a payment
+    /// paid a bill, or how much of it.
+    pub(super) fn said_since<'a>(
+        &'a self,
+        now: &'a Self,
+    ) -> impl Iterator<Item = &'a BillPaymentRecord> {
+        let by_hand = now.links.iter().filter(|link| !is_coffers(link));
+        by_hand.filter(|new| {
+            let mut had = self.of(new.bill);
+            !had.any(|link| {
                 link.transaction == new.transaction
                     && link.amount_minor == new.amount_minor
-                    && (!is_coffers(link) || paid.get(&link.transaction) == Some(&new.amount_minor))
+                    && !is_coffers(link)
             })
+        })
+    }
+
+    /// What `bill` could be paid by after a turn in which somebody said what payments paid: what they
+    /// linked to it, beside those coffer had linked, each for what no word gives to another bill (§6).
+    pub(super) fn beside_the_words(
+        &self,
+        now: &Self,
+        bill: BillId,
+    ) -> BTreeMap<TransactionId, i64> {
+        let mut all = now.paid_of(bill);
+        let by_hand = |id: TransactionId| {
+            let links = now.links.iter();
+            links.filter(move |link| link.transaction == id && !is_coffers(link))
         };
-        let by_hand: Vec<_> = now.of(bill).filter(|link| !is_coffers(link)).collect();
-        if by_hand.iter().all(|link| is_said_already(link)) {
-            return BTreeSet::new();
-        }
-        let of_hand = by_hand
-            .iter()
-            .filter_map(|link| pays.get(&link.transaction));
-        let mut room = minor - of_hand.sum::<i64>();
-        let is_by_hand = |id: TransactionId| by_hand.iter().any(|link| link.transaction == id);
-        let coffers = self.of(bill).filter(|link| is_coffers(link));
-        let coffers = coffers.map(|link| link.transaction);
-        let mut coffers: Vec<_> = coffers
-            .filter(|id| !is_by_hand(*id))
-            .filter_map(|id| Some((Reverse(*paid.get(&id)?), id)))
-            .collect();
-        coffers.sort_unstable();
-        let gone = coffers.into_iter().filter(|(Reverse(pays), _)| {
-            let fits = *pays <= room;
-            if fits {
-                room -= pays;
+        all.retain(|id, _| by_hand(*id).any(|link| link.bill == bill));
+        for link in self.of(bill).filter(|link| is_coffers(link)) {
+            let id = link.transaction;
+            let payment = now.all.get(&id).filter(|payment| payment.is_there);
+            let is_new = !all.contains_key(&id) && now.counts(link);
+            if let Some(payment) = payment.filter(|_| is_new) {
+                let elsewhere: i64 = by_hand(id).map(|link| link.amount_minor).sum();
+                let rest = (payment.minor - elsewhere).max(0);
+                all.insert(id, link.amount_minor.min(rest));
             }
-            !fits
-        });
-        gone.map(|(_, id)| id).collect()
+        }
+        all
     }
 
     pub(super) fn gone(&self, now: &Self) -> BTreeSet<TransactionId> {

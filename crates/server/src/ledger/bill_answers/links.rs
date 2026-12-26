@@ -190,9 +190,19 @@ impl Links {
         (others > 0).then_some(paid.by_hand_minor - own)
     }
 
-    /// Those of coffer's own on `bill`, but for that of `payment`, for which `room` is too little:
-    /// the largest stay while they fit.
-    pub(super) fn without_room(
+    /// What links of other payments than `payment` pay of `bill`.
+    pub(super) fn paid_beside(&self, payment: TransactionId, bill: BillId) -> i128 {
+        self.paid.get(&bill).map_or(0, |paid| {
+            let own = paid.get(payment).map_or(0, i128::from);
+            paid.by_hand_minor + paid.coffers_minor - own
+        })
+    }
+
+    /// Those of coffer's own on `bill`, but for that of `payment`, that give way so that the others
+    /// pay what is left of it, `room`. The largest stay while they fit. If those that fit don't pay
+    /// all of it, only those go, the smaller ones first, without which the others still do: what
+    /// stays then counts for no more than is needed.
+    pub(super) fn giving_way(
         &self,
         payment: TransactionId,
         bill: BillId,
@@ -205,16 +215,37 @@ impl Links {
         if paid.coffers_minor - own <= room {
             return Vec::new();
         }
-        let mut room = room;
-        let others = paid.largest.iter().filter(|(_, one)| *one != payment);
-        let gone = others.filter(|(Reverse(pays), _)| {
-            let fits = i128::from(*pays) <= room;
+        let others = || paid.largest.iter().filter(|(_, one)| *one != payment);
+        let mut left = room;
+        let gone = others().filter(|(Reverse(pays), _)| {
+            let fits = i128::from(*pays) <= left;
             if fits {
-                room -= i128::from(*pays);
+                left -= i128::from(*pays);
             }
             !fits
         });
-        gone.filter_map(|(_, one)| self.get(*one, bill)).collect()
+        let gone: Vec<TransactionId> = gone.map(|(_, one)| *one).collect();
+        let link = |one| self.get(one, bill);
+        if left <= 0 {
+            return gone.into_iter().filter_map(link).collect();
+        }
+        // One may count for less than its payment could pay, beside what was linked by hand before.
+        let could = |one: BillPaymentRecord| {
+            let of_others = self.by_hand(one.transaction);
+            (i128::from(one.amount_minor) - i128::from(of_others), one)
+        };
+        let all = others().filter_map(|(_, one)| link(*one));
+        let mut all: Vec<(i128, BillPaymentRecord)> = all.map(could).collect();
+        all.sort_by_key(|(could, one)| (*could, one.transaction));
+        let mut over = all.iter().map(|(could, _)| could).sum::<i128>() - room;
+        all.retain(|(could, _)| {
+            let goes = *could <= over;
+            if goes {
+                over -= could;
+            }
+            goes
+        });
+        all.into_iter().map(|(_, one)| one).collect()
     }
 
     /// Those of `payment` with bills of `item`.

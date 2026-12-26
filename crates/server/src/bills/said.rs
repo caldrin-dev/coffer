@@ -265,7 +265,12 @@ impl Matched {
         gone: &TransactionRecord,
         changes: AuditChanges,
     ) -> Result<AuditChanges, StoreError> {
-        if self.0.is_empty() || !tx.bill_payments_of(&[kept.id]).await?.is_empty() {
+        // What people linked of it leaves coffer's own the rest, as before the merge.
+        let has = tx.bill_payments_of(&[kept.id]).await?;
+        let is_coffers = |one: &BillPaymentRecord| one.link().basis.weight() == Weight::Coffer;
+        let by_hand = has.iter().map(|one| i128::from(one.amount_minor));
+        let is_taken = by_hand.sum::<i128>() + i128::from(kept.amount_minor) >= 0;
+        if self.0.is_empty() || has.iter().any(is_coffers) || is_taken {
             return Ok(changes);
         }
         let refused = tx.bill_refusals_of(kept.id).await?;
@@ -275,7 +280,9 @@ impl Matched {
         for matched in self.0 {
             let one = matched.record;
             let amount_minor = one.amount_minor.min(room);
-            if amount_minor <= 0 || refused.iter().any(|other| other.item == one.bill.item) {
+            let is_there = has.iter().any(|other| other.bill == one.bill);
+            let is_refused = refused.iter().any(|other| other.item == one.bill.item);
+            if amount_minor <= 0 || is_there || is_refused {
                 continue;
             }
             room -= amount_minor;
