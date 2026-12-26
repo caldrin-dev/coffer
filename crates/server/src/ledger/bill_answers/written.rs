@@ -3,6 +3,9 @@
 use coffer_domain::audit::AuditChanges;
 use coffer_store::SaidBy;
 
+use super::how_paid::WayWritten;
+use crate::ledger::bills::ways::{audit_field, audit_list, audit_text};
+
 /// `text` of what was said before, and that an agent had said it, if one had.
 pub(super) fn by_whom(text: String, by: SaidBy) -> String {
     if by.agent.is_some() {
@@ -21,6 +24,8 @@ pub(super) struct Written {
     pub(super) unsettled: Vec<String>,
     pub(super) answers_before: Vec<String>,
     pub(super) answers_after: Vec<String>,
+    /// How the item is paid, at most one of each fact.
+    pub(super) ways: Vec<WayWritten>,
 }
 
 impl Written {
@@ -33,6 +38,7 @@ impl Written {
             unsettled,
             answers_before,
             answers_after,
+            ways,
         } = self;
         let all = [
             linked,
@@ -43,11 +49,19 @@ impl Written {
             answers_before,
             answers_after,
         ];
-        all.iter().all(|some| some.is_empty())
+        ways.is_empty() && all.iter().all(|some| some.is_empty())
     }
 
     pub(super) fn changes(self) -> AuditChanges {
         let mut changes = AuditChanges::new();
+        for WayWritten { before, after } in &self.ways {
+            let (field, now) = (audit_field(after.way.fact()), audit_text(after));
+            changes = if before.is_empty() {
+                changes.set(field, now)
+            } else {
+                changes.change(field, audit_list(before), now)
+            };
+        }
         for (field, some) in [("bill_links", self.linked), ("bill_refusals", self.refused)] {
             if !some.is_empty() {
                 changes = changes.set(field, some.join(","));

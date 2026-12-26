@@ -16,13 +16,9 @@ use crate::bills::stored::is_open;
 use crate::bills::whose::Speaker;
 use crate::ledger::LedgerError;
 
-/// Whether payments close `bill`: they are all that it asks, or a part of it that the bill's mark,
-/// or what was `said` of it, makes all.
+/// Whether payments close `bill`, with what was `said` of it.
 pub(super) fn is_closed_by_payments(bill: &Bill, said: Option<BillSaid>) -> bool {
-    let is_all = bill.is_approximate
-        || said == Some(BillSaid::PaidInFull)
-        || bill.payments.iter().any(|link| link.closes);
-    bill.paid_minor > 0 && (is_all || bill.paid_minor >= bill.amount.minor_units)
+    bill.is_closed_by_payments(said)
 }
 
 /// Refuses an agent what closes a bill of `item` by a lower amount alone: payments that were a part

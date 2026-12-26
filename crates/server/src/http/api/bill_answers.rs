@@ -93,6 +93,19 @@ pub struct BillPath {
                    an open bill that a member answered for or linked a payment to. An end and \
                    `paid_outside_from` that an agent said are in `items_by_agents` of `listBills` \
                    for 30 days; a new amount is in the audit log only.\n\n\
+                   *How it is paid.* `how_paid` says whether the item is on `autopay` and what it \
+                   is `paid_from`: an open `account`, or `other`, a short text for a card that \
+                   isn't in coffer. Each fact sent is one thing said, `null` that it isn't known, \
+                   and one left out stays. It holds from the day `from` until the day of the next \
+                   word: a day from the first of last month to the last of next month, or left out \
+                   the first of this month. A one-off has one bill and takes no `from`. The item \
+                   must be a bill in that month: a budget or income is a 422. A member's word takes \
+                   away what agents said for later, and an agent gets a 409 `answered_by_member` \
+                   where a member's word holds, a `null` too. An agent may say `paid_from` when \
+                   the member told it or `last_paid_from` shows it, and `autopay` only when the \
+                   member told it. It closes, holds and matches nothing. What an agent said is in \
+                   `items_by_agents` for 30 days. One that would leave an item with more than 200 \
+                   words gets a 409 `conflict`.\n\n\
                    `getForecast` counts `ended_on` and `becomes_planned` at once, since they change \
                    the plan. It doesn't read the rest yet: it goes by the payments it finds and by \
                    the months settled.\n\n\

@@ -13,7 +13,8 @@ use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{BillFilter, IsRecent, cut};
+use super::ways::PaidFromView;
+use super::{Asked, IsRecent, cut};
 use crate::ledger::bill_names::BillSaidBy;
 
 /// That an item ended.
@@ -43,6 +44,12 @@ pub enum ItemWord {
     Ended,
     /// It is paid where coffer can't see. `paid_outside_from: null` of `answerBills` takes it back.
     PaidOutside,
+    /// Whether it is on autopay: `autopay` says which, and `null` that it isn't known. `how_paid` of
+    /// `answerBills` says something else.
+    Autopay,
+    /// What pays it: `paid_from` says what, and `null` that it isn't known. `how_paid` of
+    /// `answerBills` says something else.
+    PaidFrom,
 }
 
 /// What an agent said of an item.
@@ -50,12 +57,19 @@ pub enum ItemWord {
 pub struct ItemByAgent {
     pub item: PlannedItemId,
     pub said: ItemWord,
+    /// The first day it holds for. For how a one-off is paid, the date of its bill.
     #[schema(value_type = String, format = Date)]
     pub from: Date,
     pub said_by: BillSaidBy,
     /// Whether the schedule of an item that `ended` was changed since: only another change of its
     /// `schedule` undoes that.
     pub schedule_changed_since: bool,
+    /// What was said of `autopay`; `null` for anything else, and when it was said not to be known.
+    #[schema(required)]
+    pub autopay: Option<bool>,
+    /// What was said of `paid_from`; `null` for anything else, and when it was said not to be known.
+    #[schema(required)]
+    pub paid_from: Option<PaidFromView>,
 }
 
 /// What agents said of items.
@@ -68,18 +82,20 @@ pub struct ItemsByAgents {
 }
 
 impl ItemsByAgents {
-    /// Those of `said` that `filter` takes and that an agent said lately.
+    /// Those of `said` that an agent said lately, and `ways`, what agents said lately of how items
+    /// are paid, as far as `asked` takes their items.
     pub(super) fn of<'a>(
         said: impl Iterator<Item = &'a BillItemAnswer>,
-        filter: &BillFilter,
+        ways: impl Iterator<Item = ItemByAgent>,
+        asked: &Asked<'_>,
         is_recent: IsRecent<'_>,
     ) -> Self {
-        let of_agents = said
-            .filter(|one| filter.is_of(one.item) && one.by.agent.is_some() && is_recent(one.at));
-        let mut shown: Vec<ItemByAgent> = of_agents.map(by_agent).collect();
+        let of_agents = said.filter(|one| one.by.agent.is_some() && is_recent(one.at));
+        let shown = of_agents.map(by_agent).chain(ways);
+        let mut shown: Vec<ItemByAgent> = shown.filter(|one| asked.is_of(one.item)).collect();
         shown.sort_by_key(|one| Reverse(one.said_by.at));
         Self {
-            others: cut(&mut shown, filter.limit()),
+            others: cut(&mut shown, asked.filter.limit()),
             shown,
         }
     }
@@ -167,6 +183,8 @@ fn by_agent(one: &BillItemAnswer) -> ItemByAgent {
         from: one.from,
         said_by: BillSaidBy::new(one.by, one.at),
         schedule_changed_since,
+        autopay: None,
+        paid_from: None,
     }
 }
 

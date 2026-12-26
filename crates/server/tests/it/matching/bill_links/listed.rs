@@ -90,13 +90,13 @@ async fn a_bill_paid_but_for_1_is_open_with_the_payment_that_paid_the_rest() {
 
     let by_name = json!([{
         "transaction": paid, "posted_on": "2026-11-06", "minor_units": 999, "basis": "name",
-        "closes": false, "linked_by": null,
+        "closes": false, "linked_by": null, "account": rent.checking,
     }]);
     let expected = json!({
         "item": rent.item, "due_on": NOVEMBER, "state": "open", "amount": usd(1_000),
         "category": rent.category, "approximate": false, "paid": usd(999), "left": usd(1),
         "held": true, "answer": null, "payments": by_name,
-        "may_be_paid_by": {"shown": [], "others": 0},
+        "may_be_paid_by": {"shown": [], "others": 0}, "autopay": null, "paid_from": null,
     });
     assert_eq!(bill, expected);
 }

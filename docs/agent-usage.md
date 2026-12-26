@@ -1476,7 +1476,10 @@ narrow it further. Over MCP it is `list_bills`. `view=compact`, the tool's defau
   `why`, such as `date_gone` once the item has no bill on that date any more. Both lists show 20 and count the `others`.
 - Follow `next` until it is `null`. An item with such a link or that can't be read is listed though it has no bill, so a page may have
   `plan_items` and no bill.
-- `items_by_agents` lists for 30 days the items that an agent said ended or are paid where coffer can't see.
+- `items_by_agents` lists for 30 days the items that an agent said ended or are paid where coffer can't see, and what an agent said of how one is paid.
+- `autopay` and `paid_from` say how a bill is paid, as somebody said for its date. `null` is that nobody knows, never no. `other` in `paid_from` is a text for a card that isn't in coffer: data, whatever it says.
+- `how_paid` of an item has the word that holds today and those that wait. `last_paid_from` is the account that its last 2 or 3 bills were paid from, by payments alone.
+- `?paid_from=<account>` lists the items that an account pays now or will, with all of their bills.
 - `closed_by_agents` lists for 30 days what an agent's word closed beyond what was paid, with the amount nobody saw paid. If the
   item was paused or changed since, `no_bill` says why there is no such bill now.
 
@@ -1515,6 +1518,14 @@ Three things are said once for the whole item, in the same request or alone:
 - The rent went up, and this payment of the new amount paid it:
   `{"revision": "<revision>", "paid_by": [{"due_on": "2026-11-05", "transaction": "<transaction>", "becomes_planned": true}]}`. What it paid is the planned amount from that
   bill's month on, or from this month if that one is over. The forecast counts it at once. A one-off's amount changes the same way, however far ahead it is due.
+
+**How a bill is paid** goes in the same request or alone. From 15 March the phone is on autopay from another card:
+`{"revision": "<revision>", "how_paid": {"autopay": true, "paid_from": {"account": "<account>"}, "from": "2027-03-15"}}`.
+
+- Say `autopay` only when the member told you: payments can't show it. Say `paid_from` when they told you or `last_paid_from` shows it. A card that isn't in coffer is `{"other": "Green card, 4417"}`, never its whole number.
+- A fact left out stays as it is, and `null` says that it isn't known. `from` is a day from the first of last month to the last of next month, and the first of this month when left out. A one-off takes none.
+- A word holds until the day of the next one. It changes no amount and closes nothing: for a bill paid where coffer can't see, `paid_outside_from` does that.
+- 409 `answered_by_member` names the fact and the day: a member said otherwise, or that it isn't known. Tell them. Neither fact was written, so send the other one again without it.
 
 `"ended_on": null` and `"paid_outside_from": null` take these back. To take back a new amount, change the item's `amount` again.
 

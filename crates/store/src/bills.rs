@@ -25,6 +25,7 @@ mod noted;
 mod owed;
 pub(crate) mod pauses;
 pub(crate) mod settled;
+mod ways;
 pub(crate) mod whole;
 
 pub use first::AwaitsFirstMatching;
@@ -36,6 +37,7 @@ pub use matching::{
 pub use naming::{BillMarkRecord, BillMarkState, LATEST_REFUSED, RefusedBillName};
 pub use noted::BillsTouched;
 pub use pauses::{BillPauseRecord, TakenUpToTry};
+pub use ways::BillWayRecord;
 
 const PROPOSED: &str = "proposed";
 const CONFIRMED: &str = "confirmed";
@@ -265,6 +267,23 @@ fn amount_from_row(row: &SqliteRow) -> Result<BillAmountRecord, StoreError> {
 }
 
 /// The rows of `table`, those of `item` alone when one is given, in `order`.
+async fn rows(
+    conn: &mut SqliteConnection,
+    table: &'static str,
+    item: Option<PlannedItemId>,
+    order: &'static str,
+) -> Result<Vec<SqliteRow>, StoreError> {
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM ");
+    query.push(table);
+    if let Some(item) = item {
+        query.push(" WHERE item_id = ").push_bind(item.to_string());
+    }
+    query.push(" ORDER BY ").push(order);
+    let rows = query.build().fetch_all(conn).await;
+    rows.map_err(StoreError::from_sqlx)
+}
+
+/// What [`rows`] gives, each read with `from_row`.
 async fn read<T>(
     conn: &mut SqliteConnection,
     table: &'static str,
@@ -272,17 +291,7 @@ async fn read<T>(
     order: &'static str,
     from_row: fn(&SqliteRow) -> Result<T, StoreError>,
 ) -> Result<Vec<T>, StoreError> {
-    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM ");
-    query.push(table);
-    if let Some(item) = item {
-        query.push(" WHERE item_id = ").push_bind(item.to_string());
-    }
-    query.push(" ORDER BY ").push(order);
-    let rows = query
-        .build()
-        .fetch_all(conn)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+    let rows = rows(conn, table, item, order).await?;
     rows.iter().map(from_row).collect()
 }
 

@@ -64,6 +64,16 @@ pub struct PaidWith {
 }
 
 impl Bill {
+    /// Whether payments close it: they are all that it asks, or a part of it that its mark, or what
+    /// was `said` of it, makes all.
+    #[must_use]
+    pub fn is_closed_by_payments(&self, said: Option<BillSaid>) -> bool {
+        let is_all = self.is_approximate
+            || said == Some(BillSaid::PaidInFull)
+            || self.payments.iter().any(|link| link.closes);
+        self.paid_minor > 0 && (is_all || self.paid_minor >= self.amount.minor_units)
+    }
+
     /// How somebody's word closed it, when no payment did.
     #[must_use]
     pub fn closed_by_word(&self) -> Option<SettlementKind> {
@@ -136,7 +146,7 @@ impl Bills {
     }
 
     /// The bills of `item`, by date.
-    pub fn of(&self, item: PlannedItemId) -> impl Iterator<Item = &Bill> {
+    pub fn of(&self, item: PlannedItemId) -> impl DoubleEndedIterator<Item = &Bill> {
         let on = |on| BillId { item, on };
         let dates = on(Date::MIN)..=on(Date::MAX);
         self.by_id.range(dates).map(|(_, bill)| bill)

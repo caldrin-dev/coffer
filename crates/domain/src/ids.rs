@@ -101,7 +101,8 @@ macro_rules! id_type {
             /// Accepts only the canonical form: hyphenated lowercase.
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 let uuid = Uuid::parse_str(s).map_err(|_| ParseIdError)?;
-                if uuid.hyphenated().to_string() == s {
+                let mut buffer = [0; uuid::fmt::Hyphenated::LENGTH];
+                if uuid.hyphenated().encode_lower(&mut buffer) == s {
                     Ok(Self(uuid))
                 } else {
                     Err(ParseIdError)
@@ -236,15 +237,21 @@ mod tests {
 
     #[test]
     fn ids_reject_noncanonical_forms() {
-        let id = MemberId::new();
-        assert!(id.to_string().to_uppercase().parse::<MemberId>().is_err());
-        assert!(
-            id.as_uuid()
-                .simple()
-                .to_string()
-                .parse::<MemberId>()
-                .is_err()
-        );
+        // Fixed, with letters in it, so that the uppercase form always differs.
+        let canonical = "0190abcd-ef01-7abc-8def-0123456789ab";
+        let id: MemberId = canonical.parse().unwrap();
+        let uuid = id.as_uuid();
+        for (name, form) in [
+            ("uppercase", canonical.to_uppercase()),
+            ("one uppercase letter", canonical.replacen('a', "A", 1)),
+            ("no hyphens", uuid.simple().to_string()),
+            ("braces", uuid.braced().to_string()),
+            ("urn", uuid.urn().to_string()),
+            ("space before", format!(" {canonical}")),
+            ("space after", format!("{canonical} ")),
+        ] {
+            assert!(form.parse::<MemberId>().is_err(), "{name}");
+        }
         let upper = format!("\"{}\"", id.to_string().to_uppercase());
         assert!(serde_json::from_str::<MemberId>(&upper).is_err());
     }

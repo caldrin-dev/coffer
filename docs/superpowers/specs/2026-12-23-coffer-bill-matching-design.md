@@ -357,6 +357,7 @@ can't read the forecast.
     then, so a part of it may become the planned amount and the bill stays open. A bill of which nothing was paid may find a payment of the new amount. Taking back a
     `paid_in_full` whose bill would then be closed at the lower amount is a 409 as well, and stays with the member. A member can do all three. An agent's plain change of the `amount` still closes such a bill (cof-1bz.32).
   - The end and the amount go through the one path that changes a plan. The item shows `ended` and `paid_outside`, which its `revision` covers, and `items_by_agents` of the list has what agents said in the last 30 days.
+  - `how_paid`: whether the item is on autopay and what pays it, from a day on. It closes, holds and matches nothing, so facts alone have no payment matched again. The [autopay design](2026-12-25-coffer-autopay-design.md) has its rules.
   - An agent changes neither what a member said of the item, nor its schedule while a member's end stands, nor says that it is paid outside over an open bill since that a member answered for or
     linked a payment to: 409 `answered_by_member`. A member who says what an agent said makes it theirs.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.

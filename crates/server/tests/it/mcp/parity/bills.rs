@@ -295,7 +295,16 @@ fn says_the_same(short: &Value, full: &Value) {
             let (short, full) = (list(&short["payments"]), list(&full["payments"]));
             assert_eq!(short.len(), full.len(), "payments");
             for (short, full) in short.iter().zip(&full) {
-                assert_eq!(short.as_object().unwrap().len(), 4);
+                let mut kept: Vec<_> = short.as_object().unwrap().keys().collect();
+                kept.sort();
+                let fields = [
+                    "account",
+                    "basis",
+                    "minor_units",
+                    "posted_on",
+                    "transaction",
+                ];
+                assert_eq!(kept, fields);
                 lacks_nothing_unsaid(short, full, &["linked_by", "closes"], left_out);
             }
         }

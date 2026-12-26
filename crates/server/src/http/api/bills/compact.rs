@@ -3,7 +3,7 @@
 //! and what it leaves out.
 
 use coffer_domain::bills::LinkBasis;
-use coffer_domain::ids::{PlannedItemId, TransactionId};
+use coffer_domain::ids::{AccountId, PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
 use jiff::civil::Date;
 use serde::Serialize;
@@ -12,17 +12,20 @@ use utoipa::openapi::schema::Object;
 
 use crate::http::api::transactions::compact::{AnswerView, Viewed, always_compact, view_schema};
 use crate::ledger::bills::{
-    BillAnswerView, BillCandidates, BillPage, BillPaidBy, BillStatus, BillView, BilledItemView,
-    ClosedByAgents, IdleLinks, ItemEnded, ItemPaidOutside, ItemsByAgents, RefusedPayments,
+    AutopayWords, BillAnswerView, BillCandidates, BillPage, BillPaidBy, BillStatus, BillView,
+    BilledItemView, ClosedByAgents, HowPaid, IdleLinks, ItemEnded, ItemPaidOutside, ItemsByAgents,
+    LastPaidFromView, PaidFromView, PaidFromWords, RefusedPayments,
 };
 
 /// What a compact page leaves out, and how to get it.
 const LEFT_OUT: &str = "Each bill also has its `category`, and each of its `payments` `linked_by` \
-    and `closes`: list again with `view` set to `full` for them. Everything else that isn't here \
-    is false, null, 0 or empty: `approximate`, `paid`, `left`, `held`, `answer`, `payments` and \
-    `may_be_paid_by` of a bill, `paused`, `matching_failed`, `links_not_counted`, \
-    `refused_payments`, `ended` and `paid_outside` of a planned item, and on the first page \
-    `closed_by_agents` and `items_by_agents`, which no later page has.";
+    and `closes`: list again with `view` set to `full` for them. A bill without `autopay` or \
+    `paid_from` is one of which nobody knows that, never no; an item without `how_paid` is one of \
+    which nobody said, and without `last_paid_from` one whose payments don't show it. Everything \
+    else that isn't here is false, null, 0 or empty: `approximate`, `paid`, `left`, `held`, \
+    `answer`, `payments` and `may_be_paid_by` of a bill, `paused`, `matching_failed`, \
+    `links_not_counted`, `refused_payments`, `ended` and `paid_outside` of a planned item, and on \
+    the first page `closed_by_agents` and `items_by_agents`, which no later page has.";
 
 /// The listing's `view`.
 pub(super) fn page_view() -> Object {
@@ -44,6 +47,8 @@ pub struct CompactBillPaidBy {
     pub transaction: TransactionId,
     #[schema(value_type = String, format = Date)]
     pub posted_on: Date,
+    /// The account the money really left, whatever `paid_from` says.
+    pub account: AccountId,
     /// How much of the bill it paid, in minor units of the bill's currency.
     pub minor_units: i64,
     /// `member` or `agent` when one of them linked it, else why coffer did.
@@ -54,6 +59,7 @@ impl From<BillPaidBy> for CompactBillPaidBy {
     fn from(paid: BillPaidBy) -> Self {
         let BillPaidBy {
             transaction,
+            account,
             posted_on,
             minor_units,
             basis,
@@ -63,13 +69,14 @@ impl From<BillPaidBy> for CompactBillPaidBy {
         Self {
             transaction,
             posted_on,
+            account,
             minor_units,
             basis,
         }
     }
 }
 
-/// A bill without what is false, `null`, 0 or empty.
+/// A bill without what is false, `null`, 0 or empty, but for `autopay`, whose `false` is an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct CompactBill {
     /// The planned item. `plan_items` has its name and `revision`.
@@ -101,6 +108,12 @@ pub struct CompactBill {
     pub payments: Vec<CompactBillPaidBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub may_be_paid_by: Option<BillCandidates>,
+    /// Whether it is taken without anybody doing anything. Not here: nobody knows, never no.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autopay: Option<bool>,
+    /// What pays it, as somebody said. Not here: nobody knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid_from: Option<PaidFromView>,
 }
 
 impl From<BillView> for CompactBill {
@@ -119,6 +132,8 @@ impl From<BillView> for CompactBill {
             answer,
             payments,
             may_be_paid_by,
+            autopay,
+            paid_from,
         } = bill;
         let has_some = !may_be_paid_by.shown.is_empty() || may_be_paid_by.others > 0;
         Self {
@@ -133,7 +148,31 @@ impl From<BillView> for CompactBill {
             answer,
             payments: payments.into_iter().map(Into::into).collect(),
             may_be_paid_by: has_some.then_some(may_be_paid_by),
+            autopay,
+            paid_from,
         }
+    }
+}
+
+/// How an item's bills are paid, without what nobody said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CompactHowPaid {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autopay: Option<AutopayWords>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid_from: Option<PaidFromWords>,
+}
+
+impl CompactHowPaid {
+    /// `None` when nobody said either.
+    fn of(how: HowPaid) -> Option<Self> {
+        let HowPaid { autopay, paid_from } = how;
+        let is_said = autopay.now.is_some() || !autopay.waiting.is_empty();
+        let is_card_said = paid_from.now.is_some() || !paid_from.waiting.is_empty();
+        (is_said || is_card_said).then(|| Self {
+            autopay: is_said.then_some(autopay),
+            paid_from: is_card_said.then_some(paid_from),
+        })
     }
 }
 
@@ -164,6 +203,12 @@ pub struct CompactBilledItem {
     /// From when it is paid where coffer can't see.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paid_outside: Option<ItemPaidOutside>,
+    /// What somebody said of how its bills are paid: what holds today, and what waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub how_paid: Option<CompactHowPaid>,
+    /// The account that its last 2 or 3 bills were paid from. Payments show it, and nobody said it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_paid_from: Option<LastPaidFromView>,
 }
 
 impl From<BilledItemView> for CompactBilledItem {
@@ -179,8 +224,12 @@ impl From<BilledItemView> for CompactBilledItem {
             refused_payments: refused,
             ended,
             paid_outside,
+            how_paid,
+            last_paid_from,
         } = item;
         Self {
+            how_paid: CompactHowPaid::of(how_paid),
+            last_paid_from,
             item,
             name,
             revision,
@@ -209,8 +258,8 @@ pub struct CompactBillPage {
     /// first page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed_by_agents: Option<ClosedByAgents>,
-    /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see.
-    /// Only on the first page.
+    /// The items that an agent said in the last 30 days ended, or are paid where coffer can't see,
+    /// and what one said of how an item is paid. Only on the first page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_by_agents: Option<ItemsByAgents>,
     /// The cursor of the next page; `null` on the last.

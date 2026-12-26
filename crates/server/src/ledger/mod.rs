@@ -275,6 +275,9 @@ pub enum LedgerError {
         index: usize,
         why: coffer_domain::orders::OrderError,
     },
+    /// What was sent as the label of a card that isn't in coffer is none. `why` never holds it.
+    #[error("{0}")]
+    PaidFromLabel(coffer_domain::bills::PaidFromLabelError),
     /// A manual rate is odd against a published one nearby and wasn't confirmed. It says both,
     /// which are validated rates, since the person has to compare them.
     #[error("{}", unusual_rate_words(*entered, *unusual))]
@@ -456,12 +459,14 @@ impl From<LedgerError> for Problem {
                     .with_detail(message)
             }
             LedgerError::NotFound => Self::not_found(),
-            LedgerError::Invalid(_) | LedgerError::Order { .. } => Self::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                ProblemCode::Invalid,
-                "Invalid value",
-            )
-            .with_detail(message),
+            LedgerError::Invalid(_) | LedgerError::Order { .. } | LedgerError::PaidFromLabel(_) => {
+                Self::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    ProblemCode::Invalid,
+                    "Invalid value",
+                )
+                .with_detail(message)
+            }
             LedgerError::UnusualRate { .. } => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ProblemCode::UnusualRate,

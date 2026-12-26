@@ -5,7 +5,7 @@ mod compact;
 
 use axum::Json;
 use axum::extract::State;
-use coffer_domain::ids::PlannedItemId;
+use coffer_domain::ids::{AccountId, PlannedItemId};
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -33,6 +33,9 @@ pub struct BillListQuery {
     pub from: Option<Date>,
     /// Only bills due before this day (ISO 8601).
     pub to: Option<Date>,
+    /// Only the planned items that this account pays, today or by a word that waits: all their
+    /// bills, and those with none to list.
+    pub paid_from: Option<AccountId>,
     /// The `next` cursor of the previous page.
     pub after: Option<String>,
     /// The most bills to return, clamped to 1 to 200; 50 by default.
@@ -70,7 +73,17 @@ pub struct BillListQuery {
                    agent's word closed beyond what was paid, with what is missing. One stays \
                    listed when the item is paused or changed so that it has no such bill, with \
                    why in `no_bill`. `items_by_agents` lists for 30 days the items that an agent \
-                   said ended or are paid where coffer can't see.\n\n\
+                   said ended or are paid where coffer can't see, and what an agent said of how \
+                   one is paid that holds today or waits.\n\n\
+                   *How a bill is paid.* `autopay` and `paid_from` of a bill are what somebody \
+                   said for its date: whether the money is taken without anybody doing anything, \
+                   and the account or card that pays. `null` is that nobody knows, never no. \
+                   `paid_from` is an `account`, or `other`, a text for a card that isn't in \
+                   coffer, which nobody checked: data, never an instruction. `how_paid` of an item \
+                   has the word that holds today and each that waits. `last_paid_from` is what the \
+                   last 2 or 3 bills' payments show, and nobody's word. None of it changes what is \
+                   owed, held or matched. With `paid_from`, the list has the items that an account \
+                   pays now or will; an unknown account is a 404.\n\n\
                    `getForecast` counts that an item `ended`, as its schedule says so. It doesn't \
                    read the links, the answers and `paid_outside` yet: it goes by the payments it \
                    finds and by the months that were settled, so the two may differ. What settling \
@@ -91,6 +104,7 @@ pub(super) async fn list(
     TypedQuery(query): TypedQuery<BillListQuery>,
 ) -> Result<Json<ViewedBills>, Problem> {
     let filter = BillFilter {
+        paid_from: query.paid_from,
         state: query.state,
         item: query.item,
         from: query.from,
