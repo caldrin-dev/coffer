@@ -106,6 +106,55 @@ pub(super) async fn lists(
     listed
 }
 
+/// A payment that a bank of its own lists, and so can correct.
+pub(in super::super) struct AtBank {
+    bank: Bank,
+    on: Date,
+    text: &'static str,
+    pub(in super::super) paid: TransactionId,
+}
+
+const AT_BANK: &str = "paid-1";
+
+impl Rent {
+    /// A bank lists a payment of which it writes `text`, which is then filed as the rent.
+    pub(in super::super) async fn pays_at_a_bank(
+        &self,
+        on: &str,
+        minor_units: i64,
+        text: &'static str,
+    ) -> AtBank {
+        let on = on.parse().unwrap();
+        let bank = bank(self).await;
+        let before = every_id(self).await;
+        let listed = NormalizedTransaction {
+            description: text.into(),
+            ..record(AT_BANK, on, minor_units)
+        };
+        fetches(self, &bank, vec![listed], &[]).await;
+        let new = every_id(self).await;
+        let paid = *new.difference(&before).next().unwrap();
+        let uri = format!("/api/v1/transactions/{paid}");
+        let filed = json!({"splits": [{"category": self.category, "minor_units": -minor_units}]});
+        self.world.admin_send(Method::PATCH, &uri, &filed).await;
+        AtBank {
+            bank,
+            on,
+            text,
+            paid,
+        }
+    }
+
+    /// The bank says that the payment is of another amount.
+    pub(in super::super) async fn bank_corrects(&self, payment: &AtBank, minor_units: i64) {
+        let listed = NormalizedTransaction {
+            description: payment.text.into(),
+            ..record(AT_BANK, payment.on, minor_units)
+        };
+        fetches(self, &payment.bank, vec![listed], &[]).await;
+    }
+}
+
 pub(super) fn record(name: &str, on: Date, amount: i64) -> NormalizedTransaction {
     NormalizedTransaction {
         provider_id: name.into(),

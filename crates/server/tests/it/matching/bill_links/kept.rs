@@ -8,17 +8,18 @@ use coffer_store::ImportedFields;
 use super::*;
 
 impl Rent {
-    /// The bank says that `transaction` is of another amount.
-    pub(super) async fn becomes(&self, transaction: TransactionId, amount_minor: i64) {
-        self.corrects(transaction, Some(amount_minor), None).await;
+    /// `transaction` shows another amount, which no bank's correction says: for coffer it is
+    /// another payment.
+    pub(super) async fn shows(&self, transaction: TransactionId, amount_minor: i64) {
+        self.rewrites(transaction, Some(amount_minor), None).await;
     }
 
     /// The bank writes `text` of `transaction`, and nothing else.
     pub(super) async fn reads(&self, transaction: TransactionId, text: &str) {
-        self.corrects(transaction, None, Some(text)).await;
+        self.rewrites(transaction, None, Some(text)).await;
     }
 
-    async fn corrects(&self, transaction: TransactionId, amount: Option<i64>, text: Option<&str>) {
+    async fn rewrites(&self, transaction: TransactionId, amount: Option<i64>, text: Option<&str>) {
         let mut tx = self.world.server.store.begin().await.unwrap();
         let now = tx.get_transaction(transaction).await.unwrap();
         let text = text.map(|text| Description::parse(text).unwrap());
@@ -40,40 +41,73 @@ impl Rent {
     }
 }
 
-/// The bank lowers or raises the payment of a paused bill, whose day then moves. The link moves
-/// too, and is still judged once the item is taken up again: 10.00 aren't 9.00 or 11.00.
+/// The payment of a paused bill changes its amount, and the bill's day then moves. The link moves
+/// too. A bank's correction leaves it paying, at the new amount. Any other change is still judged
+/// once the item is taken up again: 10.00 aren't 9.00 or 11.00.
 #[tokio::test]
-async fn a_link_moves_with_its_bill_after_the_bank_changed_its_payment() {
-    for amount_minor in [-900, -1_100] {
-        let rent = rent().await;
-        let paid = rent.pay("2026-11-06", 1_000).await;
-        rent.change(&json!({"active": false})).await;
-        rent.becomes(paid, amount_minor).await;
-        assert_eq!(rent.links().await, one("2026-11-05", 1_000, "exact"));
+async fn a_link_moves_with_its_bill_after_its_payment_changed_its_amount() {
+    for is_correction in [true, false] {
+        for now in [900, 1_100] {
+            let case = format!("now {now}, the bank's correction: {is_correction}");
+            let rent = rent().await;
+            let at_bank = if is_correction {
+                Some(rent.pays_at_a_bank("2026-11-06", 1_000, "Purchase").await)
+            } else {
+                None
+            };
+            let paid = match &at_bank {
+                Some(payment) => payment.paid,
+                None => rent.pay("2026-11-06", 1_000).await,
+            };
+            rent.change(&json!({"active": false})).await;
+            let stays = if let Some(payment) = &at_bank {
+                rent.bank_corrects(payment, now).await;
+                now
+            } else {
+                rent.shows(paid, -now).await;
+                1_000
+            };
+            let kept = one("2026-11-05", stays, "exact");
+            assert_eq!(rent.links().await, kept, "{case}");
 
-        rent.change(&json!({"schedule": monthly("2026-11-10")}))
-            .await;
-        let case = format!("now {amount_minor}");
-        let moved = one("2026-11-10", 1_000, "exact");
-        assert_eq!(rent.links().await, moved, "{case}");
+            rent.change(&json!({"schedule": monthly("2026-11-10")}))
+                .await;
+            let moved = one("2026-11-10", stays, "exact");
+            assert_eq!(rent.links().await, moved, "{case}");
 
-        rent.change(&json!({"active": true})).await;
-        assert_eq!(rent.links().await, [], "{case}");
+            rent.change(&json!({"active": true})).await;
+            let left = if is_correction { moved } else { Vec::new() };
+            assert_eq!(rent.links().await, left, "{case}");
+        }
     }
 }
 
-/// A person's link stands above what the bank says later, and moves at the amount they gave.
+/// A person's link stands above what the payment shows later, and moves at the amount they gave.
 #[tokio::test]
-async fn a_persons_link_moves_after_the_bank_lowered_its_payment() {
-    let rent = rent().await;
-    let paid = rent.pay("2026-11-06", 700).await;
-    rent.link_by_hand(paid, date(2026, 11, 5), 700).await;
-    rent.becomes(paid, -600).await;
+async fn a_persons_link_moves_after_its_payment_was_lowered() {
+    for is_correction in [true, false] {
+        let rent = rent().await;
+        let at_bank = if is_correction {
+            Some(rent.pays_at_a_bank("2026-11-06", 700, "Purchase").await)
+        } else {
+            None
+        };
+        let paid = match &at_bank {
+            Some(payment) => payment.paid,
+            None => rent.pay("2026-11-06", 700).await,
+        };
+        rent.link_by_hand(paid, date(2026, 11, 5), 700).await;
+        match &at_bank {
+            Some(payment) => rent.bank_corrects(payment, 600).await,
+            None => rent.shows(paid, -600).await,
+        }
 
-    rent.change(&json!({"schedule": monthly("2026-11-10")}))
-        .await;
+        rent.change(&json!({"schedule": monthly("2026-11-10")}))
+            .await;
 
-    assert_eq!(rent.links().await, one("2026-11-10", 700, "member"));
+        let moved = one("2026-11-10", 700, "member");
+        assert_eq!(rent.links().await, moved, "a correction: {is_correction}");
+    }
 }
 
 /// One payment pays several bills of an item, and the days 1 and 5 become 5 and 10. Each link moves

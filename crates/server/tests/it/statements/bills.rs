@@ -1,6 +1,7 @@
 //! A card statement beside a plan (bill matching design §2 and §7): a line pays a bill in the
-//! import that adds it, a correction does to a link what a bank's correction does, and a merge is
-//! refused or agreed to for the amount it will show.
+//! import that adds it, a corrected line merged into its purchase is another record, for which a
+//! link is judged again where a bank's correction would keep it, and a merge is refused or agreed
+//! to for the amount it will show.
 
 use std::time::{Duration, Instant};
 
@@ -361,10 +362,10 @@ async fn a_banks_correction_does_this_to_a_link() {
     }
 }
 
-/// What a merge does after an import adds the corrected line. The purchase shows another record, so
-/// a link by the amount is judged again.
+/// What a merge does after an import adds the corrected line. The purchase shows another record,
+/// which is no bank's correction, so a link by the amount is judged again.
 #[tokio::test]
-async fn a_statements_correction_does_the_same_once_it_is_merged() {
+async fn a_statements_corrected_line_has_the_link_judged_again_once_it_is_merged() {
     for (case, by, corrected, left) in CORRECTIONS {
         let world = world().await;
         let card = world.card(&[RENT]).await;

@@ -267,13 +267,13 @@ async fn a_payment_is_weighed_against_what_the_others_pay_now() {
     ] {
         let rent = Rent::electricity(&[(NOV_1, 3_000, COMPANY)]).await;
         assert_eq!(rent.agent_marks(false).await.0, 200);
-        let part = rent.pay("2026-11-03", 7_000).await;
-        rent.reads(part, "Grocer").await;
+        let payment = rent.pays_at_a_bank("2026-11-03", 7_000, "Grocer").await;
+        let part = payment.paid;
         rent.link_by_hand(part, date(2026, 11, 1), 7_000).await;
         let savings = rent.world.funded("Savings", 1_000).await;
         let mark = match now {
             Some(minor) => {
-                rent.becomes(part, -minor).await;
+                rent.bank_corrects(&payment, minor).await;
                 None
             }
             None => Some(rent.mark_transfer(part, savings, 7_000).await),
