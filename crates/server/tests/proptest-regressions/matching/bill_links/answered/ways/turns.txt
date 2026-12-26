@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc a52fd245761ac436de87d4d17f851a30a91b4be1452be80e9971ce59f74e978a # shrinks to turns = [Move { kind: 44, payment: 2, on: 1, by_agent: false }, Move { kind: 47, payment: 0, on: 0, by_agent: true }, Move { kind: 44, payment: 1, on: 0, by_agent: true }, Move { kind: 11, payment: 1, on: 0, by_agent: false }, Move { kind: 43, payment: 1, on: 1, by_agent: false }, Move { kind: 24, payment: 1, on: 0, by_agent: true }, Move { kind: 38, payment: 1, on: 3, by_agent: false }, Move { kind: 30, payment: 1, on: 1, by_agent: true }]

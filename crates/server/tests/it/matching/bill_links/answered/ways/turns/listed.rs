@@ -8,6 +8,10 @@ use jiff::Timestamp;
 
 use super::*;
 
+mod corrected;
+
+use corrected::Corrected;
+
 /// No turn says anything of a bill after this day.
 const LAST_DAY: &str = "2026-12-31";
 
@@ -54,6 +58,9 @@ struct Line {
     before: Amount,
     after: Amount,
     at: Timestamp,
+    /// The calendar alone brought its bill back, and the last turn changed nothing that the API shows
+    /// of the item: no answer says whether that write reached the bill, which would end the line.
+    may_be_over: bool,
 }
 
 impl Line {
@@ -169,6 +176,19 @@ impl State {
 
     fn is_deleted(&self) -> bool {
         self.said.is_null()
+    }
+
+    /// Whether the API shows the same of the item in both.
+    fn is_shown_as(&self, other: &Self) -> bool {
+        let bills = |of: &Self| -> Vec<Value> {
+            let bills = of.bills.values();
+            bills.map(|bill| bill.shown.clone()).collect()
+        };
+        self.said == other.said
+            && self.is_paused == other.is_paused
+            && self.costs == other.costs
+            && self.schedules == other.schedules
+            && bills(self) == bills(other)
     }
 
     /// Which bill of its month that of `on` is.
@@ -382,6 +402,7 @@ pub(super) struct Listed {
     /// Every bill as the API shows it after the last turn.
     page: Value,
     lines: Vec<Line>,
+    corrected: Corrected,
     /// When the rent was paused and whether by the agent, as long as it is.
     paused: Option<(Timestamp, bool)>,
 }
@@ -398,6 +419,7 @@ impl Listed {
             states,
             page,
             lines: Vec::new(),
+            corrected: Corrected::default(),
             paused: None,
         }
     }
@@ -410,6 +432,14 @@ impl Listed {
             State::read(home, storage, &days_of(&monthly(NOVEMBER)), &page).await,
         ];
         (page, states)
+    }
+
+    /// Whether the rent's bill of `on` was paid until banks corrected its payments, so that it goes on
+    /// costing what was planned then.
+    pub(super) fn is_open_for_a_bank_alone(&self, on: Date) -> bool {
+        let [rent, _] = self.items;
+        let bill = self.states[0].bills.get(&on);
+        bill.is_some_and(|bill| self.corrected.was_paid((rent, on), bill, &self.states[0]))
     }
 
     /// The rent as the list of bills showed it after the last turn, paused or not.
@@ -432,7 +462,13 @@ impl Listed {
             self.lines.retain(|line| !is_settled(line));
         }
         for (item, was) in self.items.into_iter().zip(&was) {
-            self.goes_by(one, item, was, at);
+            // A refused turn wrote nothing, so it ends no line, not even one whose bill the calendar
+            // alone had brought back.
+            if is_done {
+                self.goes_by(one, item, was, at);
+                let is = &self.states[usize::from(item != self.items[0])];
+                self.corrected.follows(one, item, (was, is));
+            }
         }
         self.check(&page);
         self.check_pause(home, one, &page, at).await;
@@ -453,16 +489,24 @@ impl Listed {
         let is_a_members = !one.by_agent && !one.is_a_banks();
         let mut lines = std::mem::take(&mut self.lines);
         let is = self.is(item);
-        let mut back = Vec::new();
-        lines.retain(|line| {
+        let is_touched = !was.is_shown_as(is);
+        let (mut back, mut may_be_back) = (Vec::new(), Vec::new());
+        lines.retain_mut(|line| {
             if line.item != item {
                 return true;
             }
             let on = in_month(&is.days, line.on).get(line.place).copied();
             let now = on.and_then(|on| is.bills.get(&on));
-            if now.is_some_and(|now| now.comes_to.is_at_least(&line.before)) {
-                back.push(line.bill());
+            let is_back = now.is_some_and(|now| now.comes_to.is_at_least(&line.before));
+            if is_back {
+                let to = if is_touched {
+                    &mut back
+                } else {
+                    &mut may_be_back
+                };
+                to.push(line.bill());
             }
+            line.may_be_over = may_be_back.contains(&line.bill());
             let is_known = is_a_members && was.is_known(is, line, self.this_month);
             !is_known && !back.contains(&line.bill())
         });
@@ -482,6 +526,7 @@ impl Listed {
                 before: bill.comes_to.clone(),
                 after: now.map_or_else(|| bill.paid.clone(), |now| bill.comes_to_as(now)),
                 at,
+                may_be_over: false,
             };
             // Of a bill that came to nothing, there is nothing to take off in any currency.
             let is_less = line.before.minor > 0 && !line.after.is_at_least(&line.before);
@@ -493,18 +538,22 @@ impl Listed {
     }
 
     /// The list has each line once and nothing else, whatever the other lists say.
-    fn check(&self, page: &Value) {
+    fn check(&mut self, page: &Value) {
         let shown = all(&page["lowered_by_agents"]["shown"]).iter();
         let shown = shown.map(|one| {
             let (by, on) = (&one["lowered_by"], &one["due_on"]);
             let amounts = ["before", "after"].map(|of| format!("{:?}", Amount::of(&one[of])));
             json!([one["item"], on, amounts, by["agent"], by["at"]]).to_string()
         });
-        let lines = self.lines.iter().map(|line| {
+        let mut shown: Vec<String> = shown.collect();
+        let agent = self.agent;
+        let as_shown = |line: &Line| {
             let amounts = [&line.before, &line.after].map(|of| format!("{of:?}"));
-            json!([line.item, line.on, amounts, self.agent, line.at]).to_string()
-        });
-        let (mut shown, mut lines): (Vec<_>, Vec<_>) = (shown.collect(), lines.collect());
+            json!([line.item, line.on, amounts, agent, line.at]).to_string()
+        };
+        self.lines
+            .retain(|line| !line.may_be_over || shown.contains(&as_shown(line)));
+        let mut lines: Vec<String> = self.lines.iter().map(as_shown).collect();
         shown.sort();
         lines.sort();
         let missing = lines.iter().any(|line| !shown.contains(line));

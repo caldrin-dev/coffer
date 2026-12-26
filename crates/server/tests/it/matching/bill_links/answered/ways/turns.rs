@@ -94,14 +94,15 @@ impl Household {
         rent.world
             .settings(&json!({"timezone": "Pacific/Kiritimati"}))
             .await;
-        // The last is no bank's, so it can be deleted and merged.
-        let payments = [
-            rent.pay("2026-11-06", 500).await,
-            rent.pay("2026-11-07", 300).await,
-            rent.type_in("2026-11-16", 100).await,
-        ];
+        // The last is no bank's, so it can be deleted and merged. Nothing is typed in once a bank feeds
+        // the account.
+        let last = rent.type_in("2026-11-16", 100).await;
+        let bank = super::super::reached::bank(&rent).await;
+        let first = bank::lists_filed(&rent, &bank, bank::OF_THE_BEGINNING[0]).await;
+        let second = bank::lists_filed(&rent, &bank, bank::OF_THE_BEGINNING[1]).await;
+        let payments = [first, second, last];
         Self {
-            bank: super::super::reached::bank(&rent).await,
+            bank,
             rent,
             agent,
             days,
@@ -379,7 +380,14 @@ impl Household {
     /// How each bill stands that a member answered for, by its day.
     async fn given(&self, listed: &listed::Listed) -> BTreeMap<Date, Given> {
         let shown = listed.shown(self).await;
-        self.open_bills_cost_what_is_planned(&shown).await;
+        // One that only a bank's correction opened costs what was planned as it was paid.
+        let mut priced = shown.clone();
+        let bills = priced["bills"].as_array_mut().unwrap();
+        bills.retain(|bill| {
+            let on = bill["due_on"].as_str().unwrap().parse().unwrap();
+            !listed.is_open_for_a_bank_alone(on)
+        });
+        self.open_bills_cost_what_is_planned(&priced).await;
         let bills = shown["bills"].as_array().unwrap();
         // Whoever says that the rent is paid outside closes its bills as long as they say so (§7). An
         // answer that what was paid is all of it closes none that no payment pays.

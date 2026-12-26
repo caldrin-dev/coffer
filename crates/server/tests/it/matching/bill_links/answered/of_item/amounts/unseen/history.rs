@@ -240,6 +240,30 @@ async fn a_change_of_the_zone_lists_nothing() {
     }
 }
 
+/// By the move west alone the bill comes to 1,000 again. That is nobody's write, so the line stays, and
+/// one that is refused is none either. It ends with the next write that reaches the bill.
+#[tokio::test]
+async fn a_line_ends_with_a_write_and_not_with_one_that_is_refused() {
+    let rent = rent().await;
+    let east = json!({"timezone": "Pacific/Kiritimati"});
+    rent.world.settings(&east).await;
+    rent.alice_tells(answer(DECEMBER, "skipped")).await;
+    let paid = rent.pay("2026-11-16", 900).await;
+    let said = all_of_it(paid_by(NOVEMBER, paid), NOVEMBER);
+    assert_eq!(rent.agent_tells(said).await.0, 200);
+    rent.world.settings(&json!({"timezone": "UTC"})).await;
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 1_000, 1_000]));
+
+    let refused = rent.agent_tells(answer(DECEMBER, "still_owed")).await;
+    assert_eq!(refused.0, 409);
+    assert_eq!(rent.lowered().await, november(1_000, 900));
+
+    rent.agent_plans(1_100).await;
+    assert_eq!(rent.lowered().await, []);
+    rent.world.settings(&east).await;
+    assert_eq!(rent.lowered().await, [], "it ended for good");
+}
+
 /// One agent takes 300 off and another 300 more: each has a line of its own.
 #[tokio::test]
 async fn each_agent_has_what_it_took_off() {
