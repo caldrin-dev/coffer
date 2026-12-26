@@ -221,7 +221,10 @@ doesn't count for now still closes it (§7), and a bill whose date is gone keeps
 **A bank that corrects a payment never undoes what it paid.** It is the same payment, so coffer's link stays and is of the new amount, and a link
 that somebody made stays at the amount they gave, for at most the payment. A bill that was paid goes on costing what it was planned at then: only what the bank took off is left to pay.
 1,000 were planned and paid, and 1,200 is planned since. Corrected to 1,002, the bill is still paid. Corrected to 998, 2 are left. `bill_payments.bank_took_minor` holds what was taken off, and
-`corrected_source` the bank's record that was corrected: it goes with that record when a merge is undone. A bill that was never paid whole costs what is planned, as any open one.
+`corrected_source` the bank's record that was corrected: it goes with that record when a merge is undone. An unbinding, or a bank that takes one of its records back, parts no purchase: while the purchase keeps
+another record and its amount, what was taken off goes on with that record. A bill that was never paid whole costs what is planned, as any open one.
+Somebody can say since that what the payment paid is what its bill costs (`becomes_planned`, §6). Then nothing more is owed for what the bank took off: made 400 of 1,000, the bill costs 400 and is paid, and a later correction counts
+from the 400. Every other bill keeps its amount, and so does one of a month that is over. An agent has to say `paid_in_full` too.
 Only the sync knows a correction, since only it knows that a bank says something else of the same record, or of the one that takes its place. It notes that in `bills_to_match` right before it writes the amount,
 and the trigger of migration 0068 exempts that one change. Any other change of an amount has coffer's links judged again: a merge, an un-merge, an unbinding, a statement undone, or a transaction that shows
 another of its records. So a writer that says nothing never keeps a wrong link. Each link that follows is audited as `bill.link_corrected`.

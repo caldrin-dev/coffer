@@ -333,9 +333,10 @@ impl Kept {
             return;
         }
         let is_by_word = !now.shown["answer"].is_null()
-            || ["ended", "paid_outside"]
-                .iter()
-                .any(|word| !is.said[word].is_null());
+            || !is.said["ended"].is_null()
+            // Said from a later day on, it is no word on this bill.
+            || !is.said["paid_outside"].is_null()
+                && day(&is.said["paid_outside"]["from"]) <= bill.on;
         // Its payments never came to all of it: one of them closed it as it was approximate. Once
         // nothing is left of them for it, nothing closes it, as if the bank had taken them back.
         let is_nothing_left = pays.values().sum::<i64>() == 0;
