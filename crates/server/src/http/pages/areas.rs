@@ -60,14 +60,15 @@ const fn label(area: WriteArea) -> &'static str {
         WriteArea::Balances => "Record balances",
         WriteArea::Sync => "Ask for a sync",
         WriteArea::Buyers => "Say who bought",
-        WriteArea::Reports => "Leave reports",
+        WriteArea::Reports => "Leave reports and ask questions",
     }
 }
 
 const fn hint(area: WriteArea) -> &'static str {
     match area {
         WriteArea::Reports => {
-            "Leave the household a short report, shown to every member as this agent's words. It \
+            "Leave the household a short report, or ask it a question with a few set answers, \
+             shown to every member as this agent's words. An answer gives it no new right. This \
              changes nothing else, and needs the transactions of every account."
         }
         WriteArea::Review => {

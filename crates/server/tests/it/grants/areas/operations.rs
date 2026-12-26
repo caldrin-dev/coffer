@@ -11,6 +11,8 @@ pub(super) enum Needs {
     PersistsNothing,
     /// It takes no credential, so a token changes nothing about it.
     NoCredential,
+    /// A person does it, signed in or from the app: a token never, whatever it holds.
+    Person,
 }
 
 pub(super) struct Write {
@@ -49,6 +51,16 @@ pub(super) async fn writes(world: &World) -> Vec<Write> {
         Needs::NoCredential,
         "POST app-sessions",
         json!({"code": "x", "verifier": "x"}),
+    ));
+    let question = json!({"question": "One purchase?", "answers": ["Yes", "No"],
+                          "if_unanswered": "Nothing", "last_day": "2027-01-20"});
+    let question = created(world, &full, "agent-questions", question).await;
+    // Before the app's session ends, since a walk may answer from it.
+    rows.push(row(
+        "answerAgentQuestion",
+        Needs::Person,
+        &format!("PUT agent-questions/{question}/answer"),
+        json!({"place": 0}),
     ));
     rows.push(row(
         "endAppSession",
@@ -146,6 +158,13 @@ async fn area_writes(
             Area(WriteArea::Reports),
             "POST agent-reports",
             json!({"from": "2026-10-01", "to": "2026-10-07", "text": "A quiet week."}),
+        ),
+        row(
+            "createAgentQuestion",
+            Area(WriteArea::Reports),
+            "POST agent-questions",
+            json!({"question": "One purchase?", "answers": ["Yes", "No"],
+                   "if_unanswered": "Nothing", "last_day": "2027-01-20"}),
         ),
     ];
     rows.extend(buyer_writes(world, full, account, connection).await);

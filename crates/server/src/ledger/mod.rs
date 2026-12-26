@@ -6,7 +6,9 @@
 
 pub mod accounts;
 pub mod agent_activity;
+pub mod agent_questions;
 pub mod agent_reports;
+mod agent_words;
 mod balances;
 pub mod bill_answers;
 pub mod bill_names;
