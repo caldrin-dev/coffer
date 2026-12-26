@@ -69,6 +69,65 @@ fn changes() -> [Change; 5] {
     ]
 }
 
+/// Alice says that 50 of a payment of 500 are the rent's and the other 450 the storage's. An agent
+/// changes the days of the rent: her link goes along with its bill, and the storage keeps its own.
+#[tokio::test]
+async fn a_payment_that_a_member_shares_stays_shared_as_an_agent_moves_one_bill() {
+    for (was, on, becomes, goes_to) in [
+        (
+            monthly(NOVEMBER),
+            NOVEMBER,
+            monthly("2026-11-08"),
+            "2026-11-08",
+        ),
+        (monthly(NOVEMBER), DECEMBER, weekly(NOVEMBER), "2026-12-03"),
+        (weekly(NOVEMBER), "2026-12-03", monthly(NOVEMBER), DECEMBER),
+    ] {
+        let rent = rent().await;
+        rent.change(&json!({"schedule": was})).await;
+        let world = &rent.world;
+        let clothes = world.expense("Clothes").await;
+        let storage = outflow("Storage", 700, clothes, &monthly(NOVEMBER));
+        let storage = world.item(&storage).await;
+        let storage_on = if on == NOVEMBER { NOVEMBER } else { DECEMBER };
+        let paid = rent.pay("2026-11-06", 500).await;
+        let mut body = paid_by(on, paid);
+        body["paid_by"][0]["minor_units"] = json!(50);
+        rent.alice_says(body).await;
+        let of_storage = format!("/api/v1/bills?item={}", storage.as_str().unwrap());
+        let mut body = paid_by(storage_on, paid);
+        let page = read(&rent, &of_storage).await;
+        body["revision"] = page["plan_items"][0]["revision"].clone();
+        let ledger = world.server.app_state().ledger;
+        let body = input(&body);
+        let said = ledger.answer_bills(&world.alice, id(&storage), &body);
+        said.await.unwrap();
+
+        let sent = rent.agent_changes(&json!({"schedule": becomes})).await;
+
+        assert_eq!(sent.0, 200, "to {goes_to}");
+        let of_rent = format!("/api/v1/bills?item={}", rent.item.as_str().unwrap());
+        for (uri, on, pays, left) in [
+            (of_rent, goes_to, 50, 950),
+            (of_storage, storage_on, 450, 250),
+        ] {
+            let page = read(&rent, &uri).await;
+            let bills = page["items"].as_array().unwrap().iter();
+            let paid_ones = bills.filter(|bill| bill["payments"] != json!([]));
+            let shown = paid_ones.map(|bill| {
+                let link = &bill["payments"][0];
+                assert_eq!(bill["payments"].as_array().unwrap().len(), 1);
+                assert_eq!(link["transaction"], json!(paid), "to {goes_to}");
+                assert_eq!(link["basis"], "member", "to {goes_to}");
+                let [pays, left] = [&link["minor_units"], &bill["left"]["minor_units"]];
+                json!([bill["due_on"], pays, left])
+            });
+            let shown: Vec<Value> = shown.collect();
+            assert_eq!(shown, [json!([on, pays, left])], "to {goes_to}");
+        }
+    }
+}
+
 /// The days of Alice's answers, each with what it says.
 async fn hers(rent: &Rent) -> Vec<(String, &'static str)> {
     let answers = rent.stored().await.answers.into_iter();

@@ -104,7 +104,7 @@ pub(in crate::ledger) async fn change_in(
         let is_every = changes.schedule.is_some() || (is_one_off && since.is_some());
         let every = is_every.then_some(Date::ZERO);
         if let Some(from) = every.or(since.map(CalendarMonth::first_day)) {
-            tx.end_lowered_bills(id, from, now).await?;
+            tx.end_lowered_bills(id, from..=Date::MAX, now).await?;
         }
     }
     tx.update_planned_item(id, changes, now).await?;

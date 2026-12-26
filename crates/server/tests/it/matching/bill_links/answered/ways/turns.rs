@@ -52,6 +52,8 @@ const ALL_OF_IT: usize = 3;
 /// The kinds that pause the item and take it up again.
 const PAUSES: usize = 18;
 const RESUMES: usize = 19;
+/// The kinds that settle the month of a bill, as paid and as skipped.
+const SETTLES: [usize; 2] = [8, 9];
 /// The kind of turn that deletes the item.
 const DELETES: usize = 24;
 /// The kind that says at once that a payment may pay again and that it was all of the bill.
@@ -107,7 +109,7 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
     let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
     let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, 23, all, all];
     members.extend(of_item);
-    members.push(FILES);
+    members.extend([FILES, SHARES, SHARES]);
     members.extend(FILES_BACK..=LAST);
     let mut agents = vec![
         0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, FILES, 13, 14, 15, 16, 17, 18, 19,
@@ -384,6 +386,7 @@ impl Household {
             one.by.agent.is_none() && !is_over
         });
         Words {
+            storage: self.storage,
             of_item: of_item.map(|one| format!("{one:?}")).collect(),
             of_bills: members_words(self.rent.stored().await),
             settled: settled.filter(|one| one.agent.is_none()).collect(),
@@ -560,6 +563,8 @@ fn said_of_item(one: &Move, on: Date, payment: TransactionId) -> Value {
 
 /// All that members said themselves.
 struct Words {
+    /// The item whose days no turn changes.
+    storage: PlannedItemId,
     of_item: Vec<String>,
     of_bills: BillRecords,
     settled: Vec<SettlementRecord>,
@@ -575,15 +580,24 @@ impl Words {
         self
     }
 
-    /// Each, with the day of its bill as `went` says, if it has one.
+    /// Each, with its bill's item and day, which for a bill of the rent is as `went` says, if it has
+    /// one.
     fn on_days(&self, went: impl Fn(Date) -> Option<Date>) -> Vec<String> {
+        let bill = |of: BillId| {
+            let on = if of.item == self.storage {
+                Some(of.on)
+            } else {
+                went(of.on)
+            };
+            format!("{} {on:?}", of.item)
+        };
         let links = self.of_bills.payments.iter().map(|one| {
             let (paid, by) = (one.amount_minor, one.made_by);
-            format!("{} {:?} {paid} {by:?}", one.transaction, went(one.bill.on))
+            format!("{} {} {paid} {by:?}", one.transaction, bill(one.bill))
         });
         let answers = self.of_bills.answers.iter().map(|one| {
-            let (said, on) = (one.answer.said, went(one.answer.bill.on));
-            format!("{said:?} {on:?} {:?} {}", one.by, one.at)
+            let (said, of) = (one.answer.said, bill(one.answer.bill));
+            format!("{said:?} {of} {:?} {}", one.by, one.at)
         });
         let refusals = self.of_bills.refusals.iter().map(|one| format!("{one:?}"));
         let settled = self.settled.iter().map(|one| format!("{one:?}"));
@@ -618,7 +632,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         };
 
         if home.begins(one, by).await {
-            listed.after(&home, one).await;
+            listed.after(&home, one, true).await;
             home.rent.world.server.clock.advance(second);
         }
         let done = if one.is_a_banks() {
@@ -627,7 +641,6 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         } else {
             home.turn(one, by).await
         };
-
         let is_failure =
             |error: &LedgerError| matches!(error, LedgerError::Internal(_) | LedgerError::Store(_));
         assert!(!done.as_ref().is_err_and(is_failure), "a turn failed");
@@ -635,7 +648,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         if one.kind == DELETES && done.is_ok() {
             let is_nobodys = before.on_days(Some).is_empty();
             assert!(!one.by_agent || is_nobodys, "a member's word is gone");
-            listed.after(&home, one).await;
+            listed.after(&home, one, true).await;
             return;
         }
         // What was said of a bill goes along to its new day, whoever changes the schedule.
@@ -653,7 +666,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         }
         home.keeps_the_days_of(&settled, &had);
         let went = |on| went(on, &had, &home.days);
-        listed.after(&home, one).await;
+        listed.after(&home, one, done.is_ok()).await;
         // Only her own change leaves a bill she answered for without a day. Then none is as it was.
         let moved = given.into_iter();
         let moved = moved.filter_map(|(on, bill)| Some((went(on)?, bill)));
@@ -665,7 +678,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
             given.retain(|_, was| was.is_closed || was.said != BillSaid::StillOwed);
         }
         if !one.by_agent && !is_her_pause {
-            if matches!(one.kind, 8 | 9) && done.is_ok() {
+            if SETTLES.contains(&one.kind) && done.is_ok() {
                 let is_hers = home.is_whole_a_members(on.first_of_month()).await;
                 assert!(is_hers, "a month a member settled isn't whole theirs");
             }

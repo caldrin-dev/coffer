@@ -4,6 +4,7 @@
 //! stood before it ([`StoreTx::before`]).
 
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 
 use coffer_domain::bills::BillId;
 use coffer_domain::identity::Actor;
@@ -154,8 +155,9 @@ impl StoreTx {
         Ok(())
     }
 
-    /// Ends what is written of the bills of `item` from `from` on: a member changes at `at` what they
-    /// cost or their days, so what they come to is what that member said, and no agent's doing.
+    /// Ends what is written of the bills that `item` had on `days`, and says whether there was any: a
+    /// member changes at `at` what they cost or their days, or settles their month, so what they come
+    /// to is what that member said, and no agent's doing.
     ///
     /// # Errors
     ///
@@ -163,20 +165,21 @@ impl StoreTx {
     pub async fn end_lowered_bills(
         &mut self,
         item: PlannedItemId,
-        from: Date,
+        days: RangeInclusive<Date>,
         at: Timestamp,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
+    ) -> Result<bool, StoreError> {
+        let ended = sqlx::query(
             "UPDATE bills_lowered SET ended_at = ? \
-             WHERE item_id = ? AND due_on >= ? AND ended_at IS NULL",
+             WHERE item_id = ? AND due_on BETWEEN ? AND ? AND ended_at IS NULL",
         )
         .bind(at.as_millisecond())
         .bind(item.to_string())
-        .bind(from.to_string())
+        .bind(days.start().to_string())
+        .bind(days.end().to_string())
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        Ok(())
+        Ok(ended.rows_affected() > 0)
     }
 
     /// The entries written since `since` that nothing ended, the first first, each with its number.

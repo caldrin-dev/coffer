@@ -142,11 +142,7 @@ async fn an_agents_refusal_stays_listed_whatever_a_member_says_of_another_bill()
     let rent = rent().await;
     rent.confirm_name().await;
     let part = rent.pay("2026-11-06", 500).await;
-    let ledger = rent.world.server.app_state().ledger;
-    let (alice, month) = (&rent.world.alice, "2026-11".parse().unwrap());
-    let skipped = SettlementKind::Skipped;
-    let settled = ledger.settle_planned_item(alice, id(&rent.item), month, skipped);
-    settled.await.unwrap();
+    alice_skips(&rent, "2026-11").await;
     rent.agent_patches(json!({"active": false})).await;
     rent.a_second_goes_by();
     let refused = json!({"not_paid_by": [part]});
@@ -157,6 +153,36 @@ async fn an_agents_refusal_stays_listed_whatever_a_member_says_of_another_bill()
     rent.change(&plans(900, "next_month")).await;
 
     assert_eq!(rent.lowered().await, november(500, 0));
+
+    // That she skips November is, though she said it before.
+    rent.a_second_goes_by();
+    alice_skips(&rent, "2026-11").await;
+    assert_eq!(rent.lowered().await, []);
+}
+
+async fn alice_skips(rent: &Rent, month: &str) {
+    let ledger = rent.world.server.app_state().ledger;
+    let (alice, month) = (&rent.world.alice, month.parse().unwrap());
+    let skipped = SettlementKind::Skipped;
+    let settled = ledger.settle_planned_item(alice, id(&rent.item), month, skipped);
+    settled.await.unwrap();
+}
+
+/// The agent makes the weekly rent monthly, so three bills of November have no day any more. Alice
+/// skips a month: that is a word on every bill the rent had in it, and on none of another month.
+#[tokio::test]
+async fn a_month_that_a_member_settles_ends_the_lines_of_its_gone_bills() {
+    let rent = Rent::weekly().await;
+    let days = json!({"schedule": monthly(NOVEMBER)});
+    rent.agent_patches(days).await;
+    let gone = [SECOND, THIRD, "2026-11-26"].map(|on| (on.to_owned(), 1_000, 0));
+    for (month, left) in [("2026-12", &gone[..]), ("2026-11", &[])] {
+        rent.a_second_goes_by();
+        alice_skips(&rent, month).await;
+        let mut listed = rent.lowered().await;
+        listed.sort();
+        assert_eq!(listed, left, "{month}");
+    }
 }
 
 /// The agent plans 400 for the four bills of November and Alice says that the rent ended on the 26th:

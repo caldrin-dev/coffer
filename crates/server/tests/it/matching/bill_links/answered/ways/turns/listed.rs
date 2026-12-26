@@ -306,11 +306,17 @@ impl Listed {
         ]
     }
 
-    /// Checks the lists after a turn. No other write is of its second.
-    pub(super) async fn after(&mut self, home: &Household, one: &Move) {
+    /// Checks the lists after a turn, `is_done` unless it was refused. No other write is of its second.
+    pub(super) async fn after(&mut self, home: &Household, one: &Move, is_done: bool) {
         let at = home.rent.world.server.clock.now();
         let now = Self::read(home, self.items).await;
         let was = std::mem::replace(&mut self.states, now);
+        // A member who settles a month speaks of every bill the rent had in it, gone ones too.
+        if is_done && !one.by_agent && SETTLES.contains(&one.kind) {
+            let (rent, month) = (self.items[0], home.day(one).first_of_month());
+            let is_settled = |line: &Line| line.item == rent && line.bill().0 == month;
+            self.lines.retain(|line| !is_settled(line));
+        }
         for (item, was) in self.items.into_iter().zip(&was) {
             self.goes_by(one, item, was, at);
         }
