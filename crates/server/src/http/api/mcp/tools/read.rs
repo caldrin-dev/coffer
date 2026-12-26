@@ -119,7 +119,7 @@ pub(super) const ROWS: &[Row] = &[
         operation: "listBalances",
         needs: Needs::ReadOne(AccountLevel::Balances),
         lead: "An account's daily balances, newest first, at most one a day. `from` is included \
-               and `to` is not.",
+               and `to` is not. For more, send `next` as `after`.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
@@ -162,8 +162,8 @@ pub(super) const ROWS: &[Row] = &[
         needs: Needs::Read,
         lead: "Search transactions, newest first; every filter given must hold. `from` is \
                included and `to` is not: October is `from` 2026-10-01 `to` 2026-11-01, unlike in \
-               `get_spending`. A sync between two \
-               pages can move a transaction, so one can show twice or on none. Accounts whose \
+               `get_spending`. For more, send `next` as `after`; a sync between two pages can \
+               move a transaction, so one can show twice or on none. Accounts whose \
                transactions this token can't read are left out without a word, so an empty page \
                means nothing it can read. The answer is short: `left_out` says what is missing, \
                and `view` `full` gives all of it, with `amount_raw`, which never says which way \
@@ -187,8 +187,8 @@ pub(super) const ROWS: &[Row] = &[
         lead: "The transactions nobody has reviewed, newest first: `list_transactions` with the \
                same filters and short answer, held to unreviewed ones. File \
                them with `review_transactions`, and leave what you aren't sure of for a member. \
-               End a pass by reading the first page again, since a sync can move a transaction \
-               between pages.\n\n\
+               For more, send `next` as `after`, and end a pass by reading the first page again, \
+               since a sync can move a transaction between pages.\n\n\
                Before you file one, check `categorized_by`, with `view` `full` or in \
                `get_transaction`: empty `splits` may be a category a person cleared, and a \
                category there a person's choice or a rule's guess. Ask before you change what a \
@@ -563,18 +563,18 @@ pub(super) const ROWS: &[Row] = &[
                Use it before you look for a reason in transactions. For October send `from` \
                2026-09-30 and `to` 2026-10-31; for the last month, today's date a month ago, not \
                the day before it.\n\n\
-               `saved` is income less spending as filed, `paid_down` how much less loans owe, \
-               `earned` what investments made or lost at least, an estimate, `exchange_rates` \
-               what rates alone did, and `added_or_closed` accounts new to coffer or closed, which \
-               nobody earned or lost: `list_accounts` says which, and a card that is new and owes \
-               money makes it negative.\n\n\
+               `saved` is income less spending as filed, less linked loan payments; `paid_down` how \
+               much less loans owe; `earned` what investments made or lost at least, an estimate; \
+               `exchange_rates` the effect of rates and of rounding. `added_or_closed` is accounts \
+               new to these days, a debt as a minus, less those closed, and nobody earned or lost \
+               it: `get_net_worth` has each one's `first_on` and `closed_on`.\n\n\
                Say what coffer doesn't know, never guess it: `not_explained`, which `unexplained` \
-               lists by account and `reason`; `paid_in_unlinked`, paid into investments with \
-               nothing saying from where; and `not_split` in `investments`, which may be no \
-               gain.\n\n\
+               lists by account and `reason`; `paid_in_unlinked`, put into investments less taken \
+               out with no link saying where from or to; and `not_split` in `investments`, which \
+               may be no gain.\n\n\
                Never report a `provisional` `status` without its `cautions` and what is \
-               `unexplained`. When `change` is `null`, `blockers` or a day's `cautions` say why. \
-               Go by each one's `kind`. If `whoami` says `access.all` is `null`, this covers only \
+               `unexplained`. When `change` is `null`, `blockers` or `cautions`, its own or a \
+               day's, say why. Go by each one's `kind`. If `whoami` says `access.all` is `null`, this covers only \
                the accounts the token sees: don't call it the household's.",
         input: as_operation,
         call: |mut call| {
@@ -642,7 +642,8 @@ pub(super) const ROWS: &[Row] = &[
         title: "A connection's sync runs",
         operation: "listSyncRuns",
         needs: Needs::ReadEvery(AccountLevel::Transactions),
-        lead: "What each sync of one connection did, newest first, and who asked for it.",
+        lead: "What each sync of one connection did, newest first, and who asked for it. For \
+               more, send `next` as `after`.",
         input: as_operation,
         call: |mut call| {
             Box::pin(async move {
