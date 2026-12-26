@@ -145,7 +145,7 @@ impl Store {
                 .await?;
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
-            let mut items = Vec::with_capacity(rows.len());
+            let mut items = Vec::new();
             let mut last = None;
             for row in &rows {
                 let id = text(row, "id")?;
