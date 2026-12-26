@@ -478,6 +478,13 @@ impl Listed {
             let is_settled = |line: &Line| line.item == rent && line.bill().0 == month;
             self.lines.retain(|line| !is_settled(line));
         }
+        // Whoever says what a bill costs says it of that one, unless its month is over.
+        let on = home.day(one);
+        let today = at.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+        if is_done && one.kind == COSTS_NOW && on.first_of_month() >= today.first_of_month() {
+            let item = self.items[0];
+            self.corrected.costs_what_is_paid(BillId { item, on });
+        }
         for (item, was) in self.items.into_iter().zip(&was) {
             // A refused turn wrote nothing, so it ends no line, not even one whose bill the calendar
             // alone had brought back.

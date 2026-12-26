@@ -97,6 +97,11 @@ impl Move {
             23 => costs(1, "USD", "this_month"),
             COSTS_EUROS => costs(euros, "EUR", "this_month"),
             COSTS_DOLLARS => costs(1_000, "USD", "this_month"),
+            // All payments of the beginning come to 900, a little over a quarter of 3,400 and under one
+            // of 5,000.
+            COSTS_ABOUT_WHAT_IS_PAID if self.on == ABOUT_A_QUARTER => {
+                costs([3_400, 3_400, 5_000][self.payment], "USD", "this_month")
+            }
             // The bank's payments of the beginning come to 800: that is paid whole, and 900 isn't.
             COSTS_ABOUT_WHAT_IS_PAID => costs([800, 900, 900][self.payment], "USD", "this_month"),
             _ => unreachable!("no change of plan"),
@@ -172,10 +177,55 @@ pub(super) fn turns() -> impl Strategy<Value = Vec<Move>> {
         1 => there_and_back(),
         1 => ended_beside_other_days(),
     ];
-    // Later turns seldom leave the rent as `corrected_and_planned` needs it, so half begin with that.
-    let first = prop_oneof![Just(Vec::new()), corrected_and_planned()];
+    // Later turns seldom leave the rent as these need it, so most begin with one of them.
+    let first = prop_oneof![
+        2 => Just(Vec::new()),
+        2 => corrected_and_planned(),
+        1 => corrected_and_said(),
+        1 => marked_and_corrected(),
+    ];
     let turns = (first, proptest::collection::vec(some, 2..16));
     turns.prop_map(|(first, turns)| [first, turns.concat()].concat())
+}
+
+/// The day of the turn that plans the rent at about four times what is paid of it.
+const ABOUT_A_QUARTER: usize = 4;
+
+/// The same as `corrected_and_planned`, and then a member says that what one of the payments paid is
+/// what the rent costs.
+fn corrected_and_said() -> impl Strategy<Value = Vec<Move>> {
+    (corrected_and_planned(), 0..2_usize).prop_map(|(mut turns, payment)| {
+        turns.push(Move {
+            kind: COSTS_NOW,
+            payment,
+            on: 0,
+            by_agent: false,
+        });
+        turns
+    })
+}
+
+/// A little over a quarter of the rent is paid, and that closes it once it is marked approximate. Next
+/// to nothing is planned then, or so much that the same was under a quarter of that too. The bank
+/// makes a payment 100 less, which leaves under a quarter of what the bill cost.
+fn marked_and_corrected() -> impl Strategy<Value = Vec<Move>> {
+    let plans = prop_oneof![Just((23, 0)), Just((COSTS_ABOUT_WHAT_IS_PAID, 2))];
+    let by_agents = (any::<bool>(), any::<bool>(), any::<bool>());
+    (0..2_usize, plans, by_agents).prop_map(|(payment, (plans, amount), by_agents)| {
+        let turns = [
+            (COSTS_ABOUT_WHAT_IS_PAID, 0, ABOUT_A_QUARTER, by_agents.0),
+            (MARKS, 0, 0, by_agents.1),
+            (plans, amount, ABOUT_A_QUARTER, by_agents.2),
+            (bank::CORRECTS, payment, 3, false),
+        ];
+        let turns = turns.map(|(kind, payment, on, by_agent)| Move {
+            kind,
+            payment,
+            on,
+            by_agent,
+        });
+        turns.into()
+    })
 }
 
 /// Turns that seldom meet by chance: an agent shares a payment, a member says the same of the

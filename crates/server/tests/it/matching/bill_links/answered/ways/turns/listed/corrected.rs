@@ -158,6 +158,14 @@ impl Corrected {
         })
     }
 
+    /// Somebody said that what a payment paid of `bill` is what it costs: what banks took off it before
+    /// is owed no more, and if it is open it costs what is planned from now on.
+    pub(super) fn costs_what_is_paid(&mut self, bill: BillId) {
+        if let Some(kept) = self.0.get_mut(&bill) {
+            kept.off.clear();
+        }
+    }
+
     /// Takes in a turn, and holds what it left of the bills of `item` against what it had to.
     pub(super) fn follows(
         &mut self,
