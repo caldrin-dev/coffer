@@ -163,6 +163,45 @@ impl Payments {
         others.map(|(id, _)| *id).collect()
     }
 
+    /// The payments whose links, coffer's own, had no room on `bill`, which costs `minor`, beside what
+    /// somebody said in the turn that another payment paid of it: the smaller ones give way first (§6).
+    pub(super) fn gave_way(&self, now: &Self, bill: BillId, minor: i64) -> BTreeSet<TransactionId> {
+        let (paid, pays) = (self.paid_of(bill), now.paid_of(bill));
+        // To say what a link says already takes no room.
+        let is_said_already = |new: &BillPaymentRecord| {
+            let mut had = self.of(bill);
+            had.any(|link| {
+                link.transaction == new.transaction
+                    && link.amount_minor == new.amount_minor
+                    && (!is_coffers(link) || paid.get(&link.transaction) == Some(&new.amount_minor))
+            })
+        };
+        let by_hand: Vec<_> = now.of(bill).filter(|link| !is_coffers(link)).collect();
+        if by_hand.iter().all(|link| is_said_already(link)) {
+            return BTreeSet::new();
+        }
+        let of_hand = by_hand
+            .iter()
+            .filter_map(|link| pays.get(&link.transaction));
+        let mut room = minor - of_hand.sum::<i64>();
+        let is_by_hand = |id: TransactionId| by_hand.iter().any(|link| link.transaction == id);
+        let coffers = self.of(bill).filter(|link| is_coffers(link));
+        let coffers = coffers.map(|link| link.transaction);
+        let mut coffers: Vec<_> = coffers
+            .filter(|id| !is_by_hand(*id))
+            .filter_map(|id| Some((Reverse(*paid.get(&id)?), id)))
+            .collect();
+        coffers.sort_unstable();
+        let gone = coffers.into_iter().filter(|(Reverse(pays), _)| {
+            let fits = *pays <= room;
+            if fits {
+                room -= pays;
+            }
+            !fits
+        });
+        gone.map(|(_, id)| id).collect()
+    }
+
     pub(super) fn gone(&self, now: &Self) -> BTreeSet<TransactionId> {
         let gone = self.all.keys().filter(|id| !now.all.contains_key(id));
         gone.copied().collect()

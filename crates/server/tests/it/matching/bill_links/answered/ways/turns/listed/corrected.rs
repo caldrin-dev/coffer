@@ -207,6 +207,12 @@ impl Corrected {
                 // word had closed it too.
                 let mut stay = pays.clone();
                 stay.retain(|id, _| paid.contains_key(id));
+                let before = was.bills.get(&bill.on);
+                let is_exact = before.is_some_and(|before| before.shown["approximate"] == false);
+                if is_exact && bill == now && !one.is_a_banks() && one.kind != MERGES {
+                    let gave_way = kept.opened_by_a_word(bill, (had, has));
+                    stay.retain(|id, _| !gave_way.contains(id));
+                }
                 let held = kept.stands(&stay);
                 if stood != Paid::Not && held == Paid::Not {
                     kept.off.values_mut().for_each(|off| off.least = 0);
@@ -225,6 +231,24 @@ impl Corrected {
 }
 
 impl Kept {
+    /// The payments whose links gave way to somebody's word that another payment paid `bill`, if what
+    /// then pays it is less than all of it (§6). It is open until they are matched again, so it costs
+    /// what is planned now, though the same links may pay it after. cof-1bz.41 is to keep it paid, and
+    /// then this goes.
+    fn opened_by_a_word(
+        &self,
+        bill: BillId,
+        (had, has): (&Payments, &Payments),
+    ) -> BTreeSet<TransactionId> {
+        let gave_way = had.gave_way(has, bill, self.costs.minor);
+        let mut rest = has.paid_of(bill);
+        rest.retain(|id, _| !gave_way.contains(id));
+        if self.stands(&rest) == Paid::Whole {
+            return BTreeSet::new();
+        }
+        gave_way
+    }
+
     /// A bill that was paid before a turn and after it costs what it did, whatever the turn was.
     fn is_shown(&mut self, bill: &Bill, (stood, stands): (Paid, Paid)) {
         let shown = costs(bill);
