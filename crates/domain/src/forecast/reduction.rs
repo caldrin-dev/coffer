@@ -300,6 +300,7 @@ pub(super) fn reduce_with(
             currency,
             occurrences,
             amount: money(amount, currency)?,
+            items: Vec::new(),
         });
     }
     spending_sensitive_currencies.extend(month_budgets.iter().map(|one| one.key.1));
@@ -506,6 +507,7 @@ fn record(
         amount,
         paid_by: paid_by(bill)?,
         before_history,
+        bill: None,
     });
     if before_history {
         let (occurrences, total) = outcome.missing_history.entry(currency).or_default();

@@ -7,7 +7,9 @@ use serde::Serialize;
 
 use super::pace::Pace;
 use super::period::BucketPeriod;
-use crate::forecast::{Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, MonthsRecord};
+use crate::forecast::{
+    Blocker, Caution, ForecastInput, ForecastStatus, FreeMoney, KeptForBills, MonthsRecord,
+};
 use crate::ids::{AccountId, CategoryId, CoverId, PlannedItemId, TransactionId};
 use crate::money::{Currency, Money};
 use crate::plan::{CalendarMonth, PlanTier};
@@ -61,6 +63,14 @@ pub struct Buckets {
     /// for what is dated up to the day after it closed.
     pub blockers: Vec<Blocker>,
     pub cautions: Vec<Caution>,
+    /// What is still kept for open bills of earlier months. It is in none of `buckets` and
+    /// `totals`. Not sent yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<KeptForBills>,
+    /// What is kept for bills already paid, by payments that their account's balance doesn't show
+    /// yet. It is in none of `buckets` and `totals`. Not sent yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub awaiting_balance: Vec<KeptForBills>,
 }
 
 /// What a bucket is.

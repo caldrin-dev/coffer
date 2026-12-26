@@ -673,8 +673,13 @@ pub(super) fn caution_sentence(caution: &Caution, as_of: Date, names: &Names<'_>
             from, to, missing, ..
         } => cover_short_sentence(names, *from, *to, *missing),
         Caution::CoverNotNeeded { to, unused, .. } => cover_unused_sentence(names, *to, *unused),
+        Caution::BillUnpaid { .. }
+        | Caution::BillMatchingFailed { .. }
+        | Caution::BillClosedByAgent { .. } => matched_bills::sentence(caution, names),
     }
 }
+
+mod matched_bills;
 
 /// A cover of a bill, or of a budget longer than a month, no longer over by all it was given.
 fn cover_unused_sentence(names: &Names<'_>, target: PlannedItemId, unused: Money) -> String {

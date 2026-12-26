@@ -181,6 +181,7 @@ impl<'a> Old<'a> {
                         minor_units: item.amount.minor_units * i64::try_from(count).unwrap(),
                         ..item.amount
                     },
+                    dates: Vec::new(),
                 });
             }
         }
@@ -246,6 +247,7 @@ fn pays_as_before(
             amount: item.amount,
             paid_by,
             before_history,
+            bill: None,
         })
     });
     prop_assert_eq!(&adjustment.payments, &listed.collect::<Vec<_>>());

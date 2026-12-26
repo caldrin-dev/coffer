@@ -24,8 +24,13 @@ use crate::plan::{
 };
 use crate::transfer_rate::CrossCurrencyLink;
 
+mod bills;
 mod doubts;
 
+pub use bills::{
+    ItemBeforeHistory, KeptForBills, OccurrenceBill, OccurrencePaidWith, UnpaidBillCandidates,
+    UnpaidBills,
+};
 pub use doubts::{Blocker, Caution};
 
 /// Everything one forecast reads, gathered by the caller at one moment.
@@ -487,11 +492,15 @@ pub struct ItemLine {
     /// by date, and the deposit in `paid_by`. The money is in the cash available, so they count
     /// nowhere else. Empty for anything else.
     pub payments: Vec<OccurrencePayment>,
+    /// How much of `unpaid` is for bills already paid, by payments that their account's balance
+    /// doesn't show yet. Not sent yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awaiting_balance: Option<Money>,
 }
 
 /// One occurrence of a bill and the transaction that paid it, or of planned income and the deposit
 /// it arrived as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct OccurrencePayment {
     pub on: Date,
@@ -503,6 +512,9 @@ pub struct OccurrencePayment {
     /// Dated last month, before the household's first transaction, so there is no evidence either
     /// way: it takes no payment and isn't treated as unpaid.
     pub before_history: bool,
+    /// What became of it, for a bill or a one-off: income has none. Not sent yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bill: Option<OccurrenceBill>,
 }
 
 /// The transaction matched to an occurrence. If it is wrong, settling the occurrence's month
@@ -540,6 +552,9 @@ pub struct SettledLine {
     /// The whole amount of `occurrences`. A bill spending had already covered wasn't in
     /// the number, so the number may differ by less than this.
     pub amount: Money,
+    /// The days of `occurrences`. Not sent yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dates: Vec<Date>,
 }
 
 /// A budget that spending reduced where a bill settled as paid shares its category, and nothing

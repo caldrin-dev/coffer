@@ -92,6 +92,41 @@ pub enum Caution {
         currency: Currency,
         occurrences: u32,
         amount: Money,
+        /// Each item these bills are of. Not sent yet.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        items: Vec<super::ItemBeforeHistory>,
+    },
+    /// An item has open bills, the first of them at least 5 days old: neither payments nor anybody's
+    /// word closed them. One for each item, whatever month they are of. Link the payment or say what
+    /// became of them with `answerBills`. Not sent yet: a later version sends it in place of
+    /// `bill_not_seen`, `bill_unpaid_last_month`, `last_month_loose_ends` and
+    /// `bill_payment_unclear`.
+    BillUnpaid {
+        item: LineSource,
+        /// How many of its dates are open.
+        dates: u32,
+        first_on: Date,
+        /// One for each currency those dates are in.
+        amounts: Vec<super::UnpaidBills>,
+        may_be_paid_by: super::UnpaidBillCandidates,
+    },
+    /// Coffer couldn't match an item's payments with its bills, or hasn't yet. Its open bills all
+    /// count as needed, however old, so the number shows less to invest than there may be. It tries
+    /// again by itself. Not sent yet.
+    BillMatchingFailed {
+        item: LineSource,
+        /// Null when nobody can say since when, or when the first matching is still to come.
+        #[cfg_attr(feature = "openapi", schema(required))]
+        since: Option<Date>,
+    },
+    /// An agent's word closed this bill in the last 30 days beyond what was paid: `amount` of it was
+    /// seen paid by no payment, and no longer counts as needed. `undoBillAnswer` takes the word back.
+    /// Not sent yet.
+    BillClosedByAgent {
+        item: LineSource,
+        on: Date,
+        said: crate::bills::BillSaid,
+        amount: Money,
     },
     /// A refund in a category where a bill is paid, too small or large to count against a charge
     /// there, so the bill stays paid. If it was part of that payment, the surplus reads high by up
