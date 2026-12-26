@@ -10,7 +10,9 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa::openapi::schema::Object;
 
-use crate::http::api::transactions::compact::{AnswerView, Viewed, always_compact, view_schema};
+use crate::http::api::transactions::compact::{
+    AnswerView, InFull, Viewed, always_compact, view_schema,
+};
 use crate::ledger::bills::{
     AutopayWords, BillAnswerView, BillCandidates, BillPage, BillPaidBy, BillStatus, BillView,
     BilledItemView, ClosedByAgents, HowPaid, IdleLinks, ItemEnded, ItemPaidOutside, ItemsByAgents,
@@ -273,7 +275,7 @@ pub(super) type ViewedBills = Viewed<BillPage, CompactBillPage>;
 /// `page` in `view`.
 pub(super) fn viewed(page: BillPage, view: AnswerView) -> ViewedBills {
     if view == AnswerView::Full {
-        return Viewed::Full(page);
+        return Viewed::Full(InFull::of(page));
     }
     let BillPage {
         items,

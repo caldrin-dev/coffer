@@ -14,6 +14,7 @@ mod categories;
 mod changes;
 pub(crate) mod connections;
 mod covers;
+mod currencies;
 mod explain;
 pub mod extract;
 mod forecast;
@@ -94,6 +95,7 @@ fn routes() -> ApiRouter {
         .op_untagged(Read, routes!(app_sessions::get))
         .op(Open, routes!(app_sessions::end))
         .op_untagged(Read, routes!(me::me))
+        .op(Read, routes!(currencies::list))
         .op(Read, routes!(household::get))
         .op(Write, routes!(household::update))
         .op(Write, routes!(household::set_emergency_fund))

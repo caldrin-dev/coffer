@@ -272,6 +272,13 @@ other operation for an agent needs at least `read`:
 `kind` of caution, say). A client must accept a value or a kind it doesn't know, and treat it as
 "other", rather than fail on the answer.
 
+In a request, `null` in an optional field that takes it is the same as leaving the field out, but for the fields an
+operation names in `x-null-clears` in `openapi.json`: there it empties the field, takes back what was said or returns to
+a default. `updateAccount` has none, so `"beneficiary": null` changes nothing, and `""` removes a beneficiary.
+
+`GET /api/v1/currencies` (`listCurrencies`) lists every currency coffer takes with its `decimals`: 2 for USD, 0 for JPY, 3
+for KWD. It changes only with coffer's version, so read it once. No tool does this.
+
 `GET /api/v1/changes` answers one opaque `state` that moves with every write, so a program can ask it, read
 what it needs, and read again only once the `state` differs. Ask it before reading, not after. One answer follows the clock
 rather than the `state`: `GET /api/v1/connections` (`listConnections`), whose `next_sync_at` can move with nothing
