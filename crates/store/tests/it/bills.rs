@@ -28,6 +28,7 @@ mod of_item;
 mod reached;
 mod touched;
 mod upgrade;
+mod ways;
 mod whole;
 
 const DUE: Date = date(2027, 3, 15);

@@ -11,6 +11,32 @@ fn more_than(member: Statements, agent: Statements) -> (i128, i128) {
     (more(agent.ran, member.ran), more(agent.rows, member.rows))
 }
 
+/// Whoever says how a bill is paid says nothing of what is owed: an agent's word leaves no line, and
+/// a member's ends none.
+#[tokio::test]
+async fn how_a_bill_is_paid_lowers_nothing_and_ends_no_line() {
+    let rent = rent().await;
+    let words = |autopay: bool, paid_from: &str| {
+        let paid_from = json!({ "other": paid_from });
+        json!({"how_paid": {"autopay": autopay, "paid_from": paid_from, "from": "2026-11-01"}})
+    };
+    let open = json!(["open", 1_000, 1_000]);
+    assert_eq!(rent.stands(NOVEMBER).await, open);
+
+    assert_eq!(rent.agent_tells(words(true, "Blue card")).await.0, 200);
+
+    assert_eq!(rent.stands(NOVEMBER).await, open);
+    assert_eq!(rent.lowered().await, []);
+
+    rent.agent_plans(400).await;
+    assert_eq!(rent.lowered().await, november(1_000, 400));
+    rent.a_second_goes_by();
+    assert_eq!(rent.agent_tells(words(false, "Red card")).await.0, 200);
+    assert_eq!(rent.lowered().await, november(1_000, 400), "one line");
+    rent.alice_tells(words(true, "Green card")).await;
+    assert_eq!(rent.lowered().await, november(1_000, 400), "it stays");
+}
+
 impl Rent {
     async fn has_more_items(&self, count: usize) {
         for at in 0..count {

@@ -10,6 +10,7 @@
 //! if one isn't so, nothing is written.
 
 mod answers;
+mod how_paid;
 mod links;
 mod of_item;
 mod outcome;
@@ -25,17 +26,21 @@ use coffer_domain::identity::Actor;
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::plan::CalendarMonth;
 use coffer_store::{BillRecords, StoreTx};
+use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
 use super::bill_names::month_of;
+use super::bills::ways::Ways;
 use super::bills::{ItemBillsView, item_as_shown};
 use super::transactions::Patch;
 use super::{Ledger, LedgerError, audit};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
+use how_paid::WayWritten;
+pub use how_paid::{HowPaidInput, PaidFromInput};
 use of_item::OfItem;
 use outcome::closes_none_for_less;
 use writer::Writer;
@@ -130,6 +135,31 @@ pub struct BillAnswersInput {
     #[serde(default)]
     #[schema(value_type = Option<String>, format = Date)]
     pub paid_outside_from: Patch<Date>,
+    /// How the item's bills are paid from a day on: whether they are on autopay, and what pays them.
+    /// It closes, holds and matches nothing.
+    pub how_paid: Option<HowPaidInput>,
+}
+
+/// Writes what is `asked` of how `item`'s bills are paid, and leaves in `ways` the words there are
+/// then.
+async fn say_how_paid(
+    tx: &mut StoreTx,
+    asked: Option<&HowPaidInput>,
+    (item, stored): (PlannedItemId, &StoredBills),
+    ways: &mut Ways,
+    speaker: Speaker,
+    when: (Timestamp, CalendarMonth),
+) -> Result<Vec<WayWritten>, LedgerError> {
+    let Some(asked) = asked else {
+        return Ok(Vec::new());
+    };
+    let of = stored.items().find(|bills| bills.item.id == item);
+    let of = &of.ok_or(conflict(UNREADABLE))?.item;
+    let written = how_paid::write(tx, asked, (of, ways), speaker, when).await?;
+    if !written.is_empty() {
+        ways.read_again(tx, item).await?;
+    }
+    Ok(written)
 }
 
 /// Checks what nothing stored decides.
@@ -139,7 +169,9 @@ fn check(asked: &BillAnswersInput, is_agent: bool) -> Result<(), LedgerError> {
     let said = said + asked.may_pay_again.len() + asked.answers.len();
     let of_item = [&asked.ended_on, &asked.paid_outside_from];
     let of_item = of_item.iter().filter(|one| ***one != Patch::Absent);
-    if !(1..=MOST).contains(&(said + of_item.count())) {
+    let how_paid = asked.how_paid.as_ref().map(HowPaidInput::said);
+    let how_paid = how_paid.transpose()?.map_or(0, |said| said.len());
+    if !(1..=MOST).contains(&(said + of_item.count() + how_paid)) {
         return invalid(HOW_MANY);
     }
     if is_agent && asked.revision.is_none() {
@@ -235,13 +267,16 @@ impl Ledger {
         let linked = asked.paid_by.iter().map(|one| one.due_on);
         let answered = asked.answers.iter().map(|one| one.due_on);
         let named: BTreeSet<Date> = linked.chain(answered).collect();
-        let shown = item_as_shown(&stored, item, &named, None)?;
+        let mut ways = Ways::read(&mut tx).await?;
+        let shown = item_as_shown((&stored, &ways), item, &named, None)?;
         let sent = asked.revision.as_ref();
         if sent.is_some_and(|sent| *sent != shown.plan_item.revision) {
             return Err(conflict(CHANGED));
         }
 
         let speaker = Speaker::of(actor);
+        let (how, of) = (asked.how_paid.as_ref(), (item, &stored));
+        let how = say_how_paid(&mut tx, how, of, &mut ways, speaker, (now, month)).await?;
         let found = (&stored, records);
         let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
         writer.write_payments(asked, &stored, today).await?;
@@ -249,8 +284,8 @@ impl Ledger {
         let mut before = None;
         // Which payments may be a bill's own rests on every bill, so they are worked out again. For
         // any other answer the writer goes by the bill as this request found it.
-        let mut said = new.iter().map(|one| one.said);
-        if said.any(|said| said == BillSaid::PaidAnotherWay) && !writer.written.is_empty() {
+        let mut said = new.iter();
+        if said.any(|one| writer.rests_on_payments(one)) && !writer.written.is_empty() {
             let (first, now) = stored.again(writer.tx, month).await?;
             before = Some(first);
             stored = now;
@@ -294,16 +329,19 @@ impl Ledger {
             stored = now;
             outcome.check(&stored.bills)?;
         }
-        let Some(before) = before else {
-            return Ok(shown);
-        };
-        closes_none_for_less(speaker, item, &before, &stored.bills)?;
+        // How the item is paid has nothing matched again, and is written all the same.
+        written.ways = how;
+        match &before {
+            Some(before) => closes_none_for_less(speaker, item, before, &stored.bills)?,
+            None if written.is_empty() => return Ok(shown),
+            None => {}
+        }
         // An amount alone is in the entry of the item's own change.
         if !written.is_empty() {
             let (action, changes) = ("bills.answer", written.changes());
             audit(&mut tx, now, actor, action, "planned_item", item, changes).await?;
         }
-        let shown = item_as_shown(&stored, item, &named, Some(&before))?;
+        let shown = item_as_shown((&stored, &ways), item, &named, before.as_ref())?;
         tx.commit().await?;
         Ok(shown)
     }
@@ -336,8 +374,9 @@ impl Ledger {
         let mut writer = Writer::new(&mut tx, item, speaker, now, found).await?;
         writer.take_back(on).await?;
         let written = writer.written;
+        let ways = Ways::read(&mut tx).await?;
         if written.is_empty() {
-            return item_as_shown(&stored, item, &named, None);
+            return item_as_shown((&stored, &ways), item, &named, None);
         }
         let action = "bills.take_back";
         let changes = written.changes();
@@ -345,7 +384,7 @@ impl Ledger {
         tx.match_bills().await?;
         let (before, stored) = stored.again(&mut tx, month).await?;
         closes_none_for_less(speaker, item, &before, &stored.bills)?;
-        let shown = item_as_shown(&stored, item, &named, Some(&before))?;
+        let shown = item_as_shown((&stored, &ways), item, &named, Some(&before))?;
         tx.commit().await?;
         Ok(shown)
     }

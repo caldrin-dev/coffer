@@ -11,7 +11,7 @@ mod agents;
 
 use std::time::{Duration, Instant};
 
-use coffer_domain::bills::{BillName, BillSaid};
+use coffer_domain::bills::{BillName, BillSaid, BillWay, PaidFrom, PaidFromLabel};
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::{
@@ -23,7 +23,9 @@ use coffer_server::ledger::bill_answers::{BillAnswerInput, BillAnswersInput};
 use coffer_server::ledger::bills::BillFilter;
 use coffer_server::ledger::plan_items::PlannedItemPatch;
 use coffer_server::ledger::transactions::TransactionPatch;
-use coffer_store::{BillNameRecord, BillNameState, NewPlannedItem, NewTransaction, SaidBy};
+use coffer_store::{
+    BillNameRecord, BillNameState, BillWayRecord, NewPlannedItem, NewTransaction, SaidBy,
+};
 use jiff::ToSpan as _;
 use jiff::civil::{Date, date};
 
@@ -168,22 +170,58 @@ async fn one_edit_after_five_years_of_100_bills() {
     println!("a planned amount: {:.1?}", median(plans));
 }
 
-/// The first page of 100 bills after five years and 20,000 purchases that nobody filed: with each
-/// bill paid, with 10 of them never paid, and with none paid, when each of 6,000 dates may have been
-/// paid by any purchase since. And free money beside it, which today's rules answer.
+/// Has an agent say of each of `items` that it is on autopay and that `account` pays it, for last
+/// month, for this one and, a card that isn't in coffer, for the next: six words, two of which wait.
+async fn say_how_paid(world: &World, items: &[PlannedItemId], account: AccountId) {
+    let agent = super::bill_links::agent_of(&world.server, &world.alice).await;
+    let card = PaidFromLabel::parse("Green card, 4417").unwrap();
+    let mut tx = world.server.store.begin().await.unwrap();
+    for item in items {
+        for (month, is_on, paid_from) in [
+            (9, false, PaidFrom::Other(card.clone())),
+            (10, true, PaidFrom::Account(account)),
+            (11, true, PaidFrom::Other(card.clone())),
+        ] {
+            for way in [
+                BillWay::Autopay(Some(is_on)),
+                BillWay::PaidFrom(Some(paid_from)),
+            ] {
+                let said = BillWayRecord {
+                    item: *item,
+                    way,
+                    from: Some(date(2026, month, 1)),
+                    by: SaidBy {
+                        member: world.alice.member,
+                        agent: agent.agent(),
+                    },
+                    at: world.server.clock.now(),
+                };
+                tx.put_bill_way(&said).await.unwrap();
+            }
+        }
+    }
+    tx.commit().await.unwrap();
+}
+
+/// The first page of 60 and of 100 bills after five years and 20,000 purchases that nobody filed:
+/// with each bill paid, with a tenth of them never paid, and with none paid, when each of thousands
+/// of dates may have been paid by any purchase since. And free money beside it, which today's rules
+/// answer.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
 #[expect(clippy::print_stdout, reason = "the times are what it is run for")]
 async fn the_bills_after_five_years() {
-    for paid in [100, 90, 0] {
+    let households = [60, 100].map(|bills| [bills, bills * 9 / 10, 0].map(|paid| (bills, paid)));
+    for (bills, paid) in households.into_iter().flatten() {
         let world = world().await;
         let checking = account(&world).await;
         let category = super::category(&world, "Bills").await;
-        plan(&world, category, 100, false, date(2021, 11, 10)).await;
+        let items = plan(&world, category, bills, false, date(2021, 11, 10)).await;
         history_of(60, &world, checking.id, paid, 20_000 / 60 + 1).await;
+        say_how_paid(&world, &items, checking.id).await;
         let all = BillFilter::default();
         let (mut lists, mut forecasts, mut listed) = (Vec::new(), Vec::new(), 0);
-        for _ in 0..5 {
+        for _ in 0..21 {
             let started = Instant::now();
             let page = world.ledger.list_bills(&world.alice, &all);
             listed = page.await.unwrap().items.len();
@@ -193,7 +231,7 @@ async fn the_bills_after_five_years() {
             forecasts.push(started.elapsed());
         }
         println!(
-            "{paid} of 100 bills paid, {listed} listed: {:.1?}, free money: {:.1?}",
+            "{paid} of {bills} bills paid, {listed} listed: {:.1?}, free money: {:.1?}",
             median(lists),
             median(forecasts)
         );

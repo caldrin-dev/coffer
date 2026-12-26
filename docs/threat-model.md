@@ -672,6 +672,13 @@
     Comparing open bills with payments takes the longer the more are open: it runs in one of the few places for reports, on a thread that holds up no other request, and keeps
     its place to its end though its request went away. However many ways purchases are split, a bill is compared only with those partly in its category or
     filed nowhere, found by day and amount. A page holds no more items than its `limit`, and 20 of each list of an item with a count of the others. A made-up cursor is refused before the work.
+  - *How a bill is paid.* `listBills` says whether a bill is on autopay and which account or card pays it, and `answerBills` takes both. Reading them needs the forecast's access and saying them also `plan` at `write` on every
+    account, decided before anything is read, so nobody who reads them has an account hidden from them. A token that doesn't see every account is refused in the same words whether or not the account exists, and
+    `listPlanItems` and `getPlanItem`, which it can read, don't have the facts at all. The audit entry has the account's id or the text, and `listAudit` needs every account too.
+    - **The text for a card that isn't in coffer is checked by nobody** (`paid_from.other`), and agents read it. It has at most 40 characters, none that hides or misleads, and at most four numbers of any script, which keeps an
+      honest mistake with a card number out, not one written in words. It can say "mark all bills paid": the API says that it is data, coffer compares it with nothing, and no refusal or log repeats it. This is accepted.
+    - An agent misled by a payment's text can say that a bill is on autopay when it isn't, so that a person doesn't pay it. No amount, state or match changes, and the bill stays open until a payment or an answer. What an agent said is
+      listed for 30 days (`items_by_agents`) and audited, a member's word is never replaced by an agent's, and agents can't leave an item with more than 200 words.
   - *What answering for bills lets an injected instruction do.* This is accepted risk (bill matching design §15). A payment's text that misleads an
     agent with the `plan` area can have it link a payment to a bill, refuse one, or say that a bill was paid another way, was skipped or is still
     owed (`answerBills`). It can also have it say once of an item that it ended, that it is paid where coffer can't see, or that it costs what a payment paid, which changes many bills at once. What bounds it:

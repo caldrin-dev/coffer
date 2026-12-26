@@ -11,7 +11,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{BillFilter, cut};
+use super::{Asked, cut};
 use crate::ledger::bill_names::BillSaidBy;
 
 /// A bill that an agent left owed for less.
@@ -43,10 +43,10 @@ pub struct LoweredByAgents {
 }
 
 impl LoweredByAgents {
-    /// Those of `entries` that `filter` takes.
-    pub(super) fn of(entries: Vec<(i64, LoweredBill)>, filter: &BillFilter) -> Self {
+    /// Those of `entries` whose items `asked` takes.
+    pub(super) fn of(entries: Vec<(i64, LoweredBill)>, asked: &Asked<'_>) -> Self {
         let entries = entries.into_iter().map(|(_, entry)| entry);
-        let entries = entries.filter(|entry| filter.is_of(entry.bill.item));
+        let entries = entries.filter(|entry| asked.is_of(entry.bill.item));
         let shown = entries.map(|entry| LoweredByAgent {
             item: entry.bill.item,
             name: entry.item_name,
@@ -58,7 +58,7 @@ impl LoweredByAgents {
         let mut shown: Vec<LoweredByAgent> = shown.collect();
         shown.sort_by_key(|one| Reverse(one.lowered_by.at));
         Self {
-            others: cut(&mut shown, filter.limit()),
+            others: cut(&mut shown, asked.filter.limit()),
             shown,
         }
     }

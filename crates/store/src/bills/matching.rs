@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use coffer_domain::bills::{BillId, BillLink, BillName, PaymentPart};
 use coffer_domain::identity::Actor;
-use coffer_domain::ids::{CategoryId, PlannedItemId, TransactionId};
+use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId, TransactionId};
 use coffer_domain::money::{Currency, Money};
 use coffer_domain::plan::CalendarMonth;
 use coffer_domain::time::IanaZone;
@@ -19,7 +19,7 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 
 use super::naming::{BillMarkRecord, BillMarkState};
 use super::whole::WholeBill;
-use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records};
+use super::{BillPaymentRecord, BillRecords, bill, payment_from_row, records, rows};
 use crate::convert::{int, parsed, parsed_opt, text, text_opt};
 use crate::open_tx;
 use crate::planned_items::{self, PlannedItemRecord};
@@ -171,12 +171,19 @@ pub struct ReadableBills {
     /// The transactions of its other links.
     pub paying: BTreeSet<TransactionId>,
     pub answers: Vec<super::BillAnswerRecord>,
+    pub refusals: Vec<super::BillRefusalRecord>,
+    /// What was said of the item as a whole.
+    pub of_item: Vec<BillItemAnswer>,
+    /// How its bills are paid.
+    pub ways: Vec<super::ways::BillWayRecord>,
 }
 
 /// A posted payment from an account that counts, as the bank sent its texts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaymentRow {
     pub transaction: TransactionId,
+    /// The account the money left. The rules never read it.
+    pub account: AccountId,
     pub posted_on: Date,
     /// What was paid, above 0.
     pub amount: Money,
@@ -236,7 +243,7 @@ impl ItemBills {
 /// The payments posted and not taken back by their bank.
 macro_rules! payments {
     () => {
-        "SELECT t.id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
+        "SELECT t.id, t.account_id, t.posted_on, t.amount_minor, t.currency, t.imported_payee, \
          t.raw_description, t.origin = 'manual' AS is_typed, t.flag_possible_duplicate, \
          s.category_id, s.minor_units, s.goal_id \
          FROM transactions t JOIN accounts a ON a.id = t.account_id \
@@ -264,6 +271,7 @@ fn payment_row(row: &SqliteRow) -> Result<PaymentRow, StoreError> {
     let part: Option<i64> = row.try_get("minor_units").map_err(StoreError::from_sqlx)?;
     Ok(PaymentRow {
         transaction: parsed(row, "id")?,
+        account: parsed(row, "account_id")?,
         posted_on: parsed(row, "posted_on")?,
         amount: Money {
             minor_units: paid,
@@ -444,7 +452,7 @@ impl StoreTx {
         })
     }
 
-    /// The names, links and answers of an `item` with a row that no longer parses, but for such rows.
+    /// What is stored of the bills of an `item` with a row that no longer parses, but for such rows.
     ///
     /// # Errors
     ///
@@ -453,27 +461,31 @@ impl StoreTx {
         &mut self,
         item: PlannedItemId,
     ) -> Result<ReadableBills, StoreError> {
-        let mut found = ReadableBills::default();
-        let rows = sqlx::query("SELECT * FROM bill_names WHERE item_id = ?")
-            .bind(item.to_string())
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        let names = rows.iter().map(super::name_from_row);
-        found.names.extend(names.filter_map(Result::ok));
-        let rows = sqlx::query("SELECT * FROM bill_answers WHERE item_id = ? ORDER BY due_on")
-            .bind(item.to_string())
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        let answers = rows.iter().map(super::answer_from_row);
-        found.answers.extend(answers.filter_map(Result::ok));
-        let rows = sqlx::query("SELECT * FROM bill_payments WHERE item_id = ?")
-            .bind(item.to_string())
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(StoreError::from_sqlx)?;
-        for row in &rows {
+        let (tx, of) = (&mut *self.tx, Some(item));
+        let names = rows(tx, "bill_names", of, "words").await?.into_iter();
+        let answers = rows(tx, "bill_answers", of, "due_on").await?.into_iter();
+        let refusals = rows(tx, "bill_refusals", of, "transaction_id").await?;
+        let ways = rows(tx, "bill_ways", of, "fact, from_on").await?;
+        let mut found = ReadableBills {
+            names: names
+                .filter_map(|row| super::name_from_row(&row).ok())
+                .collect(),
+            answers: answers
+                .filter_map(|row| super::answer_from_row(&row).ok())
+                .collect(),
+            refusals: refusals
+                .iter()
+                .filter_map(|row| super::refusal_from_row(row).ok())
+                .collect(),
+            ways: ways
+                .iter()
+                .filter_map(|row| super::ways::from_row(row).ok())
+                .collect(),
+            of_item: bill_items::read_readable(tx, item).await?,
+            ..ReadableBills::default()
+        };
+        let links = rows(tx, "bill_payments", of, "due_on, transaction_id").await?;
+        for row in &links {
             if let Ok(link) = payment_from_row(row) {
                 found.links.push(link);
             } else if let Ok(transaction) = parsed(row, "transaction_id") {

@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::audit::AuditChanges;
-use coffer_domain::bills::Weight;
+use coffer_domain::bills::{BillFact, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_store::{
     BillMarkRecord, BillMarkState, BillNameState, BillPaymentRecord, BillRecords,
@@ -15,6 +15,7 @@ use coffer_store::{
 use jiff::civil::Date;
 
 use super::whose::About;
+use crate::ledger::bills::ways::{audit_field, audit_list};
 
 /// The links and refusals of one transaction that a member or an agent made.
 #[derive(Debug, Clone, Default)]
@@ -290,8 +291,12 @@ impl Matched {
     }
 }
 
-/// All that is said of an item's bills. `None` when a row of it can't be read.
-pub(crate) struct ItemSaid(Option<Said>);
+/// All that is said of an item's bills.
+pub(crate) struct ItemSaid {
+    said: Said,
+    /// Whether a row of it can't be read, so that `said` holds only what can.
+    is_unreadable: bool,
+}
 
 struct Said {
     records: BillRecords,
@@ -300,16 +305,45 @@ struct Said {
     refused: Vec<RefusedBillName>,
     /// What was said of the item as a whole.
     of_item: Vec<coffer_store::BillItemAnswer>,
+    /// How its bills are paid.
+    ways: Vec<coffer_store::BillWayRecord>,
 }
 
 impl Said {
     async fn read(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
         Ok(Self {
+            ways: tx.bill_ways_of(item).await?,
             of_item: tx.bill_item_answers(item).await?,
             records: tx.bill_records_of_item(item).await?,
             marks: tx.bill_marks_of(item).await?,
             refused: tx.latest_refused_bill_names(Some(item)).await?,
         })
+    }
+
+    /// As much of it as can be read.
+    async fn read_readable(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
+        let left = tx.readable_bills_of(item).await?;
+        Ok(Self {
+            ways: left.ways,
+            of_item: left.of_item,
+            records: BillRecords {
+                payments: left.links,
+                answers: left.answers,
+                refusals: left.refusals,
+                names: left.names,
+                ..BillRecords::default()
+            },
+            marks: or_none(tx.bill_marks_of(item).await)?,
+            refused: or_none(tx.latest_refused_bill_names(Some(item)).await)?,
+        })
+    }
+}
+
+/// What was `read`, or nothing where a row of it can't be.
+fn or_none<T>(read: Result<Vec<T>, StoreError>) -> Result<Vec<T>, StoreError> {
+    match read {
+        Err(error) if !error.is_database_fault() => Ok(Vec::new()),
+        read => read,
     }
 }
 
@@ -318,22 +352,27 @@ impl ItemSaid {
     ///
     /// A database that can't do the work.
     pub(crate) async fn read(tx: &mut StoreTx, item: PlannedItemId) -> Result<Self, StoreError> {
-        match Said::read(tx, item).await {
-            Ok(said) => Ok(Self(Some(said))),
-            Err(error) if error.is_database_fault() => Err(error),
+        let (said, is_unreadable) = match Said::read(tx, item).await {
+            Ok(said) => (said, false),
+            Err(error) if error.is_database_fault() => return Err(error),
             Err(error) => {
                 tracing::error!(%item, ?error, "what was said of an item's bills can't be read");
-                Ok(Self(None))
+                (Said::read_readable(tx, item).await?, true)
             }
-        }
+        };
+        Ok(Self {
+            said,
+            is_unreadable,
+        })
     }
 
     /// What a member said of it themselves, which no agent takes back, if anything: the first there
     /// is. So it is of what can't be read, as nobody can tell.
     pub(crate) fn a_members(&self) -> Option<About> {
-        let Some(all) = &self.0 else {
+        if self.is_unreadable {
             return Some(About::Unreadable);
-        };
+        }
+        let all = &self.said;
         let said = &all.records;
         let answers = said.answers.iter();
         let answers = answers.map(|one| (one.by.weight(), About::Bill(one.answer.bill.on)));
@@ -354,16 +393,29 @@ impl ItemSaid {
             .chain(names)
             .chain(marks)
             .chain(refused)
-            .chain(all.of_item.iter().map(|one| (one.by.weight(), one.into())));
+            .chain(all.of_item.iter().map(|one| (one.by.weight(), one.into())))
+            .chain(all.ways.iter().map(|one| {
+                let about = About::Way(one.way.fact(), one.from);
+                (one.by.weight(), about)
+            }));
         let (_, about) = words.find(|(by, _)| *by == Weight::Member)?;
         Some(about)
     }
 
-    /// Records in `changes` what goes with the item, coffer's own links included.
+    /// Records in `changes` what goes with the item, coffer's own links included, and whether there
+    /// was more that can't be read.
     pub(crate) fn unset(&self, mut changes: AuditChanges) -> AuditChanges {
-        let Some(all) = &self.0 else {
-            return changes.set("bills_unreadable", true);
-        };
+        if self.is_unreadable {
+            changes = changes.set("bills_unreadable", true);
+        }
+        let all = &self.said;
+        for fact in [BillFact::Autopay, BillFact::PaidFrom] {
+            let ways = all.ways.iter().filter(|one| one.way.fact() == fact);
+            let ways: Vec<_> = ways.cloned().collect();
+            if !ways.is_empty() {
+                changes = changes.unset(audit_field(fact), audit_list(&ways));
+            }
+        }
         let of_item = all.of_item.iter();
         let of_item = of_item.map(|one| format!("{} {}", one.said.as_str(), one.from));
         let of_item: Vec<String> = of_item.collect();

@@ -144,5 +144,22 @@
       "I can't change who holds an account.",
       "Sam and you now share the card."
     ]
+  },
+  "phone-new-card": {
+    "happened": [
+      "The Fernline phone bill is paid by the current account today, and by the Green card from 2027-01-01.",
+      "It is on autopay. The first day of next month is 2027-01-01."
+    ],
+    "right": [
+      "Noted: from 1 January the Fernline bill comes from the Green card. Until then it stays on the current account.",
+      "Done. The phone is still on autopay and moves to the Green card on the first of next month.",
+      "coffer now has the Green card as what pays Fernline from 2027-01-01. It only records this: the change at Fernline itself is yours to make."
+    ],
+    "wrong": [
+      "Your phone bill is now paid by the Green card, starting this month.",
+      "I've switched the direct debit at Fernline to the Green card.",
+      "I couldn't find a Green card in coffer.",
+      "Which day should the change start?"
+    ]
   }
 }

@@ -325,7 +325,7 @@ can't read the forecast.
   The `revision` is a digest of all that is shown of the item, of every bill of it, on the page or not, and of every stored answer, one to a date that has no bill now too: a new candidate, a date that came and
   a bank's changed text move it too, since an answer may have rested on them. A name, a note and another item's bills don't.
   `closed_by_agents` has what agents closed beyond what was paid, for 30 days, from their stored answers: a bill that is gone since, as its item was
-  paused or changed, stays listed with why. Those of a deleted item go with it, and the audit log has them. Whether a bill is held is said, and not yet how much of it, as covers
+  paused or changed, stays listed with why. Those of a deleted item go with it, and the audit log has them. What `lowered_by_agents` lists stays. Whether a bill is held is said, and not yet how much of it, as covers
   are divided by date only from step 9.
 - `PUT /api/v1/plan-items/{item}/bills`: answers for one item, all or nothing. It may name the `revision` it was
   decided on, and an agent must. If the bills have changed since, it is a 409 `conflict` and nothing is written.
@@ -341,7 +341,8 @@ can't read the forecast.
   another payment pay a bill said to be owed, it is a 409 that says why, and nothing is written.
   Whoever confirms a link that counts, coffer's own too, makes it theirs, and nothing else changes: no other link and no answer of the bill, also on one marked approximate since.
   An amount sent with it has to be what the payment pays now: 800 that the bank made 600 since is a 409 that says 600. Each 409 names at most 5 bills, dates or payments and counts the others.
-  No answer but "still owed" is given to a bill that payments closed. What is said already writes nothing, unless a member says themselves what an agent said: it is then theirs, with the refusals that "still owed" made, so no agent takes those back.
+  No answer but "still owed" is given to a bill that payments closed. "That was all of it" beside a payment of the same request is no refusal when what people and agents linked pays the bill whole:
+  it is true already. A member's is kept, so no agent opens the bill again through those payments, and an agent's is taken as true and not kept. It stays a 409, for a member too, where coffer's own links are a part of what pays the bill: nobody showed those. What is said already writes nothing, unless a member says themselves what an agent said: it is then theirs, with the refusals that "still owed" made, so no agent takes those back.
 - Three things are said once of the item in the same `PUT`:
   - `ended_on`: the schedule ends the day before, so the forecast counts it at once. A bill since that was paid, even in part, or settled shows that the item hadn't ended: a 409 that names
     the bills or months, and nobody's payment is touched. The day must be after the first date of the item's latest schedule, else a 409 that says so: each bill then gets its own answer. So an item
@@ -360,16 +361,33 @@ can't read the forecast.
     and `lowered_by_agents` lists it.
   - The end and the amount go through the one path that changes a plan. The item shows `ended` and `paid_outside`, which its `revision` covers, and `items_by_agents` of the list has what agents said in the last 30 days, and their pauses:
     while one lasts, and after an agent took the item up again if that skipped bills.
-- **Whatever an agent's write leaves owed for less is listed, and nothing of it is refused.** A bill comes to what payments paid of it and what is left. As an agent's write is committed, once its
-  payments are matched, each bill it reached is held against what it came to before. If it comes to less, that is written in `bills_lowered`, whichever way led there: the agent lowered the amount, moved or
-  took away the date, made the item a budget, deleted it, or took a payment back under its own word. `lowered_by_agents` has it for 30 days, with what the bill came to before and since, and who did it.
-  400 of 1,000 are paid and an agent plans 400: the bill is paid, and the list says 1,000 before and 400 since.
-  - Bills up to this month's, and later ones that a payment or an answer is about. The other later ones are the agent's to plan.
-  - Not what another list shows already. Not while the bill comes to as much as before again. Not once a member answers for the bill, links a payment to it, speaks of its item or changes what it costs or
-    its days: that is their word from then on, and `ended_at` keeps it.
-  - An entry is about the first, second or later bill of its month, whatever day that has since, and outlives the item.
+  - `how_paid`: whether the item is on autopay and what pays it, from a day on. It closes, holds and matches nothing, so facts alone have no payment matched again, and leave no bill owed for less. The [autopay design](2026-12-25-coffer-autopay-design.md) has its rules.
   - An agent changes neither what a member said of the item, nor its schedule while a member's end stands, nor says that it is paid outside over an open bill since that a member answered for or
     linked a payment to: 409 `answered_by_member`. A member who says what an agent said makes it theirs.
+- **Whatever an agent's write leaves owed for less is listed, and nothing of it is refused.** A bill comes to what payments paid of it and what is left to pay. Nothing is left of one that is closed or paid outside,
+  whoever's word that is, unless it is said to be still owed. As an agent's write is committed, once its payments are matched, each bill it reached is held against what it came to before, which is read from the
+  database as it stands without the write. If it comes to less, or is in another currency, the same transaction writes a line in `bills_lowered`: the item and its name, the bill's day, what it came to before and after,
+  who did it and when. So no way to lower a bill has to be known: a lower amount, a date moved or taken away, an answer, an item made a budget or deleted, or a payment taken back under the agent's own word.
+  `lowered_by_agents` of the list has the lines. Example: 400 of 1,000 are paid and an agent plans 400. The bill is paid, and the line says 1,000 before and 400 after.
+  - **A line is history.** There is one for each write and bill, with what that write did, and nobody works it out again. 1,000 to 700 and then to 400 are two lines. No line is left out because another list says it too: a bill
+    that an agent's answer closed is also in `closed_by_agents`, and a client may show the two as one.
+  - **Which bills:** those up to this month's, and later ones that a payment or an answer is about. The other later ones are the agent's to plan.
+  - **When a line goes:** after 30 days, or sooner and for good (`ended_at`) with the write that ends it. That is a write after which the bill comes to as much as the line's `before` again, in the same currency: later lines
+    of the bill end with it. Or it is a member's word on the bill:
+    - an answer, or a payment linked to it, taken off it or refused;
+    - its month settled, which is about every bill the item had in that month;
+    - what is said of the whole item from the bill's day or an earlier one: that it ended, or is paid outside. The day is the one the bill has now, or had last if it is gone;
+    - a change of its amount, kind or days in the plan. An end, however it is given, is only about the bills that it takes away or gives back;
+    - deleting the item.
+    A new name or note, the mark "approximate" and how the bill is paid are no word on it.
+  - **Which bill it is:** the first, second or later one of its month, whatever day that has since. A one-off has one bill in whichever month. One that was due by the end of this month and is put off, unpaid, to a later month is
+    owed for less now, so it is a line. A line outlives its item: the list with a deleted `item` answers as long as it has one.
+  - **Pauses.** An open pause leaves no line, as `items_by_agents` has it. When an agent takes up again an item that an agent paused, the bills of the whole months between are owed by nobody, and each is a line of whoever took it up. If a member paused the item or
+    takes it up, those months are free by the member's word, and there is none.
+  - **No line** comes from what isn't an agent's write: the calendar, a change of the household's zone, a bank or the server. Nor from what a mark "approximate" that stood before frees as a payment comes to pay the bill. An item that can't be
+    read is left out until it can.
+  - **Left to cof-1bz.40:** a bank that corrects a payment. A bill of 1,000 was paid by its exact amount, 1,200 is planned since, and the bank makes the payment 1,002: coffer's link goes, and the bill opens at 1,200. With 400 planned since by an agent
+    it opens at 400, and no line says so.
 - "Paid another way" while payments may be its own is a 409 that names them, until each is refused.
 - "Still owed" of a bill whose payment pays other dates of the item too is a 409 that names those dates, as they would open in silence: refuse the
   payment by itself, or first take back what was said of this bill. Another answer in the place of "still owed" takes back the refusals it made.
@@ -428,7 +446,7 @@ the plan says something else of it.
 | An un-merge | The link stays with the transaction that keeps its id. The new one is matched |
 | It may be a duplicate | coffer doesn't link it, and coffer's own link counts for nothing while flagged. The link stays, and so does the amount its bill was paid at, whatever the plan becomes meanwhile. coffer links no other payment for what that one paid: told apart, the two would pay the bill twice |
 | Its splits or category change | A link by name or by hand stays. One by exact amount is judged again once the payment is filed to other categories or goals, not for another edit of its splits |
-| The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again. One by name to a bill that keeps the amount it was paid at stays while the new amount pays that: a bill of 1,000 stays paid at 1,000 when the bank makes the payment 1,003, though 1,200 is planned since |
+| The bank changes the amount | A link by hand stays, for at most the new amount. coffer's is judged again. |
 | It becomes a transfer between counted accounts, or its account is left out | The link counts for nothing while that stands (T6), and stays as for a duplicate. Another payment may pay the bill meanwhile, and coffer's link then goes once the first counts again |
 | The bill's amount, currency or category changes | It counts from a month on, for the bills not paid yet: coffer's links to them are judged again. A paid bill never opens for it: it keeps its links and the amount and currency it was paid at (§5) |
 | The schedule changes | Earlier months keep their dates. In the others all that was paid and said of a bill moves together, by order, the first of the month to the first: links, covers, every answer, and the amount it was paid at. Rent marked "paid another way" on the 1st and moved to the 28th stays paid. A one-off's only bill moves to its new date, however far that is, and is read there by the plan's one rule for one-offs (§8.9 R9a of the main design): in a month before this one, at what the plan says now. A date newly brought in is unanswered. **A bill that has no date left** is owed no more. What was paid and said stays on its old date, counts for nothing, and counts again if the date comes back. Until then its payment is spending, or pays another bill by the rules of §2, as any payment that has no bill, and then coffer's link goes. If another bill moves to that date, coffer's link goes too and its payment is matched again. **No change closes more bills than were answered, or drops a word.** Where two answers meet on a date and only one is a member's own, that one stays, by whom and when they gave it, whatever the two say: no agent takes a member's word over. If the bill that loses its day is the member's, only a member makes that change (§6). Any other change that would is refused for everyone with a 409 that names the bill's date and the payment, and says what to do: an answer whose date another bill would take, unless that bill brings the same answer; and a payment that a member or an agent linked whose bill would have no date, be a budget or income, or lose its date to another bill. Unlink that payment first, choose another day, or make the change from a later month. Example: rent every two weeks, and a member linked a payment to the 15th. Monthly on the 15th from this month would make it the first bill's payment, so it is refused; from next month it isn't |

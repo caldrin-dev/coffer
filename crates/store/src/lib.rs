@@ -86,9 +86,9 @@ pub use bill_items::{BillItemAnswer, BillItemSaid};
 pub use bills::{
     AwaitsFirstMatching, BillAmountRecord, BillAnswerRecord, BillMarkRecord, BillMarkState,
     BillMatcher, BillNameRecord, BillNameState, BillPauseAct, BillPauseRecord, BillPaymentRecord,
-    BillPaymentScope, BillRecords, BillRefusalRecord, BillsTouched, BriefPayment, ItemBills,
-    LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills, RefusedBillName,
-    SaidBy, TakenUpToTry, WhyJudged,
+    BillPaymentScope, BillRecords, BillRefusalRecord, BillWayRecord, BillsTouched, BriefPayment,
+    ItemBills, LATEST_REFUSED, LinkLeftOut, LinkMadeBy, PaymentRow, Readable, ReadableBills,
+    RefusedBillName, SaidBy, TakenUpToTry, WhyJudged,
     lowered::LoweredBill,
     whole::{OpenedBills, WholeBill},
 };

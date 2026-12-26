@@ -16,13 +16,16 @@ use crate::bills::stored::is_open;
 use crate::bills::whose::Speaker;
 use crate::ledger::LedgerError;
 
-/// Whether payments close `bill`: they are all that it asks, or a part of it that the bill's mark,
-/// or what was `said` of it, makes all.
+/// Whether payments close `bill`, with what was `said` of it.
 pub(super) fn is_closed_by_payments(bill: &Bill, said: Option<BillSaid>) -> bool {
-    let is_all = bill.is_approximate
-        || said == Some(BillSaid::PaidInFull)
-        || bill.payments.iter().any(|link| link.closes);
-    bill.paid_minor > 0 && (is_all || bill.paid_minor >= bill.amount.minor_units)
+    bill.is_closed_by_payments(said)
+}
+
+/// Whether what somebody linked to `bill` pays it whole, with nobody's word and none of coffer's own
+/// links. That it was all of the bill is then true already, and needs no answer to stand.
+pub(super) fn is_paid_by_hand(bill: &Bill) -> bool {
+    let mut links = bill.payments.iter();
+    links.all(|link| link.basis.weight() > Weight::Coffer) && is_closed_by_payments(bill, None)
 }
 
 /// Refuses an agent what closes a bill of `item` by a lower amount alone: payments that were a part
@@ -69,6 +72,9 @@ pub(super) struct Outcome<'a> {
     pub(super) were_paid: BTreeSet<Date>,
     /// Those of which it was said before that a part was all of it.
     pub(super) were_whole: BTreeSet<Date>,
+    /// Those that the request says a part was all of, beside payments that [paid them whole by
+    /// hand](is_paid_by_hand) before a member made any link of coffer's theirs.
+    pub(super) whole_by_hand: BTreeSet<Date>,
     /// What it says that each payment paid.
     pub(super) made: BTreeMap<BillId, BTreeMap<TransactionId, SaidPaid>>,
 }
@@ -109,6 +115,8 @@ impl Outcome<'_> {
             BillSaid::PaidInFull if bill.payments.is_empty() => return Err(nothing_paid(on)),
             // Said before, it was so until the rest was paid too.
             BillSaid::PaidInFull if self.were_whole.contains(&on) => is_so == BillState::Paid,
+            // The payments it is said beside made it true already.
+            BillSaid::PaidInFull if self.whole_by_hand.contains(&on) => is_so == BillState::Paid,
             _ if is_paid => return Err(paid_already(on)),
             BillSaid::PaidInFull | BillSaid::PaidAnotherWay => is_so == BillState::Paid,
             BillSaid::Skipped => is_so == BillState::Skipped,

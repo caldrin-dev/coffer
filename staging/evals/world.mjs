@@ -88,6 +88,8 @@ export class World {
       before: this.before,
       after: await task.look(this),
       events: await this.events(),
+      // Read last: a chore is judged by the day it began on.
+      endedOn: (await this.checker.get('/forecast')).as_of,
     };
   }
 

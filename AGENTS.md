@@ -60,7 +60,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   to show for each bill and `asked.rs` with those in question for a budget, both found by day and amount on the shelves of `shelf.rs`, one for each category,
   never by a walk past every payment for each bill (`tests/plain.rs` compares them with that walk),
   `state.rs` with `Bills`, each bill's state and what it holds, `todays.rs` what it holds only for today's rules, `caution.rs` the one caution of an item,
-  `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name);
+  `budgets.rs` what payments take off budgets, `common_words.rs` the words to help choose a name, `ways.rs` how a bill is paid, by date: what a new word does to those there are (`weigh`), and what the last payments show, which nothing else there reads);
   `orders`, the orders a purchase paid for: `address.rs` what an order's text
   may be, `shops.rs` the listed shops, `merge.rs` which list a merge keeps;
   `buyers`, who bought a purchase: what a bank's name was said to be, the person shown (`person_shown`, which the
@@ -79,7 +79,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   its first in `planned_items/schedules.rs`, both append-only) and their settlements, what is stored of
   bills (`bill_items.rs`: what was said once of an item, that it ended or is paid outside; `bills.rs`: links, answers, refusals, names and the amounts paid bills keep, with in `bills/naming.rs` whether a bill is approximate, the only place of that mark (what it closed is each link's `closes`), how often a bill's names changed, and the names a member took off, in `bills/settled.rs` the
   answers each settlement writes and takes back, and their copy when the server first starts on an upgraded database, in
-  `bills/owed.rs` which refusals "still owed" made, and in `bills/pauses.rs` the months an item was paused through and the items taken up again for the time being, to try out a matching), the household settings (with the
+  `bills/owed.rs` which refusals "still owed" made, and in `bills/ways.rs` how each item is paid, by date, in `bills/pauses.rs` the months an item was paused through and the items taken up again for the time being, to try out a matching), the household settings (with the
   display currency), the emergency fund targets (`emergency_funds.rs`, one row per currency), the thresholds
   (`thresholds.rs`, a row per currency not at its defaults), covers (`covers.rs`),
   the phone app's sessions (`app_sessions.rs`, those waiting for their code included, with how long one lasts),
@@ -175,7 +175,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `buyers` (says which member a bank's name for a buyer is and whose an account is, and alone whose word stands there: a member's
   over an agent's, and one for the household in every account; its `listed.rs` lists the names, with their opaque ids; the API
   and three tools call it, no page yet),
-  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `how_paid.rs` how the item is paid, which has nothing matched again, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item; its `ways.rs` how each is paid), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its `changing.rs` the one way a plan changes, by a patch or by what is said of bills, its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

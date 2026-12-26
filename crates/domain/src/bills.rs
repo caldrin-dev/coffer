@@ -11,7 +11,8 @@
 //! `caution` the one caution of an item, `budgets` what payments take off budgets (rule 7), and
 //! `common_words` the words to help choose a name. So that years of open bills don't each walk past
 //! every payment, `offers` finds the payments to offer and `asked` those in question by their day
-//! and amount, on the shelves of `shelf`.
+//! and amount, on the shelves of `shelf`. `ways` says how a bill is paid, which nothing else here
+//! reads.
 
 mod asked;
 mod book;
@@ -28,6 +29,7 @@ mod state;
 mod tests;
 mod todays;
 mod types;
+mod ways;
 
 pub use budgets::BudgetSpending;
 pub use caution::{BillUnpaid, UnpaidAmount};
@@ -43,6 +45,10 @@ pub use types::{
     BillAnswer, BillId, BillItem, BillLent, BillLink, BillPayment, BillRefusal, BillSaid,
     BillsInput, BillsInputError, DueDate, LinkBasis, LinkNotCounted, PaymentPart, Weight,
     WhyNotCounted,
+};
+pub use ways::{
+    BillFact, BillWay, BillWord, LastPaidFrom, MAX_LABEL_CHARS, PaidFrom, PaidFromLabel,
+    PaidFromLabelError, Weighed, in_force, last_paid_from, weigh,
 };
 
 /// How many days before a bill's date a payment may already be its own.

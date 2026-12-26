@@ -14,7 +14,8 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{BillFilter, IsRecent};
+use super::ways::PaidFromView;
+use super::{Asked, IsRecent, cut};
 use crate::bills::stored::{PausedByAgent, StoredBills};
 use crate::ledger::bill_names::BillSaidBy;
 
@@ -48,6 +49,12 @@ pub enum ItemWord {
     /// It was paused: no money is held for it until `active: true` of `updatePlannedItem`, and nobody
     /// owes its bills of the whole months between.
     Paused,
+    /// Whether it is on autopay: `autopay` says which, and `null` that it isn't known. `how_paid` of
+    /// `answerBills` says something else.
+    Autopay,
+    /// What pays it: `paid_from` says what, and `null` that it isn't known. `how_paid` of
+    /// `answerBills` says something else.
+    PaidFrom,
 }
 
 /// What an agent said of an item.
@@ -55,6 +62,7 @@ pub enum ItemWord {
 pub struct ItemByAgent {
     pub item: PlannedItemId,
     pub said: ItemWord,
+    /// The first day it holds for. For how a one-off is paid, the date of its bill.
     #[schema(value_type = String, format = Date)]
     pub from: Date,
     pub said_by: BillSaidBy,
@@ -65,6 +73,12 @@ pub struct ItemByAgent {
     /// is then who did. `null` while it is paused.
     #[schema(value_type = Option<String>, format = Date, required)]
     pub taken_up_on: Option<Date>,
+    /// What was said of `autopay`; `null` for anything else, and when it was said not to be known.
+    #[schema(required)]
+    pub autopay: Option<bool>,
+    /// What was said of `paid_from`; `null` for anything else, and when it was said not to be known.
+    #[schema(required)]
+    pub paid_from: Option<PaidFromView>,
 }
 
 /// What agents said of items.
@@ -77,29 +91,31 @@ pub struct ItemsByAgents {
 }
 
 impl ItemsByAgents {
-    /// What an agent said lately of the items of `stored` that `filter` takes, and its pauses of
-    /// them, by the days of `zone`.
+    /// What agents said lately of the items of `stored`, their pauses of them, by the days of the
+    /// zone, and `ways`, what they said lately of how items are paid, as far as `asked` takes the
+    /// items.
     pub(super) fn of(
         stored: &StoredBills,
-        zone: &TimeZone,
-        filter: &BillFilter,
-        is_recent: IsRecent<'_>,
+        ways: Vec<ItemByAgent>,
+        asked: &Asked<'_>,
+        (is_recent, zone): (IsRecent<'_>, &TimeZone),
     ) -> Self {
-        let mut shown = Vec::new();
-        for bills in stored.items().filter(|one| filter.is_of(one.item.id)) {
-            let said = bills.of_item.iter();
-            let said = said.filter(|one| one.by.agent.is_some() && is_recent(one.at));
-            shown.extend(said.map(by_agent));
+        let said = stored.said_of_items();
+        let said = said.filter(|one| one.by.agent.is_some() && is_recent(one.at));
+        let pauses = stored.items().flat_map(|bills| {
             let pauses = bills.records.pauses.iter();
-            let pauses = pauses.filter_map(|pause| {
+            pauses.filter_map(move |pause| {
                 let pause = PausedByAgent::of(bills, pause, stored.day(), is_recent)?;
                 Some(paused_by_agent(bills.item.id, &pause, zone))
-            });
-            shown.extend(pauses);
-        }
+            })
+        });
+        let shown = said.map(by_agent).chain(pauses).chain(ways);
+        let mut shown: Vec<ItemByAgent> = shown.filter(|one| asked.is_of(one.item)).collect();
         shown.sort_by_key(|one| Reverse(one.said_by.at));
-        // Whoever has the other lists cuts it.
-        Self { others: 0, shown }
+        Self {
+            others: cut(&mut shown, asked.filter.limit()),
+            shown,
+        }
     }
 }
 
@@ -186,6 +202,8 @@ fn by_agent(one: &BillItemAnswer) -> ItemByAgent {
         said_by: BillSaidBy::new(one.by, one.at),
         schedule_changed_since,
         taken_up_on: None,
+        autopay: None,
+        paid_from: None,
     }
 }
 
@@ -199,6 +217,8 @@ fn paused_by_agent(item: PlannedItemId, pause: &PausedByAgent, zone: &TimeZone) 
         said_by: BillSaidBy::new(last.by, last.at),
         schedule_changed_since: false,
         taken_up_on: pause.taken_up.map(day),
+        autopay: None,
+        paid_from: None,
     }
 }
 
