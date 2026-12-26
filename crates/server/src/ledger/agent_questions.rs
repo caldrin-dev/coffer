@@ -1,6 +1,6 @@
 //! The questions agents ask the household (app API design §7.5): an agent asks, one member
 //! chooses one of its answers, and the agent reads that at its next run. Who reads whose is in
-//! [`super::agent_words`].
+//! `agent_words`.
 //!
 //! An answer is a choice and gives no authority: it changes nothing else in coffer. No agent
 //! answers, whatever it holds. The first answer stands.
@@ -291,11 +291,11 @@ impl Ledger {
 
     /// The questions `actor` may read, newest first, only those in `state` if given, and the
     /// cursor of the next page: a person reads all, a token its own
-    /// ([`Self::reads_agent_words`]).
+    /// (`reads_agent_words`).
     ///
     /// # Errors
     ///
-    /// Those of [`Self::reads_agent_words`]; an invalid cursor for one that isn't written as a
+    /// Those of `reads_agent_words`; an invalid cursor for one that isn't written as a
     /// cursor is; storage failures.
     pub async fn list_agent_questions(
         &self,

@@ -1,5 +1,5 @@
 //! The reports agents leave the household (app API design §7.5): an agent's own words, which only
-//! an agent's token writes and nobody changes. Who reads whose is in [`super::agent_words`].
+//! an agent's token writes and nobody changes. Who reads whose is in `agent_words`.
 
 use coffer_domain::agent_reports::{MAX_A_DAY, ReportError, ReportWords};
 use coffer_domain::audit::AuditChanges;
@@ -155,11 +155,11 @@ impl Ledger {
     }
 
     /// The reports `actor` may read, newest first, and the cursor of the next page: a person
-    /// reads all, a token its own ([`Self::reads_agent_words`]).
+    /// reads all, a token its own (`reads_agent_words`).
     ///
     /// # Errors
     ///
-    /// Those of [`Self::reads_agent_words`]; an invalid cursor for one that isn't written as a
+    /// Those of `reads_agent_words`; an invalid cursor for one that isn't written as a
     /// cursor is; storage failures.
     pub async fn list_agent_reports(
         &self,
