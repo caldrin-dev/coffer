@@ -314,7 +314,10 @@ impl TransactionView {
         view.revision = Revision::of(&view)?;
         // After the revision: a category renamed isn't a change of every purchase in it.
         for (shown, split) in view.splits.iter_mut().zip(&record.splits) {
-            split.category_name.as_str().clone_into(&mut shown.category_name);
+            split
+                .category_name
+                .as_str()
+                .clone_into(&mut shown.category_name);
         }
         Ok(view)
     }

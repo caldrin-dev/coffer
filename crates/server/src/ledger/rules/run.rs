@@ -473,11 +473,7 @@ enum Ends {
 }
 
 /// What `rule` would do to `record`: `fills`, of which every one is its own.
-fn change_view(
-    rule: &RuleRecord,
-    record: &TransactionRecord,
-    fills: RuleFills,
-) -> RuleChangeView {
+fn change_view(rule: &RuleRecord, record: &TransactionRecord, fills: RuleFills) -> RuleChangeView {
     RuleChangeView {
         transaction: record.id,
         account: record.account,

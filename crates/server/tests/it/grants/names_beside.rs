@@ -108,7 +108,9 @@ async fn every_answer_names_what_each_split_is_in_as_it_is_called_now() {
     for (first, second) in [("Groceries", "Repairs"), ("Food", "Upkeep")] {
         if first == "Food" {
             filed.change(filed.groceries, Some("Food"), None).await;
-            filed.change(filed.repairs, Some("Upkeep"), Some(true)).await;
+            filed
+                .change(filed.repairs, Some("Upkeep"), Some(true))
+                .await;
         }
         let expected = vec![
             (json!(filed.groceries), json!(first)),
@@ -134,7 +136,10 @@ async fn every_answer_names_what_each_split_is_in_as_it_is_called_now() {
 
         let categories = filed.read("/api/v1/categories", &least).await.to_string();
         for name in [first, second] {
-            assert!(categories.contains(&format!("\"name\":\"{name}\"")), "{name}");
+            assert!(
+                categories.contains(&format!("\"name\":\"{name}\"")),
+                "{name}"
+            );
         }
     }
 }
@@ -148,7 +153,10 @@ async fn a_change_answers_the_names_of_the_categories_it_chose() {
     let splits = json!([{"category": filed.repairs, "minor_units": -1000}]);
     let one = format!("{LISTING}/{}", filed.open);
     let body = json!({"splits": splits});
-    let (status, patched) = filed.world.call(Method::PATCH, &one, &write, Some(body)).await;
+    let (status, patched) = filed
+        .world
+        .call(Method::PATCH, &one, &write, Some(body))
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(named(&patched), [(json!(filed.repairs), json!("Repairs"))]);
 
@@ -159,7 +167,9 @@ async fn a_change_answers_the_names_of_the_categories_it_chose() {
         {"id": filed.divided, "patch": {"splits": sent_back, "review": "reviewed"}},
     ]});
     let uri = format!("{BATCH}?view=compact");
-    let answer = filed.world.call(Method::POST, &uri, &write, Some(operations));
+    let answer = filed
+        .world
+        .call(Method::POST, &uri, &write, Some(operations));
     let (status, answer) = answer.await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(item(&answer, filed.open).get("filed"), None);
@@ -173,14 +183,19 @@ async fn a_rule_and_what_it_would_do_name_its_category() {
     let filed = filed_in(world().await).await;
     let write = filed.world.token(Scope::Write, Vec::new()).await.1;
     let rule = json!({"match_kind": "contains", "pattern": "corner", "category": filed.repairs});
-    let made = filed.world.call(Method::POST, "/api/v1/rules", &write, Some(rule));
+    let made = filed
+        .world
+        .call(Method::POST, "/api/v1/rules", &write, Some(rule));
     let (status, made) = made.await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(made["category_name"], "Repairs");
     let uri = format!("/api/v1/rules/{}", made["id"].as_str().unwrap());
 
     let body = json!({"category": filed.groceries});
-    let (status, changed) = filed.world.call(Method::PATCH, &uri, &write, Some(body)).await;
+    let (status, changed) = filed
+        .world
+        .call(Method::PATCH, &uri, &write, Some(body))
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(changed["category_name"], "Groceries");
 
@@ -216,6 +231,9 @@ async fn a_rename_moves_the_state_and_no_revision() {
     let after = filed.read(&uri, &write).await;
     assert_eq!(after["revision"], before["revision"]);
     let body = json!({"expected_revision": before["revision"], "review": "reviewed"});
-    let (status, _) = filed.world.call(Method::PATCH, &uri, &write, Some(body)).await;
+    let (status, _) = filed
+        .world
+        .call(Method::PATCH, &uri, &write, Some(body))
+        .await;
     assert_eq!(status, StatusCode::OK);
 }
