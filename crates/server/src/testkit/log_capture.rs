@@ -11,6 +11,7 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 
+use super::statement_count::Counts;
 use super::statement_hold::Holds;
 
 /// A signal that fires once code under test, on any thread, logs the event
@@ -59,7 +60,10 @@ pub fn event_signal(
 pub fn capture_logs() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
-        let subscriber = tracing_subscriber::registry().with(Signals).with(Holds);
+        let subscriber = tracing_subscriber::registry()
+            .with(Signals)
+            .with(Counts)
+            .with(Holds);
         tracing::subscriber::set_global_default(subscriber)
             .expect("no other global subscriber in a test process");
     });

@@ -76,6 +76,25 @@ pub trait BillMatcher: Debug + Send + Sync {
         day: Date,
         before: &'t [WholeBill],
     ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>>;
+
+    /// Asked once what was written is matched, with what stood `before` the write: writes down each
+    /// bill of `items` that an agent left owed for less, beyond what payments paid
+    /// ([`StoreTx::add_lowered_bill`]), and ends what is written of those it is over for. `asked`
+    /// says whose write it is and when they asked for it, unless it is the server's own. A matcher
+    /// that doesn't know what a bill comes to writes none.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures: nothing may then be committed.
+    fn note_lowered<'t>(
+        &'t self,
+        _tx: &'t mut StoreTx,
+        _before: &'t mut StoreTx,
+        _items: &'t BTreeSet<PlannedItemId>,
+        _asked: Option<(super::SaidBy, jiff::Timestamp)>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send + 't>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// Which payments to read.
@@ -312,6 +331,26 @@ impl StoreTx {
                 .await
                 .map_err(StoreError::from_sqlx)?;
         Readable::of(&rows, |row| parsed(row, "id"))
+    }
+
+    /// Those of `items` that are there and aren't goals, by id.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn bill_items_among(
+        &mut self,
+        items: &BTreeSet<PlannedItemId>,
+    ) -> Result<Vec<PlannedItemId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id FROM planned_items WHERE id IN (SELECT value FROM json_each(?)) \
+             AND item_type <> 'goal' ORDER BY id",
+        )
+        .bind(super::whole::list(items))
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        rows.iter().map(|row| parsed(row, "id")).collect()
     }
 
     /// [`Self::item_bills`] of every item, by id: all or nothing, in a few reads.

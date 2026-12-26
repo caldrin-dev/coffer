@@ -360,6 +360,36 @@ async fn a_first_sync_beside_a_plan() {
     }
 }
 
+/// Syncs that bring one record each after five years of 100 bills: a purchase that pays none, and the
+/// payment of a bill.
+#[tokio::test]
+#[ignore = "measures time, which a busy machine or a debug build makes meaningless"]
+#[expect(clippy::print_stdout, reason = "the times are what it is run for")]
+async fn a_sync_after_five_years_of_100_bills() {
+    let world = world().await;
+    let checking = account(&world).await;
+    let category = super::category(&world, "Bills").await;
+    plan(&world, category, 100, true, date(2021, 11, 10)).await;
+    history_of(60, &world, checking.id, 100, 20_000 / 60 + 1).await;
+    let link = bound_link(&world, &checking).await;
+    let (mut purchases, mut payments) = (Vec::new(), Vec::new());
+    for at in 0..41 {
+        let bought = record(&format!("shop{at}"), 6, -777, "SHOP NUMBER 3", false);
+        let amount = -5_000 - i64::from(at);
+        let paid = record(&format!("bill{at}"), 5, amount, &biller(at), false);
+        for (listed, times) in [(bought, &mut purchases), (paid, &mut payments)] {
+            let started = Instant::now();
+            apply(&world, &link, vec![listed], &[], window()).await;
+            times.push(started.elapsed());
+        }
+    }
+    println!(
+        "a sync of a purchase {:.2?}, of a bill's payment {:.2?}",
+        median(purchases),
+        median(payments)
+    );
+}
+
 /// One purchase written by itself after 20,000 others.
 #[tokio::test]
 #[ignore = "measures time, which a busy machine or a debug build makes meaningless"]

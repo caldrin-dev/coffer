@@ -1,0 +1,115 @@
+//! Turns that once went wrong, or that only seldom meet at random, one test for each.
+
+use super::*;
+
+/// Turns that once left a link that wasn't the member's: an agent ends the rent in November, and
+/// Alice says that what paid it was all of it, that it is still owed, and at once that the payment
+/// may pay again and was all of it.
+#[tokio::test]
+async fn a_bill_owed_again_and_then_paid_in_full_is_whole_the_members() {
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent,
+    };
+    let still_owed = 6;
+    let turns = vec![
+        turn(ENDS_IN_NOVEMBER, true),
+        turn(ALL_OF_IT, false),
+        turn(still_owed, false),
+        turn(ALLOWS_ALL_OF_IT, false),
+    ];
+    members_words_stand(false, false, turns).await;
+}
+
+/// Turns that once dropped an answer of the member's: she settles November, whose four bills are then
+/// paid in the same words, and says that the first is still owed. An agent has the weeks begin a week
+/// later, so the last bill has no day, and the one before it comes to its day with the same answer.
+#[tokio::test]
+async fn an_answer_isnt_dropped_for_another_in_the_same_words() {
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 0,
+        by_agent,
+    };
+    let (links, still_owed, settles) = (0, 6, 8);
+    let begins_a_week_later = 22;
+    let turns = vec![
+        turn(settles, false),
+        turn(still_owed, false),
+        turn(links, true),
+        turn(begins_a_week_later, true),
+    ];
+    members_words_stand(true, false, turns).await;
+}
+
+/// Alice skips the last bill of November, and an agent the one before it. The agent has the weeks
+/// begin a week later: her word would stand on the same day, for the bill before hers.
+#[tokio::test]
+async fn an_answer_never_stands_for_the_bill_that_comes_to_its_day() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 0,
+        on,
+        by_agent,
+    };
+    let (skips, begins_a_week_later) = (5, 22);
+    let turns = vec![
+        turn(skips, 3, false),
+        turn(skips, 2, true),
+        turn(begins_a_week_later, 0, true),
+    ];
+    members_words_stand(true, false, turns).await;
+}
+
+/// Alice skips the rent of December and ends the rent in November, so her word waits on 5 December. An
+/// agent has the rent fall on the 8th, makes a budget of it, and has that fall on the 5th: a budget has
+/// no bill to take the day, so her word is there still as the rent is a bill again.
+#[tokio::test]
+async fn an_answer_waits_on_its_day_while_the_rent_is_a_budget() {
+    let turn = |kind, on, by_agent| Move {
+        kind,
+        payment: 0,
+        on,
+        by_agent,
+    };
+    let (skips_the_month, on_the_8th, on_the_5th) = (9, 15, 16);
+    let turns = vec![
+        turn(skips_the_month, 1, false),
+        turn(ENDS_IN_NOVEMBER, 0, false),
+        turn(on_the_8th, 0, true),
+        turn(IS_A_BUDGET, 0, true),
+        turn(on_the_5th, 0, true),
+        turn(IS_A_BILL, 0, true),
+    ];
+    members_words_stand(false, false, turns).await;
+}
+
+/// Alice says that what paid the rent was all of it, and leaves the account out, so nothing that
+/// counts pays it. An agent says that it is paid outside, before or after that, and takes it back:
+/// the bill may open again, as only the agent had closed it.
+#[tokio::test]
+async fn a_bill_held_closed_by_an_agents_paid_outside_opens_as_it_goes() {
+    // Of the first bill, from its own day on.
+    let turn = |kind, by_agent| Move {
+        kind,
+        payment: 0,
+        on: 2,
+        by_agent,
+    };
+    let of_each = [
+        turn(PAID_OUTSIDE, true),
+        turn(LEAVES_THE_ACCOUNT_OUT, false),
+    ];
+    for is_said_first in [true, false] {
+        let mut turns = of_each.to_vec();
+        if !is_said_first {
+            turns.reverse();
+        }
+        turns.insert(0, turn(ALL_OF_IT, false));
+        turns.push(turn(SEEN_AGAIN, true));
+        members_words_stand(false, true, turns).await;
+    }
+}

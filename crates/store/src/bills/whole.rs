@@ -277,9 +277,9 @@ impl StoreTx {
     /// Notes for [`Self::check_whole_bills`] what is to be matched now, before the matching takes it
     /// off its own note. Asked again once it wrote its links, which are noted as any other.
     pub(super) async fn note_reached(&mut self) -> Result<(), StoreError> {
-        let Some(before) = &mut self.before_agent else {
+        if self.before_agent.is_none() && self.reaching.is_none() {
             return Ok(());
-        };
+        }
         let rows =
             sqlx::query("SELECT item_id, transaction_id FROM bills_to_match WHERE waits = 0")
                 .fetch_all(&mut *self.tx)
@@ -287,10 +287,16 @@ impl StoreTx {
                 .map_err(StoreError::from_sqlx)?;
         for row in &rows {
             // What has an id that can't be read is matched with nothing.
-            let item = parsed_opt::<PlannedItemId>(row, "item_id");
-            before.items.extend(item.ok().flatten());
+            let item = parsed_opt::<PlannedItemId>(row, "item_id").ok().flatten();
             let payment = parsed_opt::<TransactionId>(row, "transaction_id");
-            before.payments.extend(payment.ok().flatten());
+            let payment = payment.ok().flatten();
+            if let Some(before) = &mut self.before_agent {
+                before.items.extend(item);
+                before.payments.extend(payment);
+            }
+            if let Some(reaching) = &mut self.reaching {
+                reaching.note(item, payment);
+            }
         }
         Ok(())
     }

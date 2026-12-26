@@ -65,6 +65,16 @@ pub(crate) async fn read_changes(
     })
 }
 
+#[cfg(any(test, feature = "testkit"))]
+impl Store {
+    /// Whether any write opened the connection that reads what stood before it
+    /// ([`StoreTx::before`]).
+    #[must_use]
+    pub fn has_read_before_for_tests(&self) -> bool {
+        self.before.size() > 0
+    }
+}
+
 impl StoreTx {
     /// The transaction `tx` has just begun in `store`, before anything is written in it.
     pub(crate) async fn begun(
@@ -75,11 +85,41 @@ impl StoreTx {
         let changed_before = rows_changed(&mut tx).await?;
         Ok(Self {
             tx,
+            before: store.before.clone(),
             writer,
             matcher: Arc::clone(&store.matcher),
             before_agent: None,
+            reaching: Some(crate::bills::lowered::Reaching::default()),
             must_match_bills: false,
             bells: store.bells.clone(),
+            changed_before,
+        })
+    }
+
+    /// What is stored without what this transaction wrote, to read: nothing else can commit while
+    /// it holds the write lock, so that is what stood before it. It is read on a connection that
+    /// only the one writer uses, so this waits for no other request. Commit it once it is read, as
+    /// what it holds open keeps the log of writes from being cleared.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, and a transaction that only reads, which holds no lock.
+    pub async fn before(&self) -> Result<Self, StoreError> {
+        if self.tx.only_reads() {
+            return Err(StoreError::Invalid("only a write has a state before it"));
+        }
+        let connection = self.before.acquire().await.map_err(StoreError::from_sqlx)?;
+        let mut tx = OpenTx::new(connection, None).begin().await?;
+        let changed_before = rows_changed(&mut tx).await?;
+        Ok(Self {
+            tx,
+            before: self.before.clone(),
+            writer: Writer::System,
+            matcher: Arc::clone(&self.matcher),
+            before_agent: None,
+            reaching: None,
+            must_match_bills: false,
+            bells: self.bells.clone(),
             changed_before,
         })
     }
@@ -103,6 +143,7 @@ impl StoreTx {
         }
         // Before the count, which so holds the links it makes. Nothing may be written after it.
         self.match_bills().await?;
+        Box::pin(self.note_lowered_bills()).await?;
         let unmoved = Box::pin(self.check_whole_bills()).await?;
         // Without its row nothing would ever say that something changed: the number is then
         // NULL, which the table refuses, and the commit fails.

@@ -377,7 +377,8 @@ impl StoreTx {
         if !new.active {
             // It never owed anything yet, so the pause is of every month it could owe.
             let before = CalendarMonth::of(first_of_last_month(owed_from)?);
-            pauses::begin(&mut self.tx, id, before.map_err(StoreError::backend)?).await?;
+            let before = before.map_err(StoreError::backend)?;
+            pauses::begin(&mut self.tx, id, before, None).await?;
         }
         Ok(PlannedItemRecord {
             id,
@@ -474,7 +475,9 @@ impl StoreTx {
             .execute(&mut *self.tx)
             .await
             .map_err(StoreError::from_sqlx)?;
-        expect_one(result.rows_affected())
+        expect_one(result.rows_affected())?;
+        self.note_deleted(id);
+        Ok(())
     }
 
     /// Fetch a planned item as it stands in `month`, as seen by this transaction.

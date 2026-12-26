@@ -2,6 +2,8 @@
 //! closes any more costs what is planned, and no agent closes one for less without saying so. The
 //! rent of 1,000 is due on 5 November, and today is 15 November.
 
+mod unseen;
+
 use super::super::super::moved::{due, one_off};
 use super::*;
 

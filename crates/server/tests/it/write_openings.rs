@@ -117,6 +117,8 @@ fn every_transaction_the_store_opens_itself_is_known() {
             // and before a request can reach it, and each one's savepoint in it.
             ("bills/settled.rs", 2),
             ("categories.rs", 1),
+            // `StoreTx::before`, which reads what stood before a write and writes nothing.
+            ("changes.rs", 1),
             ("forecast.rs", 1),
             ("forecast/months.rs", 2),
             // On a read-only connection: what version wrote the database.

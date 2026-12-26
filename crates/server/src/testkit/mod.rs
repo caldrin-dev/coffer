@@ -16,6 +16,7 @@ mod faults;
 mod log_capture;
 mod passkeys;
 pub mod phone;
+mod statement_count;
 mod statement_hold;
 mod taking_up;
 mod upstream;
@@ -58,6 +59,7 @@ use crate::vault::CredentialVault;
 pub use fake_provider::{CallGate, FakeFetch, FakeProvider, SCRIPTED_PANIC};
 pub use log_capture::{capture_logs, captured_log_text, event_signal, log_marker};
 pub use passkeys::{SoftAuthenticator, link_token};
+pub use statement_count::{Statements, count_statements};
 pub use statement_hold::{StatementHold, hold_after_statements};
 pub use upstream::{MockUpstream, RecordedRequest};
 

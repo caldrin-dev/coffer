@@ -69,7 +69,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   Payments are matched with bills in `StoreTx::commit`: the triggers of migration 0052 note what a write touched, the
   store's `bills/noted.rs` keeps that note and `bills/matching.rs` reads what it needs, and the server's `bills.rs` matches it (`bills/input.rs` what the rules
   read, `bills/kept.rs` what a change of plan leaves of paid bills, and that an open one costs what is planned, `bills/naming.rs` the words that help to name a biller, the mark "approximate" and what it closes, `bills/whose.rs` whose word stands, the one place every write that a member's word can be in the way of asks, `bills/standing.rs` which links stand once a name or a payment changed, `bills/again.rs` which of coffer's links go because their payment counts again and others paid the bill meanwhile (the store's `bills/left_out.rs` keeps which were left out), `bills/said.rs` what people said of a payment merged
-  or deleted, `bills/stored/whole.rs` whether the bills members closed stay paid over an agent's write, which `StoreTx::commit` asks (the store's `bills/whole.rs`), `bills/stored.rs` the bills as the stored links and answers say, for whoever reads them (no calculation does before step 9 of the design), without coffer's own links to dates that are gone, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
+  or deleted, `bills/stored/whole.rs` whether the bills members closed stay paid over an agent's write, which `StoreTx::commit` asks (the store's `bills/whole.rs`), `bills/stored.rs` the bills as the stored links and answers say, for whoever reads them (no calculation does before step 9 of the design), without coffer's own links to dates that are gone, with `stored/lowered.rs`, asked at the commit of a write that reached bills, what each came to before (read through `StoreTx::before`) and comes to after: it writes a line for each that an agent left owed for less, and ends those that a member spoke of or whose bill is back at what it was (the store's `bills/lowered.rs` keeps them, append-only but for their end; the ledger's `bills/lowered.rs` serves them) and `stored/paused.rs` which pauses of an agent's are listed, `bills/first.rs` the job that matches the items of before the upgrade once, by the plan written when each payment posted, and writes what budgets carried over; the store's `bills/first.rs` is its list). A migration that rebuilds a table with such a trigger makes it again.
 - `coffer-store` (`crates/store`): persistence. The only crate that depends on
   `sqlx`; its public API speaks domain types only and never exposes an `sqlx`
   type, so a different database backend changes only this crate. It holds
@@ -405,7 +405,9 @@ a throwaway server and seed. What holds it together:
 - **Work that holds a transaction asks the database only through it**: never `self.store`, which
   takes a second connection, and never another write transaction, which waits for itself for
   15 s. `tests/it/one_connection.rs` runs the operations and tools on one connection to catch
-  it; `COFFER_TEST_ONE_CONNECTION=1` does so for any test.
+  it; `COFFER_TEST_ONE_CONNECTION=1` does so for any test. The one exception is `StoreTx::before`,
+  what stood before the write: it reads on a connection outside the pool that only the one writer
+  uses, so no request ever waits for it.
 - Every handler authorizes through `coffer_domain::policy`: `authorize` for
   household actions, `authorize_account` for anything tied to an account,
   `authorize_every_account` for what spans every account (the rule table in

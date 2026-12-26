@@ -332,6 +332,7 @@ impl Ways {
                     from,
                     said_by: BillSaidBy::new(one.by, one.at),
                     schedule_changed_since: false,
+                    taken_up_on: None,
                     autopay,
                     paid_from,
                 });
