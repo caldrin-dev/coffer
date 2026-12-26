@@ -98,8 +98,15 @@ pub(super) fn account_line(account: &AccountInput, book: &mut Book) -> AccountLi
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Due {
     pub(super) on: Date,
-    /// What it still needs, in minor units, or what income brings: of a bill of 100 with 60 paid, 40.
-    pub(super) needed: i128,
+    /// What it still needs, or what income brings: of a bill of 100 with 60 paid, 40.
+    pub(super) needed: Money,
+}
+
+impl Due {
+    /// `needed` in minor units, to add up.
+    pub(super) fn minor(&self) -> i128 {
+        self.needed.minor_units.into()
+    }
 }
 
 /// What an item's occurrences from `as_of` up to `until_exclusive` come to, and what they still
@@ -134,7 +141,7 @@ pub(super) fn still_needed(
     };
     let dates: Vec<Due> = dates.into_iter().filter_map(due).collect();
     let occurrences = u32::try_from(dates.len()).map_err(|_| ForecastError::OutOfRange)?;
-    let gross = dates.iter().map(|due| due.needed).sum();
+    let gross = dates.iter().map(Due::minor).sum();
     Ok(Need {
         dates,
         occurrences,
@@ -167,16 +174,11 @@ pub(super) fn dated_line(
     } = still_needed(item, adjustment, window.as_of, end_exclusive)?;
     let currency = item.amount.currency;
     let ItemAdjustment {
-        bills: _,
-        last_bill_on: _,
         reduced_by,
-        lowered_by: _,
         unpaid,
         ref payments,
-        paid_ahead: _,
-        came_early: _,
         covered,
-        moves: _,
+        ..
     } = *adjustment;
     // Paid and past, so listed for what paid it, and nowhere else: not even its currency is in use.
     let only_shown = gross == 0 && unpaid == 0 && covered == 0;
@@ -201,7 +203,7 @@ pub(super) fn dated_line(
                 bucket += 1;
             }
             if let Some(needed) = month_needs.get_mut(bucket) {
-                *needed += due.needed;
+                *needed += due.minor();
             }
         }
 

@@ -11,7 +11,7 @@
 use jiff::civil::Date;
 
 use super::bill_matching::bills_looked_at_from;
-use super::reduction::ItemAdjustment;
+use super::reduction::Reduction;
 use super::{ForecastError, ForecastInput, ItemInput, SettledLine, count, money};
 use crate::bills::Bill;
 use crate::plan::{CalendarMonth, SettlementKind};
@@ -32,15 +32,15 @@ pub(super) fn settlement_of(item: &ItemInput, on: Date) -> Option<SettlementKind
 
 /// The lines of what was settled and would have counted: occurrences from the first day the
 /// look-back reaches, since one passed before `as_of` would owe a gap or take a payment, up to
-/// the window's end. `by_item` holds the bills of each item, in input order.
+/// the window's end. A month settled in two currencies has a line for each.
 pub(super) fn settled_lines(
     input: &ForecastInput,
-    by_item: &[ItemAdjustment],
+    reduction: &Reduction,
     end_exclusive: Date,
 ) -> Result<Vec<SettledLine>, ForecastError> {
     let window = bills_looked_at_from(input.as_of)..end_exclusive;
     let mut lines = Vec::new();
-    for (item, adjustment) in input.items.iter().zip(by_item) {
+    for (_, item, adjustment) in reduction.items(input) {
         // By date, so that a month's are side by side.
         let settled: Vec<(CalendarMonth, SettlementKind, &Bill)> = adjustment
             .bills

@@ -19,6 +19,8 @@ use crate::forecast::{
 use crate::ids::{CategoryId, CoverId, PlannedItemId, TransactionId};
 use crate::plan::{CalendarMonth, CoverSource, PlanTier, SettlementKind, Thresholds};
 
+mod kept;
+
 thread_local! {
     static BY_HAND: RefCell<Option<Bills>> = const { RefCell::new(None) };
 }

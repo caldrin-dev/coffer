@@ -16,16 +16,18 @@ use super::{
 };
 use crate::bills::{self, BillState, ClosedBy, PaidWith};
 use crate::fx::RateBook;
+use crate::money::Money;
 use crate::plan::{CalendarMonth, EmergencyFunds};
 
-/// One occurrence of a stored recurring bill or one-off outflow, in minor units.
+/// One occurrence of a stored recurring bill or one-off outflow, all in one currency: the one that
+/// it is planned in, or that its bill keeps.
 pub(super) struct PaidOccurrence<'a> {
-    pub(super) cost: i128,
+    pub(super) cost: Money,
     /// What was spent on it: what payments paid, or all it costs when it was paid in a way that
     /// coffer doesn't see.
-    pub(super) spent: i128,
+    pub(super) spent: Money,
     /// What is left to pay, before covers.
-    pub(super) left: i128,
+    pub(super) left: Money,
     /// `None` while there is nothing to say of it.
     pub(super) bill: Option<&'a bills::Bill>,
 }
@@ -74,25 +76,30 @@ impl ForecastInput {
 }
 
 impl ItemAdjustment {
-    /// What the date `on` of `item`, the item of this adjustment, costs, paid or not. `None` for
-    /// one that is no bill.
-    pub(super) fn cost_on(&self, item: &ItemInput, on: Date) -> Option<i128> {
+    /// What the date `on` of `item`, the item of this adjustment, costs, paid or not, in that item's
+    /// currency. `None` for one that is no bill, or whose bill is in another currency.
+    pub(super) fn cost_on(&self, item: &ItemInput, on: Date) -> Option<Money> {
         if let Some(bill) = self.bill_on(on) {
-            return Some(i128::from(bill.amount.minor_units));
+            return Some(bill.amount);
         }
-        let is_missing = is_bill(item) && self.last_bill_on.is_some_and(|last| on <= last);
-        (!is_missing).then_some(i128::from(item.amount.minor_units))
+        let is_history = self.owed_from.is_some_and(|from| on < from);
+        let is_before_the_last = self.last_bill_on.is_some_and(|last| on <= last);
+        let is_missing = is_bill(item) && (is_history || is_before_the_last);
+        (!is_missing && !self.is_elsewhere(on)).then_some(item.amount)
     }
 
     /// What is still needed for the date `on` of `item`, one from `as_of` on or in a budget's
     /// month. `None` for one that no longer counts.
-    pub(super) fn needed_on(&self, item: &ItemInput, on: Date) -> Option<i128> {
+    pub(super) fn needed_on(&self, item: &ItemInput, on: Date) -> Option<Money> {
         if self.is_settled(on) || self.paid_ahead.binary_search(&on).is_ok() {
             return None;
         }
         match self.bill_on(on) {
             Some(bill) if matches!(bill.state, BillState::ToCome | BillState::Open) => {
-                Some(i128::from(bill.held_minor))
+                Some(Money {
+                    minor_units: bill.held_minor,
+                    ..bill.amount
+                })
             }
             // A paid one gets here only on the last day of a closed month, where it isn't paid
             // ahead. Of that forecast only the doubts are read, and they are about it too.
@@ -111,9 +118,13 @@ pub(super) fn occurrences_paid<'a>(
     dates.filter_map(move |on| {
         let cost = adjustment.cost_on(item, on)?;
         let bill = adjustment.bill_on(on);
-        let (spent, left) = bill.map_or((0, cost), |bill| match bill.closed_by {
-            Some(ClosedBy::SaidPaidAnotherWay | ClosedBy::PaidOutside) => (cost, 0),
-            _ => (bill.paid_minor.into(), bill.left_minor.into()),
+        let of_it = |minor_units| Money {
+            minor_units,
+            ..cost
+        };
+        let (spent, left) = bill.map_or((of_it(0), cost), |bill| match bill.closed_by {
+            Some(ClosedBy::SaidPaidAnotherWay | ClosedBy::PaidOutside) => (cost, of_it(0)),
+            _ => (of_it(bill.paid_minor), of_it(bill.left_minor)),
         });
         Some(PaidOccurrence {
             cost,
