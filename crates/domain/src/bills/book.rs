@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::Date;
 
 use super::names::BillName;
+use super::state::ClosedBy;
 use super::types::{
     BillId, BillItem, BillLink, BillPayment, BillSaid, BillsInput, DueDate, LinkNotCounted, Weight,
     WhyNotCounted,
@@ -69,13 +70,6 @@ pub fn more_than_asked(asks: i64, links: &[BillLink]) -> BTreeMap<TransactionId,
     less.filter(|(_, less)| *less > 0).collect()
 }
 
-/// How a bill was closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Closed {
-    Paid,
-    Skipped,
-}
-
 /// One bill as the links and answers leave it.
 pub(super) struct Standing<'a> {
     pub item: &'a BillItem,
@@ -104,14 +98,21 @@ impl Standing<'_> {
         from.is_some_and(|from| self.due.on >= from) && self.said != Some(BillSaid::StillOwed)
     }
 
-    /// Whether links or an answer closed it (rule 1).
-    pub fn closed(&self) -> Option<Closed> {
+    /// What links or an answer closed it (rule 1). Links come first, whatever was said beside them.
+    pub fn closed(&self) -> Option<ClosedBy> {
         if self.is_paid_by(|_| true) {
-            return Some(Closed::Paid);
+            let is_whole = |link: &BillLink| link.closes;
+            return Some(if self.paid_minor >= self.amount() {
+                ClosedBy::FullPayment
+            } else if self.due.is_approximate || self.links.iter().any(is_whole) {
+                ClosedBy::ApproximatePayment
+            } else {
+                ClosedBy::SaidPaidInFull
+            });
         }
         match self.said? {
-            BillSaid::PaidAnotherWay => Some(Closed::Paid),
-            BillSaid::Skipped => Some(Closed::Skipped),
+            BillSaid::PaidAnotherWay => Some(ClosedBy::SaidPaidAnotherWay),
+            BillSaid::Skipped => Some(ClosedBy::SaidSkipped),
             BillSaid::PaidInFull | BillSaid::StillOwed => None,
         }
     }

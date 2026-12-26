@@ -10,7 +10,7 @@ use super::Home;
 use super::properties::{home, matched, other_category};
 use crate::bills::{
     Bill, BillAnswer, BillId, BillLent, BillLink, BillRefusal, BillSaid, Bills, BillsInput,
-    LinkBasis, Weight,
+    LinkBasis, PaymentPart, Weight,
 };
 use crate::ids::{CategoryId, TransactionId};
 
@@ -46,9 +46,19 @@ impl Need {
     fn total(&self) -> i64 {
         let bills = self.bills();
         let held: i64 = bills.iter().map(|bill| bill.held_minor).sum();
+        // As the forecast's budgets have it: what was spent in each category, less what bills take.
         let mut spent = [0, 0];
-        for one in bills.spending() {
-            spent[budget_of(one.category)] += one.amount.minor_units;
+        let payments = self.input.payments.iter();
+        for payment in payments.filter(|one| one.posted_on <= self.input.day) {
+            for part in payment.parts.iter().filter(|part| part.category.is_some()) {
+                spent[budget_of(part.category)] += part.amount_minor;
+            }
+        }
+        for one in bills.taken().payments() {
+            spent[budget_of(Some(one.category))] -= one.amount.minor_units;
+        }
+        for one in bills.spending().iter().filter(|one| one.category.is_none()) {
+            spent[budget_of(None)] += one.amount.minor_units;
         }
         held + self.left_after(spent)
     }
@@ -59,10 +69,13 @@ impl Need {
     }
 
     /// What of a payment is linked to nothing, by budget. What it paid comes out of the category
-    /// of a bill it paid first.
+    /// of a bill it paid first. One linked whole leaves nothing, given back or not.
     fn rest_by_budget(&self, bills: &Bills, transaction: TransactionId) -> InBudgets {
         let mut payments = self.input.payments.iter();
         let payment = payments.find(|one| one.transaction == transaction).unwrap();
+        if self.rest_of(bills, transaction) == 0 {
+            return [0, 0];
+        }
         let mut linked = payment.amount.minor_units - self.rest_of(bills, transaction);
         let paid_in = |category| {
             let mut paid = bills.iter().filter(|bill| {
@@ -75,7 +88,7 @@ impl Need {
         parts.sort_by_key(|part| (!paid_in(part.category), part.category));
         let mut rest = [0, 0];
         for part in parts {
-            let taken = linked.min(part.amount_minor);
+            let taken = linked.min(part.amount_minor.max(0));
             linked -= taken;
             rest[budget_of(part.category)] += part.amount_minor - taken;
         }
@@ -218,9 +231,48 @@ fn is_shown(bill: &Bill, transaction: TransactionId) -> bool {
     shown.any(|one| one.transaction == transaction)
 }
 
+/// The seventh thing on the design's list. Groceries of 82 with 27 of clothes taken back paid 55 of a
+/// bill of 60, whose other 5 are held, and neither budget has any of it. The date ends, so the payment
+/// is spending: the clothes have the 27 back, which are 27 to spend.
+#[test]
+fn ending_a_date_can_give_a_budget_back_what_its_payment_gave_back() {
+    let on = date(2026, 11, 1);
+    let mut home = Home::on(date(2026, 11, 10));
+    let bill = home.bill(60, &[on]);
+    let paid = home.pay("SHOP", 55, on);
+    let parts = &mut home.payment(paid).parts;
+    parts[0].amount_minor = 82;
+    parts.push(PaymentPart {
+        category: Some(other_category()),
+        amount_minor: -27,
+    });
+    home.link(paid, bill, on, 55);
+    let mut need = Need {
+        input: home.input,
+        budgets: [0, 0],
+        to_budget: Vec::new(),
+    };
+    assert_eq!(need.total(), 5);
+    let before = need.bills();
+    need.end(BillId { item: bill, on });
+    assert_eq!(need.total(), 27);
+    assert!(brings_something_new(&before, &need.bills()));
+}
+
 /// Whether the answer brought one of the new things that may raise the need, as the design lists
 /// them (§8, I5).
 fn brings_something_new(before: &Bills, after: &Bills) -> bool {
+    // A split linked whole that gave money back is spending again, all of it or in part:
+    // `ending_a_date_can_give_a_budget_back_what_its_payment_gave_back` has the amounts.
+    let gave_back = |bills: &Bills| {
+        let taken = bills.taken().payments().iter();
+        let back = taken.filter(|one| one.amount.minor_units < 0);
+        back.map(|one| one.transaction).collect::<Vec<_>>()
+    };
+    let still = gave_back(after);
+    if gave_back(before).iter().any(|one| !still.contains(one)) {
+        return true;
+    }
     let was_linked = |transaction| {
         let mut links = before.iter().flat_map(|one| &one.payments);
         links.any(|link| link.transaction == transaction)

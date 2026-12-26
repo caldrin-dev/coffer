@@ -75,6 +75,11 @@ payment take 450 off the budget: 500, never under any reading's need. With sever
 paid by one of them at most, so lowering the ones it lowers most covers every reading. It goes by category because the
 bill may be any one's: a film ticket of 10 is held, and 30 in groceries or 31 in clothes may have paid it. Both take 10.
 
+A split can give money back. Groceries of 150 with 50 of clothes taken back are a payment of 100, and may be a bill of
+100. If it was the bill's, no budget has any of it and the groceries' 150 are still needed. So the 150 are lowered to the
+100 that the payment can pay of the bill, and the 50 given back count in full. Once all of a payment is linked, what it
+gave back is no budget's either.
+
 ## 3. Why these signals
 
 - **Payee.** The strongest signal, and unused. A shop's payment isn't the electricity bill, however near the amount.
@@ -550,7 +555,7 @@ in the API. A wrong charge of a quarter of the plan or more closes the bill by i
 
 I5 was tried on its arithmetic, with covers, part payments and dates that end: 400,000 random categories, up to six
 answers in a row each. None failed. The tests of the code have two budgets and payments split between them, and passed
-with 100,000 households each, and I3 with 1,000,000. Six things can raise the need, because they bring something new:
+with 100,000 households each, and I3 with 1,000,000. Seven things can raise the need, because they bring something new:
 
 - "still owed" after the 60 days;
 - any other answer about a bill no longer held;
@@ -562,7 +567,10 @@ with 100,000 households each, and I3 with 1,000,000. Six things can raise the ne
 - "not this payment", when coffer then links it to an older bill. A rent and a roof are both 1,000, the roof is no
   longer held, and 1,000 were paid. If that wasn't the rent, it was the roof. The rent is really still owed, and the
   need goes from 1,000 to 2,000;
-- a date that ends, when its payment is then in question for another bill.
+- a date that ends, when its payment is then in question for another bill;
+- a split that gave money back and is no longer linked whole, because its date ends or a link by hand leaves less of the
+  bill to coffer's own. Groceries of 82 with 27 of clothes taken back paid 55 of a bill of 60. The date ends, so it is
+  spending again, and the clothes have 27 more to spend.
 
 ## 9. Measured
 

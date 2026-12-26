@@ -247,6 +247,39 @@ fn a_split_payment_is_bounded_as_a_whole() {
     assert_eq!(taken_in(&home, own) + taken_in(&home, other), 300);
 }
 
+/// Groceries of 150 with clothes of 50 taken back: 100 were paid, and may be the bill of 100 or
+/// 120. The budgets are 150 for groceries and none for clothes, where 50 more were spent. If the 100
+/// paid a bill of 100, the groceries' whole 150 are needed. If they paid a part of 120, 20 more are.
+#[test]
+fn what_a_split_gives_back_hides_nothing_of_what_the_bill_may_need() {
+    for (asks, needed) in [(100, 150), (120, 170)] {
+        let mut home = Home::on(date(2026, 11, 10));
+        let clothes = CategoryId::new();
+        let bill = home.bill(asks, &[NOV]);
+        let paid = home.pay("SHOP", 100, NOV);
+        let part = |category, amount_minor| PaymentPart {
+            category: Some(category),
+            amount_minor,
+        };
+        home.payment(paid).parts = vec![part(home.category, 150), part(clothes, -50)];
+        home.payment(paid).may_be_duplicate = true;
+        let other = home.pay("TAILOR", 50, NOV);
+        home.file(other, Some(clothes));
+        let need = |home: &Home| {
+            let of_groceries = (150 - taken(home)).max(0);
+            let of_clothes = (0 - taken_in(home, clothes)).max(0);
+            home.get(bill, NOV).held_minor + of_groceries + of_clothes
+        };
+        assert_eq!(home.matches(), 0);
+        assert_eq!(need(&home), needed, "in question for {asks}");
+        home.link(paid, bill, NOV, 100);
+        assert_eq!(need(&home), needed, "linked to {asks}");
+        home.input.links.clear();
+        home.refuse(paid, bill);
+        assert_eq!(need(&home), asks, "spending beside {asks}");
+    }
+}
+
 /// 300 of it paid the bill, which come out of the bill's category first.
 #[test]
 fn what_a_part_paid_is_taken_out_of_the_bills_category() {
