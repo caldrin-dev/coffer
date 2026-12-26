@@ -77,11 +77,34 @@ BEGIN
             AND NEW.amount_minor <> OLD.amount_minor;
 END;
 
--- A corrected record that leaves its transaction, by a merge, an un-merge or an unbinding, takes along
--- what its bank took off, even if the transaction goes on showing the same amount.
+-- A corrected record that goes to another transaction, by a merge or an un-merge, takes along what its
+-- bank took off, even if the one it left goes on showing the same amount: that one was parted.
 CREATE TRIGGER corrected_source_leaves AFTER UPDATE OF transaction_id ON transaction_sources
-WHEN NEW.transaction_id IS NOT OLD.transaction_id
+WHEN NEW.transaction_id IS NOT NULL AND NEW.transaction_id IS NOT OLD.transaction_id
 BEGIN
+    UPDATE bill_payments SET bank_took_minor = 0, corrected_source = NULL
+        WHERE corrected_source = OLD.id;
+    UPDATE bills_to_match SET corrected_source = NULL WHERE corrected_source = OLD.id;
+END;
+
+-- One that is only held, by an unbinding, or that is gone parts nothing. The purchase is the same, so
+-- what was taken off goes on with another record it has, one of its amount before any other. If it is
+-- of another amount from then on, the trigger above forgets that. So does the end of its last record.
+CREATE TRIGGER corrected_source_is_held AFTER UPDATE OF transaction_id ON transaction_sources
+WHEN NEW.transaction_id IS NULL AND OLD.transaction_id IS NOT NULL
+BEGIN
+    UPDATE bill_payments SET corrected_source = other.id
+        FROM (SELECT s.id FROM transaction_sources AS s
+            JOIN transactions AS t ON t.id = s.transaction_id
+            WHERE s.transaction_id = OLD.transaction_id AND s.id <> OLD.id
+            ORDER BY s.amount_minor = t.amount_minor DESC, s.id LIMIT 1) AS other
+        WHERE bill_payments.corrected_source = OLD.id;
+    UPDATE bills_to_match SET corrected_source = other.id
+        FROM (SELECT s.id FROM transaction_sources AS s
+            JOIN transactions AS t ON t.id = s.transaction_id
+            WHERE s.transaction_id = OLD.transaction_id AND s.id <> OLD.id
+            ORDER BY s.amount_minor = t.amount_minor DESC, s.id LIMIT 1) AS other
+        WHERE bills_to_match.corrected_source = OLD.id;
     UPDATE bill_payments SET bank_took_minor = 0, corrected_source = NULL
         WHERE corrected_source = OLD.id;
     UPDATE bills_to_match SET corrected_source = NULL WHERE corrected_source = OLD.id;
@@ -89,6 +112,18 @@ END;
 
 CREATE TRIGGER corrected_source_goes BEFORE DELETE ON transaction_sources
 BEGIN
+    UPDATE bill_payments SET corrected_source = other.id
+        FROM (SELECT s.id FROM transaction_sources AS s
+            JOIN transactions AS t ON t.id = s.transaction_id
+            WHERE s.transaction_id = OLD.transaction_id AND s.id <> OLD.id
+            ORDER BY s.amount_minor = t.amount_minor DESC, s.id LIMIT 1) AS other
+        WHERE bill_payments.corrected_source = OLD.id;
+    UPDATE bills_to_match SET corrected_source = other.id
+        FROM (SELECT s.id FROM transaction_sources AS s
+            JOIN transactions AS t ON t.id = s.transaction_id
+            WHERE s.transaction_id = OLD.transaction_id AND s.id <> OLD.id
+            ORDER BY s.amount_minor = t.amount_minor DESC, s.id LIMIT 1) AS other
+        WHERE bills_to_match.corrected_source = OLD.id;
     UPDATE bill_payments SET bank_took_minor = 0, corrected_source = NULL
         WHERE corrected_source = OLD.id;
     UPDATE bills_to_match SET corrected_source = NULL WHERE corrected_source = OLD.id;

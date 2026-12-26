@@ -74,6 +74,50 @@ async fn what_a_bank_took_off_goes_with_the_record_it_corrected() {
     }
 }
 
+/// The same purchase of two banks loses the corrected record: its account is unbound, or its bank takes
+/// it back. The purchase isn't parted, so while the other bank says 998 too, 2 are left as before. If
+/// that one says something else, the purchase is of another amount now, and is judged as one.
+#[tokio::test]
+async fn a_purchase_that_loses_its_corrected_record_was_paid_all_the_same() {
+    for is_unbound in [true, false] {
+        for other_says in [998, 990] {
+            let case = format!("unbound: {is_unbound}, the other bank says {other_says}");
+            let rent = rent().await;
+            let bank = bank(&rent).await;
+            let paid = lists(&rent, &bank, PAID, on(), 1_000).await;
+            let other_bank = another_bank(&rent).await;
+            let other = lists(&rent, &other_bank, "other-1", on(), other_says).await;
+            rent.agent_plans(1_200).await;
+            says(&rent, &bank, PAID, 998).await;
+            rent.merges(paid, other).await;
+            assert_eq!(rent.stands(NOVEMBER).await, json!(["open", 1_000, 2]));
+
+            if is_unbound {
+                let uri = format!("/api/v1/provider-accounts/{}/unbind", bank.fed);
+                let of = json!({"account": rent.checking});
+                rent.world.admin_send(Method::POST, &uri, &of).await;
+            } else {
+                fetches(&rent, &bank, Vec::new(), &[PAID]).await;
+            }
+
+            if other_says == 998 {
+                let link = one(NOVEMBER, 998, "exact");
+                assert_eq!(rent.links().await, link, "{case}");
+                let open = json!(["open", 1_000, 2]);
+                assert_eq!(rent.stands(NOVEMBER).await, open, "{case}");
+                // What was taken off goes on with the record that is left.
+                says(&rent, &other_bank, "other-1", 990).await;
+                let open = json!(["open", 1_000, 10]);
+                assert_eq!(rent.stands(NOVEMBER).await, open, "{case}");
+            } else {
+                assert_eq!(rent.links().await, [], "{case}");
+                let open = json!(["open", 1_200, 1_200]);
+                assert_eq!(rent.stands(NOVEMBER).await, open, "{case}");
+            }
+        }
+    }
+}
+
 /// Two banks' records of one purchase say 1,000, and one of them is corrected to 998. The purchase shows
 /// the first bank's: corrected, 2 are left, and what the other says changes nothing. Either way the
 /// link stays, as its payment is the same purchase still.
