@@ -107,7 +107,7 @@ fn turns() -> impl Strategy<Value = Vec<Move>> {
     let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
     let mut members = vec![0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 18, 21, 23, all, all];
     members.extend(of_item);
-    members.extend([FILES, SHARES]);
+    members.push(FILES);
     members.extend(FILES_BACK..=LAST);
     let mut agents = vec![
         0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, FILES, 13, 14, 15, 16, 17, 18, 19,

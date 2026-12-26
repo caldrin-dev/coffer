@@ -239,6 +239,40 @@ impl Bill {
     }
 }
 
+fn turn(kind: usize, payment: usize, on: usize, by_agent: bool) -> Move {
+    Move {
+        kind,
+        payment,
+        on,
+        by_agent,
+    }
+}
+
+/// Alice says that what paid November was all of it, and the agent what the rent costs now, and then
+/// moves the household to where the day of the last payment hasn't come.
+#[tokio::test]
+async fn a_move_west_lists_nothing() {
+    let turns = vec![
+        turn(ALLOWS_ALL_OF_IT, 0, 0, false),
+        turn(COSTS_NOW, 2, 4, true),
+        turn(MOVES_WEST, 0, 0, true),
+    ];
+    members_words_stand(false, false, turns).await;
+}
+
+/// The agent pauses the rent, of which Alice skipped November, and refuses a payment of it. What
+/// Alice says then is refused, so the line stays.
+#[tokio::test]
+async fn a_members_turn_that_is_refused_ends_no_line() {
+    let refuses = 1;
+    let turns = vec![
+        turn(PAUSES, 0, 0, true),
+        turn(refuses, 0, 0, true),
+        turn(ALL_OF_IT, 0, 0, false),
+    ];
+    members_words_stand(false, true, turns).await;
+}
+
 /// What the turns so far leave to be listed.
 pub(super) struct Listed {
     agent: Option<AgentTokenId>,
