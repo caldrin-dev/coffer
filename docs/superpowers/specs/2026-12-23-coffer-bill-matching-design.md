@@ -77,7 +77,10 @@ bill may be any one's: a film ticket of 10 is held, and 30 in groceries or 31 in
 
 What a payment paid of each bill comes out of what is filed in that bill's category. Only once every bill has had its
 own does what isn't filed there come out of the payment's other categories. 100 are 50 of groceries and 50 of clothes, and
-paid a grocery bill of 10 and a coat of 40: 40 were spent on groceries and 10 on clothes.
+paid a grocery bill of 10 and a coat of 40: 40 were spent on groceries and 10 on clothes. A split in question goes the same
+way: 280 of groceries and 200 of clothes may be a grocery bill of 300. The budgets lose 300 of the 480, and the other 180
+come out of the groceries first: 100 of groceries and 200 of clothes. Were it one of several bills, the one that holds least says
+which category is first.
 
 A split can give money back. Groceries of 150 with 50 of clothes taken back are a payment of 100, and may be a bill of
 100. If it was the bill's, no budget has any of it and the groceries' 150 are still needed. So the 150 are lowered to the

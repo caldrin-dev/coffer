@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
+use jiff::ToSpan;
 use jiff::civil::date;
+use proptest::prelude::any;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, proptest};
 
@@ -12,12 +14,15 @@ use super::properties::input;
 use super::{household, one_off, paid_on, usd};
 use crate::bills::{BeforeHistory, Bills, BudgetsOf, ClosedBy, TakenFromBudgets};
 use crate::forecast::reduction::reduce;
-use crate::forecast::{CategorySpent, ForecastInput, SpentTransaction, months_after};
+use crate::forecast::{
+    CategorySpent, ForecastInput, MonthsInput, MonthsRecord, RefundsUndo, SpentTransaction,
+    months_after, record_months,
+};
 use crate::ids::CategoryId;
 use crate::plan::CalendarMonth;
 
-/// The bills of `input`, whose month spent what its transactions say.
-fn answers(input: &ForecastInput) -> Bills {
+/// `input`, whose month spent what its transactions say.
+fn spent_as_its_rows_say(input: &ForecastInput) -> ForecastInput {
     let month = CalendarMonth::of(input.as_of);
     let of_month = input.spent_transactions.iter();
     let of_month = of_month
@@ -27,10 +32,40 @@ fn answers(input: &ForecastInput) -> Bills {
         currency: row.currency,
         spent_minor: row.spent_minor,
     });
-    let input = ForecastInput {
+    ForecastInput {
         category_spent: spent.collect(),
         ..input.clone()
+    }
+}
+
+/// The record of the `months` before the month of `input` and, if it `has_this_month`, of that too,
+/// where the rows of `input` are all that was spent.
+fn record(
+    input: &ForecastInput,
+    months: i8,
+    has_this_month: bool,
+    refunds: RefundsUndo,
+) -> MonthsRecord {
+    let ago = |months: i8| {
+        let day = input.as_of.first_of_month().checked_sub(months.months());
+        CalendarMonth::of(day.unwrap()).unwrap()
     };
+    let this_month = spent_as_its_rows_say(input);
+    record_months(MonthsInput {
+        today: input.as_of,
+        from: ago(months),
+        through: ago(i8::from(!has_this_month)),
+        items: input.items.clone(),
+        spent_transactions: input.spent_transactions.clone(),
+        refunds,
+        this_month: Some(this_month),
+    })
+    .unwrap()
+}
+
+/// The bills of `input`, whose month spent what its transactions say.
+fn answers(input: &ForecastInput) -> Bills {
+    let input = spent_as_its_rows_say(input);
     let end_exclusive = months_after(input.as_of, input.horizon_months);
     let reduction = reduce(&input, end_exclusive, input.as_of);
     reduction.unwrap().answers
@@ -91,6 +126,23 @@ proptest! {
     #[test]
     fn what_bills_take_of_payments_adds_up(input in input()) {
         payments_add_up(answers(&input).taken(), &input.spent_transactions)?;
+    }
+
+    /// The same in the record of months, closed ones and today's.
+    #[test]
+    fn what_bills_take_in_each_month_adds_up(
+        input in input(),
+        months in 1_i8..=3,
+        has_this_month in any::<bool>(),
+        is_one_report in any::<bool>(),
+    ) {
+        let refunds = if is_one_report {
+            RefundsUndo::AnyMonthThrough(input.as_of)
+        } else {
+            RefundsUndo::ItsMonth
+        };
+        let record = record(&input, months, has_this_month, refunds);
+        payments_add_up(&record.taken, &input.spent_transactions)?;
     }
 
     #[test]

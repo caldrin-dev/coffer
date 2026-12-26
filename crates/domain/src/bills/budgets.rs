@@ -9,7 +9,7 @@
 //! left of the budget then cover it. One payment pays one bill, so in each category and month no
 //! more payments are lowered than there are held bills that those in question may be. They are the
 //! ones that this lowers most, which covers any others being those that paid. The rest count in
-//! full.
+//! full. A split is lowered in the bill's own category first, and then in its others by their ids.
 //!
 //! A split can give money back in one category: groceries of 150 with clothes of 50 taken back are
 //! a payment of 100. If it paid a bill of 100, no budget has any of it, and all that was planned for
@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use super::asked::{Asked, pool};
+use super::asked::{Asked, LeastHeld, pool};
 use super::book::{Book, Paid};
 use super::state::to_minor;
 use crate::ids::{CategoryId, TransactionId};
@@ -123,7 +123,7 @@ impl<'a> Shares<'a> {
     }
 }
 
-fn shares<'a>(book: &'a Book<'a>, least_held: &BTreeMap<usize, i128>) -> Vec<Share<'a>> {
+fn shares<'a>(book: &'a Book<'a>, least_held: &BTreeMap<usize, LeastHeld>) -> Vec<Share<'a>> {
     let mut shares = Vec::new();
     for (at, paid) in book.payments.iter().enumerate() {
         let rest = paid.rest();
@@ -138,10 +138,15 @@ fn shares<'a>(book: &'a Book<'a>, least_held: &BTreeMap<usize, i128>) -> Vec<Sha
         }
         let spends: i128 = of_payment.iter().map(|share| share.spent.max(0)).sum();
         // It pays no more of a bill than its rest, which is less than it spends if it gave some back.
-        let held = least_held.get(&at);
-        let mut excess = held.map_or(0, |held| (spends - rest.min(*held)).max(0));
-        for share in &mut of_payment {
-            share.excess = take(&mut excess, share.spent);
+        if let Some(held) = least_held.get(&at) {
+            let mut excess = (spends - rest.min(held.minor)).max(0);
+            // As what a payment paid does, this comes out of the bill's own category first.
+            let (own, others): (Vec<_>, Vec<_>) = of_payment
+                .iter_mut()
+                .partition(|share| share.category == held.category);
+            for share in own.into_iter().chain(others) {
+                share.excess = take(&mut excess, share.spent);
+            }
         }
         shares.append(&mut of_payment);
     }

@@ -209,6 +209,40 @@ fn a_link_takes_only_what_its_bill_asks_of_it() {
     }
 }
 
+/// 480 at a shop are 280 of groceries and 200 of clothes, and may be its grocery bill of 300. The budgets
+/// lose 300 of the 480, and the 180 they don't lose are groceries first, as they would be if it paid
+/// the bill: 100 off the groceries and 200 off the clothes. Of a bill of 150, the groceries lose
+/// nothing and the clothes 150.
+#[test]
+fn a_split_in_question_is_lowered_in_the_bills_own_category_first() {
+    for clothes in clothes_of_either_order() {
+        for (asks, expected) in [(300, (100, 200)), (150, (0, 150))] {
+            let mut home = Home::on(date(2026, 11, 10));
+            let delivery = home.bill(asks, &[NOV]);
+            home.confirm(delivery, "shop", true);
+            let paid = home.pay("SHOP", 480, NOV);
+            split(&mut home, paid, 280, (clothes, 200));
+            let spent = (taken(&home), taken_in(&home, clothes));
+            assert_eq!(spent, expected, "in question for {asks}");
+        }
+    }
+}
+
+/// The same payment may be a bill of 300 for clothes or one of 400 for groceries. It is lowered to
+/// the 300, the least that is held, so in the clothes first.
+#[test]
+fn a_split_in_question_for_two_bills_goes_by_the_one_that_lowers_it() {
+    for clothes in clothes_of_either_order() {
+        let mut home = Home::on(date(2026, 11, 10));
+        home.bill(400, &[NOV]);
+        let coat = home.bill(300, &[NOV]);
+        home.item(coat).dates[0].category = Some(clothes);
+        let paid = home.pay("SHOP", 480, NOV);
+        split(&mut home, paid, 280, (clothes, 200));
+        assert_eq!((taken(&home), taken_in(&home, clothes)), (280, 20));
+    }
+}
+
 /// The fifth thing on the design's list that can raise the need (I5), and rightly: the rent is
 /// really still owed, and the roof turns out to be paid. The roof of 1 September is no longer held on 5 November, the rent of 1
 /// November is, both 1,000, and 1,000 were paid on 30 October. In question it takes 1,000 off a

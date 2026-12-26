@@ -300,6 +300,7 @@ proptest! {
         let (usual, clothes) = (home.category, CategoryId::new());
         let mut expected = [0_i128; 2];
         let mut rows = 0;
+        let mut whole = Vec::new();
         for (amount, large, linked) in payments {
             let linked = linked.min(amount);
             let bill = home.bill(100, &[NOV]);
@@ -318,6 +319,8 @@ proptest! {
             if linked == amount {
                 expected[0] += large + i128::from(amount);
                 expected[1] -= large;
+                let most = i64::try_from(large + i128::from(amount)).unwrap_or(i64::MAX);
+                whole.push((paid, most));
                 rows += 2;
             } else {
                 expected[0] += i128::from(linked);
@@ -332,6 +335,12 @@ proptest! {
                 currency: bills.iter().next().unwrap().amount.currency,
             };
             prop_assert_eq!(bills.taken().of(budgets).in_the_months, expected);
+        }
+        for (paid, most) in whole {
+            let mut taken = bills.taken().payments().iter();
+            let of_groceries =
+                taken.find(|one| (one.transaction, one.category) == (paid, usual));
+            prop_assert_eq!(of_groceries.map(|one| one.amount.minor_units), Some(most));
         }
         prop_assert_eq!(bills.taken().payments().len(), rows);
         // Those linked in part leave budgets a row in each category, and those linked whole none.
