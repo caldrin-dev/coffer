@@ -8,6 +8,7 @@ use super::super::super::super::reached::{Bank, fetches, record};
 use super::*;
 
 mod apart;
+mod held;
 
 const PAID: &str = "paid-1";
 
@@ -151,7 +152,7 @@ async fn no_limit_of_a_name_undoes_a_link() {
 #[tokio::test]
 async fn an_approximate_bill_stays_closed_at_the_corrected_amount() {
     for is_marked_still in [true, false] {
-        for now in [852, 700, 100] {
+        for now in [852, 700, 300] {
             let (rent, bank) = at_a_bank(true).await;
             rent.is_approximate(true).await;
             says(&rent, &bank, PAID, 850).await;

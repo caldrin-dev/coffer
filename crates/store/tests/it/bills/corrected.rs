@@ -82,6 +82,30 @@ async fn a_noted_correction_judges_nothing_and_allows_one_change() {
     assert!(tx.corrected_payments().await.unwrap().is_empty());
 }
 
+/// The most money there is has no counterpart above 0, so no correction to it or from it is noted.
+#[tokio::test]
+async fn an_amount_that_cannot_be_held_is_no_correction() {
+    let world = world().await;
+    let paid = linked(&world).await;
+    let mut tx = world.store.begin().await.unwrap();
+    for (is_one_noted, amount_minor) in [(false, i64::MIN), (false, -4_000), (true, i64::MIN)] {
+        if is_one_noted {
+            tx.note_correction(paid, -3_900, SourceRecordId::new())
+                .await
+                .unwrap();
+            becomes(&mut tx, paid, -3_900).await;
+            assert_eq!(tx.corrected_payments().await.unwrap().len(), 1);
+        }
+        tx.note_correction(paid, amount_minor, SourceRecordId::new())
+            .await
+            .unwrap();
+        becomes(&mut tx, paid, amount_minor).await;
+
+        assert_eq!(judged(&mut tx).await, Some(WhyJudged::Itself));
+        assert!(tx.corrected_payments().await.unwrap().is_empty());
+    }
+}
+
 /// The note is for the amount it names, and for money that goes on leaving.
 #[tokio::test]
 async fn a_note_of_something_else_allows_nothing() {

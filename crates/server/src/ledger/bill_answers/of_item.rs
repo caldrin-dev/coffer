@@ -308,7 +308,8 @@ impl OfItem<'_> {
     /// `day` on, as the plan is now. A change of plan only looks at the months from this one on, and
     /// this one can be about a day long past.
     async fn keep_settled_months(&mut self, day: Date) -> Result<PlanBefore, LedgerError> {
-        let bills = PlanBefore::read(self.tx, self.item, self.today, self.month).await?;
+        let when = (self.today, self.month);
+        let bills = PlanBefore::read(self.tx, self.now, self.item, when).await?;
         let settled = self.tx.settlements_of_item(self.item).await?;
         let months = bills.with_bills_since(day, settled.iter().map(|one| one.month));
         for one in settled.iter().filter(|one| months.contains(&one.month)) {

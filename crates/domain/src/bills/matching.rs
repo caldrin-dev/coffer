@@ -23,6 +23,16 @@ const LEAST_APPROXIMATE_PERCENT: i128 = 25;
 /// and one whose biller sells other things pays a bill.
 const MOST_OF_REST_PERCENT: i128 = 110;
 
+/// Whether `paid_minor` is less than what closes an approximate bill of which `left_minor` is left.
+#[must_use]
+pub fn is_too_little(paid_minor: i64, left_minor: i64) -> bool {
+    is_under_least(i128::from(paid_minor), i128::from(left_minor))
+}
+
+fn is_under_least(paid: i128, left: i128) -> bool {
+    paid * 100 < left * LEAST_APPROXIMATE_PERCENT
+}
+
 /// One of coffer's own links, and the very name that decided it, `None` for one by its amount.
 /// Whoever keeps the link keeps the name with it: when that name goes, the link is judged again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,7 +292,7 @@ fn fit(paid: &Paid<'_>, bill: &Standing<'_>, sells_more: bool) -> Option<Fit> {
     if paid.amount() == left {
         Some(Fit::ToTheCent)
     } else if percent > left * most
-        || bill.due.is_approximate && percent < left * LEAST_APPROXIMATE_PERCENT
+        || bill.due.is_approximate && is_under_least(paid.amount(), left)
     {
         None
     } else if percent >= left * ABOUT_PERCENT {

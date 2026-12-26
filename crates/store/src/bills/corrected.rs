@@ -2,21 +2,24 @@
 //! sync notes a correction before it writes it, and the triggers of migration 0068 have every other
 //! change of an amount judge the links again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use coffer_domain::bills::{BillId, BillLink};
 use coffer_domain::ids::{PlannedItemId, SourceRecordId, TransactionId};
 use jiff::civil::Date;
 
-use super::{Readable, bill, payment_from_row};
+use super::{Readable, bill};
 use crate::convert::{int, parsed, parsed_opt};
 use crate::{StoreError, StoreTx};
 
 /// A payment that its bank corrected since bills were last matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CorrectedPayment {
+    pub payment: TransactionId,
     /// What it was of then.
     pub was_minor: i64,
+    /// What it is of now.
+    pub is_minor: i64,
     /// The record that was corrected, unless the payment no longer has it.
     pub source: Option<SourceRecordId>,
 }
@@ -32,8 +35,8 @@ pub struct TakenByBank {
 impl StoreTx {
     /// Notes that a bank is correcting `payment` to `amount_minor`, as `source` says it now. Call it
     /// right before the transaction is changed: it allows that one change of its amount without
-    /// having its links judged again. Notes nothing of one without a link, or that is no payment
-    /// before or after.
+    /// having its links judged again. Notes nothing of one without a link, that is no payment before
+    /// or after, or that is of `i64::MIN`, which no link can hold as an amount paid.
     ///
     /// # Errors
     ///
@@ -48,7 +51,8 @@ impl StoreTx {
             "INSERT INTO bills_to_match \
              (transaction_id, was_minor, corrects_to_minor, corrected_source) \
              SELECT id, -amount_minor, ?2, ?3 FROM transactions \
-             WHERE id = ?1 AND amount_minor < 0 AND ?2 < 0 AND amount_minor <> ?2 \
+             WHERE id = ?1 AND amount_minor <> ?2 \
+             AND amount_minor BETWEEN ?4 AND -1 AND ?2 BETWEEN ?4 AND -1 \
              AND pending = 0 AND flag_source_removed = 0 \
              AND EXISTS (SELECT 1 FROM bill_payments WHERE transaction_id = ?1) \
              ON CONFLICT (transaction_id) DO UPDATE SET \
@@ -59,6 +63,7 @@ impl StoreTx {
         .bind(payment.to_string())
         .bind(amount_minor)
         .bind(source.to_string())
+        .bind(-i64::MAX)
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -66,69 +71,113 @@ impl StoreTx {
     }
 
     /// The payments that banks corrected since bills were last matched. Reads only what the sync
-    /// noted.
+    /// noted, and what each payment is of now.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn corrected_payments(
-        &mut self,
-    ) -> Result<BTreeMap<TransactionId, CorrectedPayment>, StoreError> {
+    pub async fn corrected_payments(&mut self) -> Result<Readable<CorrectedPayment>, StoreError> {
         let rows = sqlx::query(
-            "SELECT transaction_id AS id, was_minor, corrected_source FROM bills_to_match \
-             WHERE was_minor IS NOT NULL",
+            "SELECT noted.transaction_id AS id, noted.was_minor, noted.corrected_source, \
+             t.amount_minor FROM bills_to_match AS noted \
+             JOIN transactions AS t ON t.id = noted.transaction_id \
+             WHERE noted.was_minor IS NOT NULL ORDER BY noted.transaction_id",
         )
         .fetch_all(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        let read = Readable::of(&rows, |row| {
-            let corrected = CorrectedPayment {
+        Readable::of(&rows, |row| {
+            let is_minor = int(row, "amount_minor")?.checked_neg();
+            Ok(CorrectedPayment {
+                payment: parsed(row, "id")?,
                 was_minor: int(row, "was_minor")?,
+                is_minor: is_minor.ok_or(StoreError::Invalid("no payment is of that much"))?,
                 source: parsed_opt(row, "corrected_source")?,
-            };
-            Ok((parsed(row, "id")?, corrected))
-        })?;
-        Ok(read.rows.into_iter().collect())
+            })
+        })
     }
 
-    /// Forgets the corrections noted, once the links follow.
+    /// Forgets the correction noted of `payment`, once its links follow.
     ///
     /// # Errors
     ///
     /// Backend failures.
-    pub async fn corrections_followed(&mut self) -> Result<(), StoreError> {
+    pub async fn correction_followed(&mut self, payment: TransactionId) -> Result<(), StoreError> {
+        self.forget_correction(&payment.to_string()).await
+    }
+
+    /// Gives up on the correction noted of `payment`, an id as it is stored: coffer's links of it are
+    /// judged again, as after any other change of its amount.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn judge_corrected_again(&mut self, payment: &str) -> Result<(), StoreError> {
+        for sql in [
+            "UPDATE bill_payments SET bank_took_minor = 0, corrected_source = NULL \
+             WHERE transaction_id = ?",
+            "UPDATE bill_payments SET judge_again = 3 \
+             WHERE transaction_id = ? AND basis IN ('name', 'exact')",
+        ] {
+            sqlx::query(sql)
+                .bind(payment)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(StoreError::from_sqlx)?;
+        }
+        self.forget_correction(payment).await
+    }
+
+    async fn forget_correction(&mut self, payment: &str) -> Result<(), StoreError> {
         sqlx::query(
             "UPDATE bills_to_match SET was_minor = NULL, corrects_to_minor = NULL, \
-             corrected_source = NULL WHERE was_minor IS NOT NULL",
+             corrected_source = NULL WHERE transaction_id = ?",
         )
+        .bind(payment)
         .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
         Ok(())
     }
 
-    /// Has coffer's own link of `payment`, which is always of all of it, pay what it is of now.
-    /// Answers the link if that changed it. A person's stays at the amount they gave.
+    /// Has coffer's own `link` pay `amount_minor`, all that its payment is of now.
     ///
     /// # Errors
     ///
     /// Backend failures.
     pub async fn follow_payment(
         &mut self,
-        payment: TransactionId,
-    ) -> Result<Option<BillLink>, StoreError> {
-        let row = sqlx::query(
-            "UPDATE bill_payments SET minor_units = \
-             (SELECT -amount_minor FROM transactions WHERE id = ?1) \
-             WHERE transaction_id = ?1 AND basis IN ('name', 'exact') AND minor_units <> \
-             (SELECT -amount_minor FROM transactions WHERE id = ?1) RETURNING *",
+        link: &BillLink,
+        amount_minor: i64,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE bill_payments SET minor_units = ?1 WHERE transaction_id = ?2 \
+             AND item_id = ?3 AND due_on = ?4 AND basis IN ('name', 'exact')",
         )
-        .bind(payment.to_string())
-        .fetch_optional(&mut *self.tx)
+        .bind(amount_minor)
+        .bind(link.transaction.to_string())
+        .bind(link.bill.item.to_string())
+        .bind(link.bill.on.to_string())
+        .execute(&mut *self.tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        row.map(|row| Ok(payment_from_row(&row)?.link()))
-            .transpose()
+        Ok(())
+    }
+
+    /// The items with a link that a bank took something off. One whose id can't be read is left out.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures.
+    pub async fn items_banks_took_from(&mut self) -> Result<BTreeSet<PlannedItemId>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT DISTINCT item_id AS id FROM bill_payments WHERE corrected_source IS NOT NULL",
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let read = Readable::of(&rows, |row| parsed(row, "id"))?;
+        Ok(read.rows.into_iter().collect())
     }
 
     /// What banks took off each link to the bills of `item` since those were paid, but for the links
