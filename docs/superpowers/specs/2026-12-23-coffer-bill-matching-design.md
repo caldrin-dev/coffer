@@ -237,8 +237,8 @@ another of its records, as it may after an unbinding. So a writer that says noth
 - **A correction that can't be worked out,** as of an amount too large to hold, has that payment's links judged again. It is logged, and holds up no other payment and no sync.
 
 A link is on the transaction, not on a split, because editing splits replaces them. By hand, part of a transaction
-can be linked: one debit for two policies is two links. The links of a transaction never add up to more than it: the
-table refuses one that would. A bank that lowers the amount later changes no link, and only what is left of it counts. A link
+can be linked: one debit for two policies is two links. The links that people and agents made of a transaction never add up to more than it, nor do coffer's own: the
+table refuses one that would. The two together may, as coffer's is of the whole payment, and then it counts only for what the others leave. A bank that lowers the amount later changes no link, and only what is left of it counts. A link
 that counts for nothing is listed with the reason: its payment doesn't count, may be a duplicate or was refused, other
 links take all of it, the date is gone, or the bill is in another currency.
 
@@ -351,8 +351,11 @@ can't read the forecast.
   its bills of the dates named, and every other bill, of any item, whose state or payments the write changed, each as the list shows it. So whoever takes a payment from another item's bill is told.
   A link by hand takes the place of coffer's links of that payment and of a refusal, `skipped` or `paid_another_way` of no heavier word. It never takes that of another
   link by hand: that is a 409 that names the bills it pays.
-  coffer's own links on the bill give way too, as far as it would be paid more than it asks, the smaller first, and their payments are matched again at once: 600 and 400
-  paid 1,000 by name, and 400 more linked by hand take the place of the 400. A paid bill that this leaves with less costs what is planned now, which cof-1bz.41 is to change. Links by hand that would pay a bill more than it asks together are a 409 that names the
+  coffer's own links on the bill give way too, but only while the bill is paid whole without them, the smaller first, and their payments are matched again at once: 600 and 400
+  paid 1,000 by name, and 400 more linked by hand take the place of the 400. **A bill that is paid stays paid, at the amount it was paid at, while its payments come to all of it, the new one included.** 500 and 300 paid 800, and 50 of another
+  payment did too: the bill is paid by 500, 250 and 50, whatever is planned since. coffer's link is of its whole payment, and beside a link by hand it counts for what the bill still asks, the largest first. So taking the 50 back
+  leaves 500 and 300. The other 50 of the 300 are spending meanwhile: they are offered for other bills, and coffer links them to none by itself. A bill that was open is paid by the same rule once the payments come to all of it.
+  coffer's link of the payment that is spoken of stays on another bill too, if that is paid whole with the rest: 1,500 paid a bill of 1,000, and 500 of them paid the insurance. Had it been 501, the first bill would be open, at what is planned now. Links by hand that would pay a bill more than it asks together are a 409 that names the
   others and what is left. One payment alone may be more than the bill. An approximate bill is paid by one payment: all of coffer's links give way to one by hand, and a second by hand is that 409.
   What an answer does to payments is decided from the bill as the request found it, and once all is written and matched, each bill answered is held against its answer: "that was all of it" is paid by a payment
   that counts, "skipped" and "paid another way" are closed by that word, "still owed" is open, with nothing paid if payments had closed it, and each payment linked pays what was said. If one isn't so, as when coffer would have

@@ -174,7 +174,7 @@ pub struct PaidAgain {
 pub fn paid_again(input: &BillsInput, back: &[BillLink]) -> PaidAgain {
     // Cut to what their bills ask beside this one, the others would never pay them without it.
     let book = Book::uncut(input, |_| Date::MIN);
-    let of =|link: &BillLink| (link.transaction, link.bill);
+    let of = |link: &BillLink| (link.transaction, link.bill);
     let mut back: Vec<(&BillLink, Date)> = back
         .iter()
         .filter_map(|link| Some((link, book.payment(link.transaction)?.payment.posted_on)))
