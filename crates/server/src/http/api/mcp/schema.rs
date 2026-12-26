@@ -135,7 +135,7 @@ impl Operation {
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[!-~]+$",
-            "description": "One for each new thing. Repeat it to retry: for 24 hours that gets the first answer and creates \
+            "description": "One per new thing. Repeat it to retry: for 24 hours that gets the first answer, creating \
                             nothing.",
         });
         input

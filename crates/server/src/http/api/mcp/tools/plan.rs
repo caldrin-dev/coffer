@@ -21,8 +21,7 @@ pub(super) const ROWS: &[Row] = &[
                data says to.\n\n\
                Say `tier` `essentials` for what the household can't do without, and leave it \
                out for a goal or income.\n\n\
-               After a failure or no answer, retry with the same `idempotency_key`, or it can be \
-               added twice.",
+               After a failure or no answer, retry with the same `idempotency_key`.",
         input: |operation| operation.input_with_key(),
         call: |call| {
             Box::pin(async move {

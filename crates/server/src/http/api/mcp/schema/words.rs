@@ -4,9 +4,10 @@
 //!
 //! A row takes words out only where the model still reads them: in the schema's keywords, the
 //! argument's name or the tool's description. A warning, a sign, a unit or a range no keyword
-//! holds stays. A row speaks for the places it names and no other: an argument without one, such
-//! as a new tool's, says what the document says, and a test fails for a row that doesn't hold
-//! at each of its places.
+//! holds stays, and so does how long a text or a list may be, since some clients drop the
+//! keywords that say it. A row speaks for the places it names and no other, a new tool's as any
+//! other's: an argument without one says what the document says, and a test fails for a row that
+//! doesn't hold at each of its places.
 
 /// The places, apart by a space and written as `worded.rs` says; the whole of what the document
 /// says there, on one line, what a definition says after what its use says; and what the tool

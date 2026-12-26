@@ -51,32 +51,34 @@ pub(super) const WORDS: &[Row] = &[
     (
         "create_agent_report.text",
         "Plain text of 1 to 600 characters on one line, at least one of them visible.",
-        "One line of plain text.",
+        "One line of plain text, up to 600 characters.",
     ),
     (
         "create_agent_report.findings",
         "Up to 5 findings that each stand alone, plain text of 1 to 200 characters on one line, \
          at least one of them visible. By default none.",
-        "Each stands alone, one line of plain text. By default none.",
+        "Up to 5 that each stand alone, one line of plain text, up to 200 characters. By default \
+         none.",
     ),
     ("create_agent_question", "A question to ask.", ""),
     (
         "create_agent_question.question",
         "Plain text of 1 to 300 characters on one line, at least one of them visible.",
-        "One line of plain text.",
+        "One line of plain text, up to 300 characters.",
     ),
     (
         "create_agent_question.answers",
         "2 to 4 answers to choose from, plain text of 1 to 60 characters on one line, at least \
          one of them visible. They must differ in more than capitals and spaces.",
-        "One line of plain text each. They must differ in more than capitals and spaces.",
+        "2 to 4, each one line of plain text, up to 60 characters. They must differ in more than \
+         capitals and spaces.",
     ),
     (
         "create_agent_question.if_unanswered",
-        "What you will do, or leave, if nobody answers by the end of `last_day`. Plain text of 1 \
-         to 200 characters on one line, at least one of them visible.",
-        "What you will do, or leave, if nobody answers by the end of `last_day`. One line of \
-         plain text.",
+        "What stays as it is if nobody answers by the end of `last_day`: silence is never a yes. \
+         Plain text of 1 to 200 characters on one line, at least one of them visible.",
+        "What stays as it is if nobody answers by the end of `last_day`: silence is never a yes. \
+         One line of plain text, up to 200 characters.",
     ),
     (
         "create_agent_question.last_day",
@@ -88,7 +90,7 @@ pub(super) const WORDS: &[Row] = &[
         "create_agent_question.about|0",
         "The one thing it is about, which must exist. `null`, or left out, for none. The one \
          thing a question is about.",
-        "The one thing it is about, which must exist.",
+        "The one thing it is about: it must exist.",
     ),
     (
         "create_agent_question.about|0|0",

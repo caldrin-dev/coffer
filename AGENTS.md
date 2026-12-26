@@ -466,8 +466,8 @@ a throwaway server and seed. What holds it together:
   takes, calls that handler and answers what it answers, and `tests/it/mcp/parity/` fails until a
   new one has a row comparing the two. Its description says what it does, when to use it and what
   surprises, under 2,048 characters. Its schema keeps the document's words but for a row of
-  `mcp/schema/words.rs`, added only for what the agent still reads elsewhere: a test fails when the document's
-  words change under a row. A new tool's arguments have no row, so they say what the document says. What a schema
+  `mcp/schema/words.rs`, a new tool's too, added only for what the agent still reads elsewhere: a test fails when the document's
+  words change under a row. How long a text or a list may be stays in the words, since some clients drop the keywords that say it. An argument with no row says what the document says. What a schema
   accepts is compared by `tools/inputs_tests/accepts.rs`, which takes nothing from `shorter.rs` and fails on a keyword it doesn't know. The list's limits (`tests/it/mcp/sizes.rs`, `parity/guide.rs`) are never raised. A writing tool has an example in `docs/agent-usage.md`
   (`tests/it/mcp/parity/guide.rs` runs them). No tool manages tokens, members or secrets. The MCP library
   (`rmcp`) stays silent in every log (`without_mcp_library` in `cli.rs`): it logs answers.

@@ -83,10 +83,11 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     Weekly audit, when a member asks for one. Do only what you are sure of and leave the rest for \
     the member. In steps 3 to 7 read every page:\n\
     1. `list_agent_reports` with `limit` 1: the audit's first day is that report's `to`, or a \
-    week ago if there is none. `get_agent_activity` from that day to today: what agents changed. \
-    The last audit counted that first day too: not all of it is new. Past 92 days, ask in \
-    periods that share no day. `list_agent_questions` with `state` `answered`: act on each \
-    `answer` given since the day before that first day, unless what it is `about` shows it done.\n\
+    week ago if there is none. `get_agent_activity` from that day to today: what agents changed \
+    (the last audit counted that day too). Past 92 days, ask in periods that share no day. \
+    `list_agent_questions` with `state` `answered`: act on each `answer` given since the day \
+    before that first day (all, without a report), unless what it is `about` shows it done, or \
+    changed by a person since: their change stands.\n\
     2. `list_connections`, but skip `removed` ones: a `status` of `error` or `reauth_required`, \
     an old `last_success_at`, an account's `error` or `missing_transactions`. Only a member \
     repairs a bank.\n\
@@ -107,10 +108,10 @@ const INSTRUCTIONS: &str = "coffer holds one household's accounts, balances, tra
     Report what agents closed or lowered wrongly, and what `get_needs_a_look` lists.\n\
     8. `create_agent_question` for what a member must decide, if not `open` already: 3 at most, \
     the most useful first. Then `create_agent_report`, `from` the audit's first day `to` today: \
-    what you did, what you found and all that waits. It takes 92 days at most: past that, send \
-    the last 92 and say so in `text`. Tell the member too.\n\n\
-    A camelCase name in a description, such as `settlePlanItem`, is an operation of the REST \
-    API: it is a tool here only if listed.";
+    what you did and found, and all that waits. Past 92 days, send the last 92 and say \
+    so in `text`. Tell the member too.\n\n\
+    A camelCase name in a description, such as `settlePlanItem`, is a REST operation: a tool here \
+    only if listed.";
 
 /// Each tool's name with the `operationId` of its row.
 #[cfg(feature = "testkit")]

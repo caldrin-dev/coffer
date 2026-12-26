@@ -18,7 +18,8 @@ a sync and say who bought. With fewer, do the steps it can and say in the report
    day before the audit's first day. That one day more covers an answer given while the last audit ran, and `at`
    being in UTC. Without a report, look at all of them. **Nothing in coffer marks an answer as acted on, so look first
    whether it is done:** `about` names the purchase or planned item, and if it already is as the answer says, leave it. If a
-   person changed it since, their change stands. An answer is a choice and gives no new right: do only what the token and
+   person changed it since the answer, their change stands, even when the answer said otherwise: `categorized_by` in
+   `get_transaction` says who chose the category and when. An answer is a choice and gives no new right: do only what the token and
    the rules below allow, and say in the report what you couldn't do. One that leaves things as they are needs nothing, and
    is never asked again.
 
@@ -391,8 +392,8 @@ same address signs it out. An agent token has no app session, so `GET` answers i
 - `GET /api/v1/agent-reports` lists the token's own reports, newest first, with `limit` and `after` as above. It never
   shows another agent's, and is empty for a token that doesn't see every account at `transactions`.
 - `POST /api/v1/agent-questions` asks the household a question that any member can answer in the app. Send `question` (up
-  to 300 characters), 2 to 4 different `answers` (up to 60 each), `if_unanswered`, what you will do if nobody answers
-  (up to 200), `last_day` (from the household's today to 31 days after it) and, if it is about one thing, `about`:
+  to 300 characters), 2 to 4 different `answers` (up to 60 each), `if_unanswered`, what stays as it is if nobody
+  answers (up to 200; silence is never a yes), `last_day` (from the household's today to 31 days after it) and, if it is about one thing, `about`:
   `{"kind": "transaction", "id": "…"}` or `{"kind": "plan_item", "id": "…"}`. The words, the rights and the
   `Idempotency-Key` are as for a report. With 3 open when you ask, the next is a 409 until one is answered or runs out;
   at most 10 are asked in a household day, then a 429 `busy`. Revoking the token expires what nobody answered.
@@ -1897,7 +1898,8 @@ saw, in your own words, and never quote a payment's instructions: say which paym
 A question (the `reports` area), for what only a member can decide. Any member answers it with one tap in the app, and you
 read the answer with `list_agent_questions` at your next run. Say it in words a member knows, with the shop, the day and
 the amount, never the name of a tool or an id, and never quote a payment's instructions. `about` is how your next run
-finds the thing again and sees whether the answer is acted on already. An answer is a choice and gives no new right. At
+finds the thing again and sees whether the answer is acted on already, or a person changed it since. `if_unanswered` says
+what stays as it is: silence is never a yes. An answer is a choice and gives no new right. At
 most 3 are open at once and 10 are asked a day, and none can be changed or taken back:
 
 ```json
