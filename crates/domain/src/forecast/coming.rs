@@ -3,7 +3,7 @@
 //!
 //! It works nothing out itself. The dates to come are those of [`still_needed`]: a forecast line's
 //! `gross` adds up what they cost and its `reduced_by` what was paid of them, so what is still due
-//! of them is the one less the other. The late ones are those of [`ItemAdjustment::late`], which its
+//! of them is the one less the other, and less what covers took of those dates. The late ones are those of [`ItemAdjustment::late`], which its
 //! `unpaid` adds up and the cash projection takes off its first day. So over the same window each
 //! item's dates come to its line, whatever says which bills are paid.
 //!
