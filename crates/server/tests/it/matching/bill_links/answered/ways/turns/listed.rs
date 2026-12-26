@@ -11,9 +11,24 @@ use super::*;
 /// No turn says anything of a bill after this day.
 const LAST_DAY: &str = "2026-12-31";
 
-fn minor(of: &Value) -> i64 {
-    assert_eq!(of["currency"], "USD");
-    of["minor_units"].as_i64().unwrap()
+/// Some money, which only money of the same currency is less or more than.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Amount {
+    minor: i64,
+    currency: String,
+}
+
+impl Amount {
+    fn of(shown: &Value) -> Self {
+        Self {
+            minor: shown["minor_units"].as_i64().unwrap(),
+            currency: shown["currency"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    fn is_at_least(&self, other: &Self) -> bool {
+        self.currency == other.currency && self.minor >= other.minor
+    }
 }
 
 fn day(of: &Value) -> Date {
@@ -36,8 +51,8 @@ struct Line {
     /// The day the bill had, and which one of its month it was.
     on: Date,
     place: usize,
-    before: i64,
-    after: i64,
+    before: Amount,
+    after: Amount,
     at: Timestamp,
 }
 
@@ -51,8 +66,8 @@ impl Line {
 struct Bill {
     shown: Value,
     /// What payments paid of it and what is left to pay.
-    comes_to: i64,
-    paid: i64,
+    comes_to: Amount,
+    paid: Amount,
 }
 
 /// An item with its bills. One that is paused is read as it would be if it weren't.
@@ -74,7 +89,9 @@ impl State {
     async fn read(home: &Household, id: PlannedItemId, days: &[Date]) -> Self {
         let (server, alice) = (&home.rent.world.server, &home.rent.world.alice);
         let ledger = server.app_state().ledger;
-        let Ok(item) = ledger.get_planned_item(alice, id).await else {
+        let item = ledger.get_planned_item(alice, id).await;
+        // Any other failure says nothing of the item.
+        if matches!(item, Err(LedgerError::NotFound)) {
             return Self {
                 days: Vec::new(),
                 bills: BTreeMap::new(),
@@ -84,7 +101,8 @@ impl State {
                 schedule: Value::Null,
                 schedules: String::new(),
             };
-        };
+        }
+        let item = item.unwrap();
         let filter = BillFilter {
             item: Some(id),
             limit: Some(200),
@@ -251,12 +269,39 @@ impl Bill {
         let is_let_go = !outside.is_null()
             && day(&outside["from"]) <= day(&shown["due_on"])
             && shown["answer"]["said"] != "still_owed";
-        let left = if is_let_go { 0 } else { minor(&shown["left"]) };
-        let paid = minor(&shown["paid"]).min(minor(&shown["amount"]));
+        let [amount, mut paid, left] = ["amount", "paid", "left"].map(|of| Amount::of(&shown[of]));
+        let currencies = [&paid, &left].map(|one| &one.currency);
+        assert_eq!(
+            currencies, [&amount.currency; 2],
+            "a bill in two currencies"
+        );
+        paid.minor = paid.minor.min(amount.minor);
+        let mut comes_to = paid.clone();
+        comes_to.minor += if is_let_go { 0 } else { left.minor };
         Self {
             shown: shown.clone(),
-            comes_to: paid + left,
+            comes_to,
             paid,
+        }
+    }
+
+    /// What it comes to as it `is` after a turn, held against what it came to. The rest of a bill that
+    /// was marked approximate before is no loss once a payment that didn't pay it does, unless
+    /// somebody says that it is still owed. Nothing else makes that mark worth the rest.
+    fn comes_to_as(&self, is: &Self) -> Amount {
+        let had = all(&self.shown["payments"]);
+        let is_new = |paid: &Value| {
+            let mut had = had.iter();
+            had.all(|had| had["transaction"] != paid["transaction"])
+        };
+        let is_freed = self.shown["approximate"] == true
+            && is.shown["state"] == "paid"
+            && is.shown["answer"]["said"] != "still_owed"
+            && all(&is.shown["payments"]).iter().any(is_new);
+        if is_freed {
+            Amount::of(&is.shown["amount"])
+        } else {
+            is.comes_to.clone()
         }
     }
 
@@ -373,7 +418,7 @@ impl Listed {
             }
             let on = in_month(&is.days, line.on).get(line.place).copied();
             let now = on.and_then(|on| is.bills.get(&on));
-            if now.is_some_and(|now| now.comes_to >= line.before) {
+            if now.is_some_and(|now| now.comes_to.is_at_least(&line.before)) {
                 back.push(line.bill());
             }
             let is_known = is_a_members && was.is_known(is, line, since);
@@ -392,11 +437,13 @@ impl Listed {
                 item,
                 on,
                 place: was.place(on),
-                before: bill.comes_to,
-                after: now.map_or(bill.paid, |now| now.comes_to),
+                before: bill.comes_to.clone(),
+                after: now.map_or_else(|| bill.paid.clone(), |now| bill.comes_to_as(now)),
                 at,
             };
-            if line.after < line.before && !back.contains(&line.bill()) {
+            // Of a bill that came to nothing, there is nothing to take off in any currency.
+            let is_less = line.before.minor > 0 && !line.after.is_at_least(&line.before);
+            if is_less && !back.contains(&line.bill()) {
                 lines.push(line);
             }
         }
@@ -408,12 +455,12 @@ impl Listed {
         let shown = all(&page["lowered_by_agents"]["shown"]).iter();
         let shown = shown.map(|one| {
             let (by, on) = (&one["lowered_by"], &one["due_on"]);
-            let [before, after] = [&one["before"], &one["after"]].map(minor);
-            json!([one["item"], on, before, after, by["agent"], by["at"]]).to_string()
+            let amounts = ["before", "after"].map(|of| format!("{:?}", Amount::of(&one[of])));
+            json!([one["item"], on, amounts, by["agent"], by["at"]]).to_string()
         });
         let lines = self.lines.iter().map(|line| {
-            let (before, after) = (line.before, line.after);
-            json!([line.item, line.on, before, after, self.agent, line.at]).to_string()
+            let amounts = [&line.before, &line.after].map(|of| format!("{of:?}"));
+            json!([line.item, line.on, amounts, self.agent, line.at]).to_string()
         });
         let (mut shown, mut lines): (Vec<_>, Vec<_>) = (shown.collect(), lines.collect());
         shown.sort();

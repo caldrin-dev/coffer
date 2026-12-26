@@ -9,7 +9,10 @@ use coffer_store::BillItemSaid;
 use super::*;
 
 mod bank;
+mod kinds;
 mod listed;
+
+use kinds::*;
 
 fn weekly(anchor_on: &str) -> Value {
     json!({"type": "recurring", "every": 1, "unit": "weeks", "anchor_on": anchor_on})
@@ -45,133 +48,6 @@ fn went(on: Date, before: &[Date], after: &[Date]) -> Option<Date> {
     }
     let is_anothers = place(&after).is_some_and(|at| at < before.len());
     (!is_anothers).then_some(on)
-}
-
-/// The kind of turn that says what paid a bill was all of it.
-const ALL_OF_IT: usize = 3;
-/// The kinds that pause the item and take it up again.
-const PAUSES: usize = 18;
-const RESUMES: usize = 19;
-/// The kind that says that a payment paid the storage.
-const PAYS_STORAGE: usize = 11;
-/// The kinds that settle the month of a bill, as paid and as skipped.
-const SETTLES: [usize; 2] = [8, 9];
-/// The kind of turn that deletes the item.
-const DELETES: usize = 24;
-/// The kind that says at once that a payment may pay again and that it was all of the bill.
-const ALLOWS_ALL_OF_IT: usize = 25;
-/// The kinds that say something once of the item: it ended, it didn't, it is paid where coffer can't
-/// see, it isn't, and what this payment paid is what it costs now.
-const ENDS: usize = 26;
-const GOES_ON: usize = 27;
-const PAID_OUTSIDE: usize = 28;
-const SEEN_AGAIN: usize = 29;
-const COSTS_NOW: usize = 30;
-/// The kinds that say nothing of any bill, and reach a payment or what its link rests on: where it is
-/// filed, its deletion or merge, the name of the rent, whether the account counts, and the zone.
-const FILES: usize = 12;
-const FILES_BACK: usize = 31;
-const DELETES_A_PAYMENT: usize = 32;
-const MERGES: usize = 33;
-const TAKES_THE_NAME_OFF: usize = 34;
-const NAMES: usize = 35;
-const LEAVES_THE_ACCOUNT_OUT: usize = 36;
-const COUNTS_THE_ACCOUNT: usize = 37;
-/// To where the day of the last payment hasn't come, and to where it has.
-const MOVES_WEST: usize = 38;
-const MOVES_EAST: usize = 39;
-const LAST: usize = MOVES_EAST;
-/// The kind that says that a payment paid 50 of the rent and the storage with the rest. A bank's
-/// turns are the kinds before it.
-const SHARES: usize = 44;
-
-/// The changes of plan that a turn makes, from kind 13 on.
-fn plan_changes() -> [Value; 11] {
-    let costs = |minor_units: i64, from: &str| json!({"amount": {"minor_units": minor_units, "currency": "USD"}, "effective_from": from});
-    let mut ends = monthly(NOVEMBER);
-    ends["end_on"] = json!("2026-11-30");
-    [
-        costs(1_200, "this_month"),
-        costs(400, "next_month"),
-        json!({"schedule": monthly("2026-11-08")}),
-        json!({"schedule": monthly(NOVEMBER)}),
-        json!({"schedule": ends}),
-        json!({"active": false}),
-        json!({"active": true}),
-        json!({"schedule": weekly(NOVEMBER)}),
-        json!({"schedule": weekly("2026-11-06")}),
-        json!({"schedule": weekly("2026-11-12")}),
-        costs(1, "this_month"),
-    ]
-}
-
-/// A member's turn is mostly one that says something of a whole bill, and an agent's any there is.
-fn turns() -> impl Strategy<Value = Vec<Move>> {
-    let all = ALLOWS_ALL_OF_IT;
-    let of_item = [ENDS, GOES_ON, PAID_OUTSIDE, SEEN_AGAIN, COSTS_NOW];
-    // 16 and 17 take the end off a monthly schedule and give it one.
-    let mut members = vec![
-        0, 1, 1, 3, 3, 6, 6, 7, 8, 9, 10, 15, 16, 17, 18, 21, 23, all, all,
-    ];
-    members.extend(of_item);
-    members.extend([FILES, SHARES, SHARES]);
-    members.extend(FILES_BACK..=LAST);
-    let mut agents = vec![
-        0, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, FILES, 13, 14, 15, 16, 17, 18, 19,
-        20, 21, 22, 23, DELETES, all, SHARES, SHARES, SHARES,
-    ];
-    agents.extend(of_item.iter().chain(&of_item));
-    agents.extend((FILES_BACK..=LAST).chain(FILES_BACK..=LAST));
-    let turn = |kinds: Vec<usize>, by_agent: bool| {
-        let kinds = proptest::sample::select(kinds);
-        // Of a weekly schedule, 3 is the last of November and 4 is of December.
-        let on = prop_oneof![
-            3 => Just(0_usize),
-            2 => Just(1_usize),
-            1 => Just(2_usize),
-            2 => Just(3_usize),
-            1 => Just(4_usize),
-        ];
-        (kinds, 0..3_usize, on).prop_map(move |(kind, payment, on)| Move {
-            kind,
-            payment,
-            on,
-            by_agent,
-        })
-    };
-    let alone = prop_oneof![
-        4 => turn(members, false),
-        6 => turn(agents, true),
-        1 => turn(bank::kinds(), false),
-    ];
-    let some = prop_oneof![
-        11 => alone.prop_map(|one| vec![one]),
-        1 => shared_and_corrected(),
-    ];
-    proptest::collection::vec(some, 2..16).prop_map(|turns| turns.concat())
-}
-
-/// Turns that seldom meet by chance: an agent shares a payment, a member says the same of the
-/// storage's part, the bank corrects it to less, and the agent lets go of the rent. The member's word
-/// is the heavier, so what the rent was paid is only known with the storage beside it.
-fn shared_and_corrected() -> impl Strategy<Value = Vec<Move>> {
-    let lets_go = proptest::sample::select(vec![DELETES, DELETES, PAID_OUTSIDE]);
-    (0..2_usize, lets_go).prop_map(|(payment, lets_go)| {
-        let turns = [
-            (SHARES, true),
-            (PAYS_STORAGE, false),
-            (bank::CORRECTS, false),
-            (lets_go, true),
-        ];
-        // Of the day 1, the bank's correction is one to less.
-        let turns = turns.map(|(kind, by_agent)| Move {
-            kind,
-            payment,
-            on: usize::from(kind == bank::CORRECTS),
-            by_agent,
-        });
-        turns.into()
-    })
 }
 
 /// The household that takes turns: 900 of the 1,000 of the first bill are paid, by name.
@@ -311,7 +187,7 @@ impl Household {
                 let on = [NOVEMBER, DECEMBER][usize::from(is_december)];
                 self.pays_storage(by, on, payment).await.map(|_| ())
             }
-            FILES | FILES_BACK..=LAST => self.reach(one, by).await,
+            FILES | FILES_BACK..=LAST | MARKS | UNMARKS => self.reach(one, by).await,
             DELETES => ledger.delete_planned_item(by, item).await,
             ALLOWS_ALL_OF_IT => {
                 let mut body = answer(&on.to_string(), "paid_in_full");
@@ -322,9 +198,8 @@ impl Household {
                 let said = rent.says(by, said_of_item(one, on, payment)).await;
                 said.map(|_| ())
             }
-            kind => {
-                let patch = plan_changes()[kind - 13].clone();
-                let patch = serde_json::from_value(patch).unwrap();
+            _ => {
+                let patch = serde_json::from_value(one.plan_change()).unwrap();
                 let changed = ledger.update_planned_item(by, item, patch).await;
                 changed.map(|_| ())
             }
@@ -362,18 +237,26 @@ impl Household {
                 let other = self.payments[(one.payment + 1) % self.payments.len()];
                 ledger.merge(by, payment, other, true).await?;
             }
-            TAKES_THE_NAME_OFF | NAMES => {
+            TAKES_THE_NAME_OFF | NAMES | MARKS | UNMARKS => {
                 let listed = json!(ledger.bill_names(by).await?);
                 let mut items = listed["items"].as_array().unwrap().iter();
-                let revision = &items.find(|one| one["item"] == rent.item).unwrap()["revision"];
-                let name = json!({"words": "purchase", "sells_more": false, "state": "confirmed"});
-                let names = if one.kind == NAMES {
-                    vec![name]
-                } else {
-                    Vec::new()
+                let of = items.find(|one| one["item"] == rent.item).unwrap();
+                let mut says = json!({"item": rent.item, "revision": of["revision"]});
+                let name = |words: &Value, more: &Value, state: &Value| json!({"words": words, "sells_more": more, "state": state});
+                says["names"] = match one.kind {
+                    TAKES_THE_NAME_OFF => json!([]),
+                    NAMES => json!([name(&json!("purchase"), &json!(false), &json!("confirmed"))]),
+                    // The names it has stay.
+                    _ => {
+                        let has = of["names"].as_array().unwrap().iter();
+                        has.map(|had| name(&had["words"], &had["sells_more"], &had["state"]))
+                            .collect()
+                    }
                 };
-                let body = json!([{"item": rent.item, "revision": revision, "names": names}]);
-                let operations = serde_json::from_value(body).unwrap();
+                if [MARKS, UNMARKS].contains(&one.kind) {
+                    says["approximate"] = json!(one.kind == MARKS);
+                }
+                let operations = serde_json::from_value(json!([says])).unwrap();
                 ledger.set_bill_names(by, operations).await?;
             }
             LEAVES_THE_ACCOUNT_OUT | COUNTS_THE_ACCOUNT => {
@@ -444,6 +327,8 @@ impl Household {
         // ends nothing: the bill that it closed keeps the amount it was paid at (§7).
         let idle = &shown["plan_item"]["links_not_counted"]["shown"];
         let idle = idle.as_array().unwrap();
+        let mut links = self.rent.stored().await.payments;
+        links.retain(|link| link.bill.item == id(&self.rent.item));
         let is_closed_but_for_now = |bill: &&Value| {
             let idle = idle.iter().filter(|link| {
                 link["due_on"] == bill["due_on"] && link["why"] == "payment_not_counted"
@@ -456,14 +341,16 @@ impl Household {
             let is_all_of_it = bill["answer"]["said"] == "paid_in_full";
             let would_pay = paid.sum::<i64>() + idle.iter().sum::<i64>();
             let is_paid = bill["amount"]["minor_units"].as_i64().unwrap() <= would_pay;
-            !idle.is_empty() && (is_all_of_it || is_paid)
+            // One of a bill that was approximate as it came pays it whole.
+            let mut links = links.iter();
+            let is_whole = links.any(|link| link.closes && bill["due_on"] == json!(link.bill.on));
+            !idle.is_empty() && (is_all_of_it || is_paid || is_whole)
         };
         let open = shown["bills"].as_array().unwrap().iter().filter(open);
         for bill in open.filter(|one| !is_closed_but_for_now(one)) {
             let on: Date = bill["due_on"].as_str().unwrap().parse().unwrap();
             let month = coffer_domain::plan::CalendarMonth::of(on).unwrap();
-            let planned = item.values_in(month).amount.minor_units;
-            let is_as_planned = bill["amount"]["minor_units"] == planned;
+            let is_as_planned = bill["amount"] == json!(item.values_in(month).amount);
             assert!(is_as_planned, "an open bill isn't at the planned amount");
         }
     }
@@ -704,7 +591,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         // What was said of a bill goes along to its new day, whoever changes the schedule.
         let had = home.days.clone();
         if (13..DELETES).contains(&one.kind) && done.is_ok() {
-            let schedule = &plan_changes()[one.kind - 13]["schedule"];
+            let schedule = &one.plan_change()["schedule"];
             if !schedule.is_null() && is_over {
                 // November keeps the days it had.
                 home.days = home.planned_days().await;
@@ -751,7 +638,7 @@ async fn members_words_stand(is_weekly: bool, is_over: bool, turns: Vec<Move>) {
         for (on, was) in &mut given {
             let now = now.get(on);
             // Taken up again, it shows what the turns meanwhile left to pay it.
-            if (FILES_BACK..=LAST).contains(&one.kind) || one.kind == RESUMES {
+            if one.reaches_links() || one.kind == RESUMES {
                 was.may_be_paid_by_others(now);
             }
             let is_as_it_was = was.stands_as(now, is_paused);

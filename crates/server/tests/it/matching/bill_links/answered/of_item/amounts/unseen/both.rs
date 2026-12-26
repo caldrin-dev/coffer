@@ -73,6 +73,35 @@ async fn a_payment_of_an_approximate_bill_is_no_line() {
     assert_eq!(rent.lowered().await, [], "it was paid");
 }
 
+/// 400 paid the approximate bill whole. The agent says that only 250 of them did, which no other
+/// payment makes up for.
+#[tokio::test]
+async fn less_of_the_payment_of_an_approximate_bill_is_listed() {
+    let rent = rent().await;
+    assert_eq!(rent.marks(true).await, 200);
+    let part = rent.pay("2026-11-06", 400).await;
+    assert_eq!(rent.agent_tells(paid_by(NOVEMBER, part)).await.0, 200);
+    assert_eq!(rent.lowered().await, []);
+    rent.a_second_goes_by();
+
+    let mut less = paid_by(NOVEMBER, part);
+    less["paid_by"][0]["minor_units"] = json!(250);
+    assert_eq!(rent.agent_tells(less).await.0, 200);
+
+    assert_eq!(rent.stands(NOVEMBER).await, json!(["paid", 1_000, 0]));
+    assert_eq!(rent.lowered().await, november(400, 250));
+}
+
+/// The rent costs as many euros as it did dollars: what it came to in dollars is gone all the same.
+#[tokio::test]
+async fn as_much_in_another_currency_is_not_as_much() {
+    let rent = rent().await;
+    let mut euros = plans(1_000, "this_month");
+    euros["amount"]["currency"] = json!("EUR");
+    rent.agent_patches(euros).await;
+    assert_eq!(rent.lowered().await, november(1_000, 1_000));
+}
+
 /// Alice paused the rent in November. The agent changes something else around the midnight that
 /// makes December a whole month of the pause, whichever reading of the clock that falls between.
 #[tokio::test]
