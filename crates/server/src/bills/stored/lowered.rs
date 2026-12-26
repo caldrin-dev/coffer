@@ -16,46 +16,90 @@ use std::mem::discriminant;
 use coffer_domain::bills::{Bill, BillId, Bills, DueDate, Weight};
 use coffer_domain::ids::{PlannedItemId, TransactionId};
 use coffer_domain::money::Money;
-use coffer_domain::plan::CalendarMonth;
+use coffer_domain::plan::{CalendarMonth, PlanItemType};
 use coffer_store::{
-    BillItemSaid, BillMatcher, BillPaymentScope, ItemBills, LinkMadeBy, LoweredBill, SaidBy,
-    StoreError, StoreTx,
+    BillItemSaid, BillMatcher, BillPauseRecord, BillPaymentScope, ItemBills, LinkMadeBy,
+    LoweredBill, SaidBy, StoreError, StoreTx,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
 
-use super::super::Matcher;
-use super::super::input;
+use super::super::input::{self, ReadItem};
+use super::super::{Household, Matcher};
 use super::whole::ONE_BY_ONE;
 use super::{Payments, Plan, StoredBills, is_open, whole};
 
-/// The days of `dates` in the month of `on`, in order.
-fn in_month(dates: &[DueDate], on: Date) -> impl Iterator<Item = Date> {
-    let days = dates.iter().map(DueDate::on);
-    days.filter(move |day| day.first_of_month() == on.first_of_month())
+/// The days an item has bills on.
+#[derive(Clone, Copy)]
+struct Days<'a> {
+    dates: &'a [DueDate],
+    /// It has one bill, the same one whatever month it moves to.
+    is_one_off: bool,
 }
 
-/// Which bill of its month that of `on` is, 0 for the first.
-fn place(dates: &[DueDate], on: Date) -> i64 {
-    let before = in_month(dates, on).filter(|day| *day < on);
-    before.fold(0, |place, _| place + 1)
-}
+impl<'a> Days<'a> {
+    fn of(household: &'a Household, item: PlannedItemId) -> Self {
+        let mut items = whole(&household.read);
+        let dates = household.dates.get(&item);
+        Self {
+            dates: dates.map_or(&[], Vec::as_slice),
+            is_one_off: items.any(|one| {
+                one.item.id == item && one.item.schedule.item_type() == PlanItemType::OneOff
+            }),
+        }
+    }
 
-/// Whether the bill of `on`, among the `dates` of its item, is the one that `entry` is about. A day
-/// that has no bill is only itself.
-fn is_of(entry: &LoweredBill, on: Date, dates: &[DueDate]) -> bool {
-    let of = entry.bill.on;
-    if dates.iter().any(|due| due.on() == on) {
-        of.first_of_month() == on.first_of_month() && place(dates, on) == entry.place
-    } else {
-        of == on
+    /// The month that the bill of `on` is told by, none for a one-off.
+    fn month(self, on: Date) -> Option<Date> {
+        (!self.is_one_off).then(|| on.first_of_month())
+    }
+
+    /// Those in the month of `on`, in order.
+    fn beside(self, on: Date) -> impl Iterator<Item = Date> {
+        let days = self.dates.iter().map(DueDate::on);
+        days.filter(move |day| self.month(*day) == self.month(on))
+    }
+
+    /// Which bill of its month that of `on` is, 0 for the first.
+    fn place(self, on: Date) -> i64 {
+        let before = self.beside(on).filter(|day| *day < on);
+        before.fold(0, |place, _| place + 1)
+    }
+
+    /// Whether the bill of `on` is the one that `entry` is about. A day that has no bill is only
+    /// itself.
+    fn is_of(self, entry: &LoweredBill, on: Date) -> bool {
+        let of = entry.bill.on;
+        if self.dates.iter().any(|due| due.on() == on) {
+            self.month(of) == self.month(on) && self.place(on) == entry.place
+        } else {
+            of == on
+        }
     }
 }
 
 impl StoredBills {
     pub(crate) fn is_bill_of(&self, entry: &LoweredBill, on: Date) -> bool {
-        let dates = self.household.dates.get(&entry.bill.item);
-        is_of(entry, on, dates.map_or(&[], Vec::as_slice))
+        Days::of(&self.household, entry.bill.item).is_of(entry, on)
+    }
+}
+
+/// An open pause leaves no bill owed for less by itself, as its own line says it. One that an agent
+/// began counts as if it weren't there, so whoever ends it lets go of the months it covered. Any
+/// other counts as if it ended in `month`, this one: those months are free already.
+fn as_if_taken_up(bills: &mut ItemBills, month: CalendarMonth) {
+    if bills.item.active {
+        return;
+    }
+    bills.item.active = true;
+    let is_agents = |one: &BillPauseRecord| {
+        let act = one.paused.filter(|_| one.resumed_in.is_none());
+        act.is_some_and(|act| act.by.weight() != Weight::Member)
+    };
+    let pauses = &mut bills.records.pauses;
+    pauses.retain(|one| !is_agents(one));
+    for pause in pauses {
+        pause.resumed_in.get_or_insert(month);
     }
 }
 
@@ -77,11 +121,16 @@ impl Side {
         let mut there = tx.bill_item_ids().await?.rows;
         there.retain(|item| items.contains(item));
         let touched = tx.bills_touched().await?;
-        let read = if there.len() <= ONE_BY_ONE {
+        let mut read = if there.len() <= ONE_BY_ONE {
             input::read_each(tx, there, month, &touched).await?
         } else {
             input::read_items(tx, month, &touched).await?.0
         };
+        for one in &mut read {
+            if let ReadItem::Whole(bills) = one {
+                as_if_taken_up(bills, month);
+            }
+        }
         let plan = Plan::new(read, day, BTreeSet::new());
         let linked = plan.links.iter().map(|link| link.transaction);
         let linked: BTreeSet<TransactionId> = linked.collect();
@@ -102,16 +151,18 @@ impl Side {
         !input::failing(&self.plan.household.read).any(|one| one == item)
     }
 
-    fn dates(&self, item: PlannedItemId) -> &[DueDate] {
-        let dates = self.plan.household.dates.get(&item);
-        dates.map_or(&[], Vec::as_slice)
+    fn days(&self, item: PlannedItemId) -> Days<'_> {
+        Days::of(&self.plan.household, item)
     }
 
-    /// The bill that has now the `place` that of `was` had in its month, by its day.
+    /// The bill that has now the `place` that of `was` had in its month, by its day. A one-off that is
+    /// put off to another month after this one isn't owed as it was.
     fn same(&self, was: BillId, place: i64) -> Option<BillId> {
-        let mut days = in_month(self.dates(was.item), was.on);
+        let mut days = self.days(was.item).beside(was.on);
         let on = days.nth(usize::try_from(place).ok()?)?;
-        Some(BillId { on, ..was })
+        let month = on.first_of_month();
+        let is_put_off = month > self.day.first_of_month() && month != was.on.first_of_month();
+        (!is_put_off).then_some(BillId { on, ..was })
     }
 
     /// Whether something is linked to `bill` or somebody answered for it.
@@ -156,12 +207,12 @@ impl Side {
         let Some(bills) = self.item(entry.bill.item) else {
             return Vec::new();
         };
-        let dates = self.dates(entry.bill.item);
+        let days = self.days(entry.bill.item);
         let answers = bills.records.answers.iter();
-        let answers = answers.filter(|one| is_of(entry, one.answer.bill.on, dates));
+        let answers = answers.filter(|one| days.is_of(entry, one.answer.bill.on));
         let answers = answers.map(|one| (one.answer.said.as_str().to_owned(), one.by, one.at));
         let links = bills.records.payments.iter();
-        let links = links.filter(|one| is_of(entry, one.bill.on, dates));
+        let links = links.filter(|one| days.is_of(entry, one.bill.on));
         let links = links.filter_map(|one| match one.made_by {
             LinkMadeBy::Person(by) => Some((one.transaction.to_string(), by, one.created_at)),
             LinkMadeBy::Name | LinkMadeBy::Exact => None,
@@ -182,7 +233,7 @@ impl Side {
             return false;
         };
         let links = was.records.payments.iter();
-        let mut links = links.filter(|one| is_of(entry, one.bill.on, before.dates(item)));
+        let mut links = links.filter(|one| before.days(item).is_of(entry, one.bill.on));
         links.any(|link| {
             let mut refused = is.records.refusals.iter();
             refused.any(|one| one.transaction == link.transaction)
@@ -203,7 +254,7 @@ fn paid_of(bill: &Bill) -> Money {
 fn lowered(was: &Side, is: &Side, bill: &Bill) -> Option<(i64, Money, Money)> {
     let (id, before) = (bill.id, was.comes_to(bill, false));
     let had = was.item(id.item)?;
-    let place = place(was.dates(id.item), id.on);
+    let place = was.days(id.item).place(id.on);
     let now = is.same(id, place);
     let is_later = CalendarMonth::of(id.on).ok() > CalendarMonth::of(was.day).ok();
     if is_later && !was.is_spoken_of(id) && !now.is_some_and(|now| is.is_spoken_of(now)) {
@@ -247,7 +298,7 @@ impl Matcher {
             if !items.contains(&item) || !is.can_be_read(item) {
                 continue;
             }
-            let bill = (item, entry.bill.on.first_of_month(), entry.place);
+            let bill = (item, is.days(item).month(entry.bill.on), entry.place);
             let now = is.same(entry.bill, entry.place);
             let now = now.and_then(|now| is.stand.get(now)).map(|now| {
                 let was_approximate = was.item(item).is_some_and(ItemBills::is_approximate);
@@ -277,7 +328,7 @@ impl Matcher {
                 continue;
             };
             let (id, item) = (bill.id, was.item(bill.id.item));
-            if back.contains(&(id.item, id.on.first_of_month(), place)) {
+            if back.contains(&(id.item, is.days(id.item).month(id.on), place)) {
                 continue;
             }
             let entry = LoweredBill {

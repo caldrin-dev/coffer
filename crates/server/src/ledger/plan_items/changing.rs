@@ -3,7 +3,7 @@
 
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
-use coffer_domain::plan::{CalendarMonth, EffectiveFrom, PlanValues};
+use coffer_domain::plan::{CalendarMonth, EffectiveFrom, PlanItemType, PlanValues};
 use coffer_store::{BillItemSaid, BillPauseAct, PlannedItemRecord, SettlementRecord, StoreTx};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -96,7 +96,10 @@ pub(in crate::ledger) async fn change_in(
         };
         let since = versions.iter().filter_map(says_cost);
         let since = since.chain(schedule.as_ref().map(|new| new.asked)).min();
-        let every = changes.schedule.is_some().then_some(Date::ZERO);
+        // A one-off has one bill, whatever month it was in.
+        let is_one_off = current.schedule.item_type() == PlanItemType::OneOff;
+        let is_every = changes.schedule.is_some() || (is_one_off && since.is_some());
+        let every = is_every.then_some(Date::ZERO);
         if let Some(from) = every.or(since.map(CalendarMonth::first_day)) {
             tx.end_lowered_bills(id, from, now).await?;
         }

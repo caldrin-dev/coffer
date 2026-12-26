@@ -68,7 +68,7 @@ async fn a_bill_that_is_gone_is_listed_though_another_has_its_day() {
 async fn days_and_amount_changed_at_once_list_each_bill_once() {
     let rent = Rent::weekly().await;
     let fewer = days_at(&monthly("2026-11-08"), 700);
-    let mut all = each(&["2026-11-08"], 1_000, 700);
+    let mut all = each(&[FIRST], 1_000, 700);
     all.extend(each(&[SECOND, THIRD, FOURTH], 1_000, 0));
     assert_eq!(listed_after(&rent, &[fewer]).await, all);
 
@@ -79,18 +79,21 @@ async fn days_and_amount_changed_at_once_list_each_bill_once() {
     assert_eq!(listed_after(&rent, &[more]).await, first);
 }
 
-/// Each bill goes to another day between two cuts of the amount, and is listed once, on the day it
-/// has now, until the amount is back.
+/// Each bill goes to another day between two cuts of the amount. Each cut has its own line, on the day
+/// the bill had then, until the amount is back.
 #[tokio::test]
-async fn a_bill_that_moves_between_two_cuts_is_listed_once() {
+async fn a_bill_that_moves_between_two_cuts_has_a_line_for_each() {
     let rent = Rent::weekly().await;
     let [cut, again, back] = [700, 400, 1_000].map(|minor| plans(minor, "this_month"));
     let friday = days(&every_week_from("2026-11-06"));
     let on = ["2026-11-06", "2026-11-13", "2026-11-20", "2026-11-27"];
+    let mut both = each(&[FIRST, SECOND, THIRD, FOURTH], 1_000, 700);
     let listed = listed_after(&rent, &[cut, friday]).await;
-    assert_eq!(listed, each(&on, 1_000, 700));
+    assert_eq!(listed, both);
+    both.extend(each(&on, 700, 400));
+    both.sort();
     let listed = listed_after(&rent, &[again]).await;
-    assert_eq!(listed, each(&on, 1_000, 400));
+    assert_eq!(listed, both);
     assert_eq!(listed_after(&rent, &[back]).await, []);
 }
 
@@ -101,7 +104,7 @@ async fn a_bill_moved_under_a_members_word_is_listed() {
     let rent = super::rent().await;
     rent.alice_tells(outside("2026-11-06")).await;
     let moved = days(&monthly("2026-11-08"));
-    let closed = each(&["2026-11-08"], 1_000, 0);
+    let closed = each(&[FIRST], 1_000, 0);
     assert_eq!(listed_after(&rent, &[moved]).await, closed);
 }
 

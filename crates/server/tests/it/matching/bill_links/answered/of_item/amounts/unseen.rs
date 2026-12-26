@@ -4,6 +4,8 @@
 
 mod days;
 mod history;
+mod one_offs;
+mod pauses;
 
 use super::super::super::reached::{bank, lists};
 use super::*;
@@ -108,6 +110,7 @@ async fn a_payment_taken_back_under_paid_outside_is_listed() {
     assert_eq!(rent.agent_tells(paid_by(NOVEMBER, others)).await.0, 200);
     assert_eq!(rent.agent_tells(outside(NOVEMBER)).await.0, 200);
     assert_eq!(rent.lowered().await, []);
+    rent.a_second_goes_by();
 
     assert_eq!(rent.agent_undoes(NOVEMBER).await.0, 200);
 
@@ -215,6 +218,7 @@ async fn an_amount_lowered_during_a_pause_is_listed() {
     let rent = rent().await;
     rent.agent_patches(json!({"active": false})).await;
     assert_eq!(rent.lowered().await, [], "a pause forgives no bill so far");
+    rent.a_second_goes_by();
     rent.agent_plans(400).await;
     assert_eq!(rent.lowered().await, november(1_000, 400));
     rent.agent_patches(json!({"active": true})).await;
@@ -343,8 +347,10 @@ async fn next_months_plan_and_a_members_change_are_not_listed() {
 async fn an_entry_goes_when_the_amount_is_back_or_a_member_speaks() {
     let rent = rent().await;
     rent.agent_plans(700).await;
+    rent.a_second_goes_by();
     rent.agent_plans(400).await;
-    assert_eq!(rent.lowered().await, november(1_000, 400), "each bill once");
+    let both = [november(700, 400), november(1_000, 700)].concat();
+    assert_eq!(rent.lowered().await, both, "each cut, the latest first");
     rent.agent_plans(700).await;
     assert_eq!(rent.lowered().await, november(1_000, 700));
     rent.agent_plans(1_000).await;
