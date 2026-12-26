@@ -91,6 +91,12 @@ impl ItemAdjustment {
         self.bills.get(found.ok()?)
     }
 
+    /// Its bills dated before `as_of` that money is still held for, by date: what `unpaid` adds up.
+    pub(super) fn late(&self, as_of: Date) -> impl Iterator<Item = &bills::Bill> {
+        let held = self.bills.iter().filter(|bill| bill.is_held);
+        held.filter(move |bill| bill.id.on < as_of)
+    }
+
     /// Whether a person settled its date `on`.
     pub(super) fn is_settled(&self, on: Date) -> bool {
         self.bill_on(on)

@@ -11,13 +11,13 @@ use coffer_domain::spending_comparison::AccountHistory;
 use coffer_domain::transfer_rate::CrossCurrencyLink;
 use jiff::civil::Date;
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Sqlite, SqliteConnection, Transaction};
 
 use crate::convert::{int, parsed};
 use crate::spending::Narrowed;
 use crate::spending_sql::{spendable, the_households};
 use crate::transfer_rates;
-use crate::{SpendingFilter, Store, StoreError};
+use crate::{SpendingFilter, Store, StoreError, StoreTx};
 
 /// Each of the household's accounts with a posted transaction, whatever it is, with the day of
 /// the first and whether spending may be on it.
@@ -81,19 +81,32 @@ impl Store {
             .iter()
             .map(history_from_row)
             .collect::<Result<_, _>>()?;
-        let set_apart = sqlx::query(SET_APART)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(StoreError::from_sqlx)?
-            .iter()
-            .map(|row| parsed(row, "id"))
-            .collect::<Result<_, _>>()?;
+        let set_apart = set_apart(&mut tx).await?;
         Ok(SpendingComparisonRead {
             tx,
             filter,
             accounts,
             set_apart,
         })
+    }
+}
+
+async fn set_apart(conn: &mut SqliteConnection) -> Result<BTreeSet<CategoryId>, StoreError> {
+    let rows = sqlx::query(SET_APART)
+        .fetch_all(conn)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+    rows.iter().map(|row| parsed(row, "id")).collect()
+}
+
+impl StoreTx {
+    /// The categories set apart now.
+    ///
+    /// # Errors
+    ///
+    /// Backend failures, or an id that no longer parses.
+    pub async fn categories_set_apart(&mut self) -> Result<BTreeSet<CategoryId>, StoreError> {
+        set_apart(&mut self.tx).await
     }
 }
 

@@ -25,7 +25,7 @@ const OPERATIONS: &[(&str, &str)] = &[
     ),
     (
         "report",
-        "dryRunRule getBuckets getCashProjection getForecast whatIfForecast getFreeMoney
+        "dryRunRule getBuckets getCashProjection getComing getForecast whatIfForecast getFreeMoney
          getFuture getNeedsALook getNetWorth getNetWorthChange getPlanVsActual getSpending
          getSpendingComparison listBillNames listBills listBuyers",
     ),

@@ -15,7 +15,8 @@ use crate::http::problem::{CommonProblems, Problem};
 /// assignee in an edit, takes who a bank's name for a buyer is (`listBuyers`, `setBuyer`) and
 /// whose an account is (`setAccountHolders`), holds the question whether anything changed
 /// until something does (`getChanges` with `since` and `wait`), says why net worth moved,
-/// with what was paid into investments against what they earned (`getNetWorthChange`), and lists
+/// with what was paid into investments against what they earned (`getNetWorthChange`), lists
+/// each bill, income and one-off to come by date (`getComing`), and says
 /// what changed since the revision a refused change was decided on (`stale` of a problem).
 const LEVEL: u32 = 3;
 

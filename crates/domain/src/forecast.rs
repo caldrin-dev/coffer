@@ -19,6 +19,7 @@ mod bills_paid;
 mod book;
 mod buckets;
 mod cautions;
+mod coming;
 mod covers;
 mod free_money;
 mod income_arrived;
@@ -42,6 +43,10 @@ pub use bill_matching::{
 pub use buckets::{
     Bucket, BucketKind, BucketPayment, BucketPeriod, BucketTotals, Buckets, BucketsInput,
     EmergencyFundBucket, GoalBucket, LongBudget, Pace, compute_buckets, long_budgets,
+};
+pub use coming::{
+    COMING_MAX_DATES, COMING_MAX_MONTHS, Coming, ComingDate, ComingError, ComingGoal, ComingKind,
+    coming_through, coming_through_at_most, compute_coming,
 };
 pub use covers::{CoverInput, covers_read_from, goal_draws};
 pub use free_money::{FreeMoney, FreeMoneyCurrency, MUST_PAY_DAYS, StillNeed, compute_free_money};
