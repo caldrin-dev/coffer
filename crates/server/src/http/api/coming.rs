@@ -36,11 +36,22 @@ pub struct ComingQuery {
     description = "Each bill, income and one-off that the plan has from `as_of`, the household's \
                    today, through `through`, by date, and what is late. They are the dates that \
                    `getForecast` counts: over the same days, an item's `still_due` add up to its \
-                   line's `gross` for those to come and to its `unpaid` for the `late` ones.\n\n\
+                   line's `gross` for those to come and to its `unpaid` for the `late` ones. \
+                   `through` includes that day for money both ways. A forecast's window may not: \
+                   where the month that ends it is too short for today's day (one month from 31 \
+                   January ends with February), it counts that last day's money out and not its \
+                   income.\n\n\
                    A bill or one-off dated before today that nothing paid is listed at its own \
                    date, `late`, for as long as the forecast counts it: through the end of the \
-                   month after its own. One that is paid, matched up to 7 days early or settled \
-                   (`settlePlanItem`) is left out, and so is income that already arrived. Income \
+                   month after its own. As in the forecast, one of last month dated before the \
+                   household's first posted transaction isn't listed, nor any of last month's \
+                   while there is none, since coffer can't say whether it was paid.\n\n\
+                   A bill or one-off that is paid, matched up to 7 days early or settled \
+                   (`settlePlanItem`) is left out, and so is income that already arrived. Paid \
+                   here is what the forecast says: it goes by the payments it finds and by the \
+                   months that were settled. It doesn't read the links, the answers and \
+                   `paid_outside` of `listBills` yet, so a bill said to be paid there can still be \
+                   listed here, and the two may differ, as with `getForecast`. Income \
                    due today is left out too, since a balance may already show it; income expected \
                    in an account that doesn't count as cash is listed, though the forecast adds it \
                    to nothing. What a cover moves this month changes no date's amount: the \

@@ -167,6 +167,50 @@ async fn the_dates_are_those_of_the_forecast() {
     assert_eq!(coming["dates"][0]["name"], "Roof", "the late one is first");
 }
 
+/// The rent of 3 November is said to be paid where coffer can't see. Whether the forecast still
+/// counts it or not, the dates say the same.
+#[tokio::test]
+async fn a_bill_said_paid_outside_is_listed_as_long_as_the_forecast_counts_it() {
+    let world = world().await;
+    let checking = world.funded("Checking", 1_000_000).await;
+    let (home, other) = (world.expense("Home").await, world.expense("Other").await);
+    world.spend(checking, "2026-10-01", 100, other).await;
+    let rent = outflow("Rent", 90_000, home, &monthly("2026-11-03"));
+    let rent = world.item(&rent).await;
+    let uri = format!("/api/v1/bills?item={}", rent.as_str().unwrap());
+    let revision = world.read(&uri).await["plan_items"][0]["revision"].clone();
+    let said = json!({"revision": revision, "paid_outside_from": "2026-11-03"});
+    let bills = format!("{ITEMS}/{}/bills", rent.as_str().unwrap());
+    world.admin_send(Method::PUT, &bills, &said).await;
+    let listed = world.read(&uri).await;
+    let mut listed = listed["items"].as_array().unwrap().iter();
+    let november = listed
+        .find(|one| one["due_on"] == "2026-11-03")
+        .expect("listed");
+    assert_eq!(november["state"], "paid", "the list of bills has the word");
+
+    // The last day of a 3-month forecast from 15 November.
+    let coming = world.coming("2027-02-14").await;
+
+    let mut sums = (0, 0);
+    for (still_due, late) in field(&coming, "still_due")
+        .iter()
+        .zip(field(&coming, "late"))
+    {
+        let due = still_due.2["minor_units"].as_i64().unwrap();
+        *(if late.2 == true {
+            &mut sums.1
+        } else {
+            &mut sums.0
+        }) += due;
+    }
+    let forecast = world.read("/api/v1/forecast?horizon_months=3").await;
+    let lines = forecast["items"].as_array().unwrap();
+    assert_eq!(lines.len(), 1);
+    let minor = |field: &str| lines[0][field]["minor_units"].as_i64().unwrap();
+    assert_eq!(sums, (minor("gross"), minor("unpaid")));
+}
+
 /// The phone's card changes on the 24th, between the bills of the 20th and the 27th.
 #[tokio::test]
 async fn each_date_has_what_is_said_of_its_own_day() {

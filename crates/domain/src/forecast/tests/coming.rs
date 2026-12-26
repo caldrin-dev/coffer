@@ -114,6 +114,62 @@ fn what_is_settled_paid_early_or_arrived_early_is_left_out() {
     );
 }
 
+/// Last month's bill says nothing before the household's first transaction, as in the forecast;
+/// this month's is listed all the same.
+#[test]
+fn last_months_bill_before_the_first_transaction_isnt_listed() {
+    let due = |name, on| one_off(name, usd(10), on, CategoryId::new());
+    let from = |first| ForecastInput {
+        earliest_transaction: Some(first),
+        ..with(vec![
+            due("Day before", date(2026, 10, 9)),
+            due("Same day", date(2026, 10, 10)),
+            due("This month", date(2026, 11, 5)),
+        ])
+    };
+    let late = |name: &str, on| (name.to_owned(), on, 10, true);
+    assert_eq!(
+        dates(&from(date(2026, 10, 10)), AS_OF),
+        [
+            late("Same day", date(2026, 10, 10)),
+            late("This month", date(2026, 11, 5)),
+        ]
+    );
+    assert_eq!(
+        dates(&from(date(2026, 11, 10)), AS_OF),
+        [late("This month", date(2026, 11, 5))]
+    );
+}
+
+/// One month from 31 January ends with February, whose last day the forecast counts for money out
+/// only. `through` that day lists both.
+#[test]
+fn a_months_end_lists_income_that_the_forecasts_window_leaves_out() {
+    let (today, last) = (date(2027, 1, 31), date(2027, 2, 28));
+    let input = ForecastInput {
+        today,
+        as_of: today,
+        horizon_months: 1,
+        include_income: true,
+        ..with(vec![
+            monthly("Rent", usd(900), last, CategoryId::new()),
+            inflow(monthly("Salary", usd(2_000), last, CategoryId::new())),
+        ])
+    };
+    let forecast = compute_forecast(&input).unwrap();
+    assert_eq!(forecast.end_exclusive, date(2027, 3, 1));
+
+    let mut found = dates(&input, last);
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [to_come("Rent", last, 900), to_come("Salary", last, 2_000)]
+    );
+    let lines = forecast.items.iter();
+    let lines: Vec<_> = lines.map(|line| (line.name.as_str(), line.gross)).collect();
+    assert_eq!(lines, [("Rent", usd(900))], "the salary has no line");
+}
+
 #[test]
 fn kinds_say_what_a_date_is_of() {
     let one = CategoryId::new;
