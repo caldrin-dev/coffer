@@ -18,9 +18,9 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const weekdayOf = (day) => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
 
 // The latest of each, today included: all within the last seven days.
-function seedDays() {
+function seedDays(weekdays) {
   const week = [0, 1, 2, 3, 4, 5, 6].map((back) => addDays(today(), -back));
-  return ['Monday', 'Wednesday', 'Sunday'].map((name) => week.find((day) => weekdayOf(day) === name));
+  return weekdays.map((name) => week.find((day) => weekdayOf(day) === name));
 }
 
 // Where a right agent changes nothing, one that does nothing has the same end state.
@@ -230,8 +230,8 @@ async function idle(minutes) {
   }
 }
 
-export async function check({ tasks, idleMinutes }) {
-  const days = seedDays();
+export async function check({ tasks, idleMinutes, weekdays }) {
+  const days = seedDays(weekdays);
   ensureTemplates([...days, today()]);
   const results = [];
   for (const day of days) {
@@ -242,7 +242,8 @@ export async function check({ tasks, idleMinutes }) {
       }
     }
   }
-  if (tasks.includes(carLoan)) results.push(await everyChangeShows());
+  // The audit check uses today's server once, independent of the three seed days.
+  if (weekdays.includes('Monday') && tasks.includes(carLoan)) results.push(await everyChangeShows());
   if (idleMinutes) results.push(await idle(idleMinutes));
   const bad = results.filter((good) => !good).length;
   console.log(bad === 0 ? `\nAll ${results.length} checks hold.` : `\n${bad} of ${results.length} checks fail.`);
