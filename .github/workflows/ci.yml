@@ -15,37 +15,114 @@ on:
 permissions:
   contents: read
 
+# Only replace obsolete runs of the same pull request. Keep every main and release run.
+concurrency:
+  group: coffer-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # rustup on the runner installs the toolchain and components that
       # rust-toolchain.toml pins.
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # The same runner and flags as scripts/gate.sh: nextest runs each test in
-      # its own process, which `cargo test` does not, so a test that depends on
-      # sharing one passes in neither place by luck. The cache keeps the
-      # installed binary between runs.
-      - run: cargo install cargo-nextest --version 0.9.150 --locked
-      - run: cargo nextest run --workspace --all-features --locked
-      # nextest does not run doctests.
-      - run: cargo test --doc --workspace --all-features --locked
-      - run: cargo doc --workspace --no-deps --locked
+      - run: cargo doc --workspace --all-features --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
 
+  test-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - *checkout
+      - run: rustup toolchain install
+      - *rust-cache
+      - &nextest
+        name: Install the pinned nextest binary
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 -o nextest.tar.gz \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz
+          echo 'b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  nextest.tar.gz' | sha256sum --check -
+          mkdir nextest-bin
+          tar xzf nextest.tar.gz -C nextest-bin cargo-nextest
+          echo "$RUNNER_TEMP/nextest-bin" >> "$GITHUB_PATH"
+      - id: build
+        run: |
+          cargo nextest archive --workspace --all-features --locked --zstd-level 1 --archive-file "$RUNNER_TEMP/tests.tar.zst"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/tests.tar.zst" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - run: cargo test --doc --workspace --all-features --locked
+
+  test-part:
+    needs: test-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    steps:
+      - *checkout
+      - run: rustup toolchain install
+      - *nextest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.test-build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/tests
+      # Tests spawn CARGO_BIN_EXE_coffer at its original absolute path.
+      - name: Verify and run this part
+        env:
+          EXPECTED: ${{ needs.test-build.outputs.digest }}
+          PART: slice:${{ matrix.part }}/${{ strategy.job-total }}
+        run: |
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          echo "$EXPECTED  $RUNNER_TEMP/tests/tests.tar.zst" | sha256sum --check -
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests/tests.tar.zst" \
+            --extract-to "$GITHUB_WORKSPACE" --partition "$PART"
+
+  check:
+    needs: [lint, test-build, test-part]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require lint, the build and every test part
+        env:
+          PASSED: ${{ needs.lint.result == 'success' && needs.test-build.result == 'success' && needs.test-part.result == 'success' }}
+        run: test "$PASSED" = true
+
   deny:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +133,7 @@ jobs:
           command: check
 
   crate-age:
+    timeout-minutes: 5
     # Compares Cargo.lock with the PR's base, so it only runs on pull requests.
     # Nothing stops a push straight to main from skipping it, so a release
     # workflow must run the same check against the previous release tag before
@@ -92,13 +170,14 @@ jobs:
       # rustup on the runner installs the toolchain and components that
       # rust-toolchain.toml pins.
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - *rust-cache
       - run: cargo install resvg --version 0.48.1 --locked
       - run: python3 -I tools/regenerate_assets.py icons
       - name: The icons match their sources
         run: git diff --exit-code -- crates/server/assets/icons
 
   openapi-lint:
+    timeout-minutes: 5
     # Lints the committed OpenAPI document and compares it with the last release's; the
     # `snapshot_matches_generated_document` test keeps it equal to the one the code generates.
     runs-on: ubuntu-latest
@@ -121,6 +200,10 @@ jobs:
 
   docker-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.image.outputs.artifact-id }}
+      digest: ${{ steps.export.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,11 +217,9 @@ jobs:
           # no emulation is needed.
           platforms: linux/arm64,linux/amd64
           push: false
-          # Pull requests and main share one build cache. Tag builds (this
-          # workflow reused by release.yml) read it but never write it, and
-          # release.yml's publish job uses no cache at all.
+          # Only main writes. Staging gets the image directly from this job.
           cache-from: type=gha,scope=docker-build
-          cache-to: ${{ github.ref_type != 'tag' && 'type=gha,mode=max,scope=docker-build' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=docker-build' || '' }}
           # The image's files, one folder per platform, for the check below.
           outputs: type=local,dest=${{ runner.temp }}/image
       # A panic report names the file and line of coffer's own code only if
@@ -157,49 +238,76 @@ jobs:
             scripts/check-backtrace-lines.sh "$IMAGE_DIR/$platform/coffer"
           done
 
-  e2e:
+      - name: Export the staging image from the same builder
+        id: export
+        if: github.event_name == 'pull_request'
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false --tag coffer:ci \
+            --output "type=docker,dest=$RUNNER_TEMP/coffer.tar" .
+          echo "digest=$(sha256sum "$RUNNER_TEMP/coffer.tar" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: image
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coffer.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  staging:
     # The built image against mock providers, its API and its pages. Pull requests only:
-    # the release workflow reuses this file and needs no staging stack. After docker-build,
-    # so its cache already holds this commit's image and this job compiles nothing.
+    # the release workflow reuses this file and needs no staging stack.
     if: github.event_name == 'pull_request'
     needs: docker-build
     # Named, so that a move of ubuntu-latest can't break what install-deps installs.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [browser, Monday, Wednesday, Sunday]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Load the image docker-build made
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          tags: coffer:ci
-          provenance: false
-          cache-from: type=gha,scope=docker-build
+          artifact-ids: ${{ needs.docker-build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/staging
+      - name: Verify and load the image docker-build made
+        working-directory: ${{ runner.temp }}/staging
+        env:
+          EXPECTED: ${{ needs.docker-build.outputs.digest }}
+        run: |
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          echo "$EXPECTED  coffer.tar" | sha256sum --check -
+          docker load --input coffer.tar
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.1
           package-manager-cache: false
       - name: Install what the browser needs
+        if: matrix.suite == 'browser'
         working-directory: staging/e2e
         run: |
           npm ci
           npx playwright install-deps chromium
       - name: Run the end-to-end tests
+        if: matrix.suite == 'browser'
         run: scripts/staging.sh test
         env:
           COFFER_STAGING_IMAGE: coffer:ci
       # Scripts in place of agents: no model runs here.
       - name: Check the agent evals
-        run: scripts/staging.sh eval --check
+        if: matrix.suite != 'browser'
+        run: scripts/staging.sh eval --check --weekday "$WEEKDAY"
         env:
+          WEEKDAY: ${{ matrix.suite }}
           COFFER_STAGING_IMAGE: coffer:ci
       - name: Keep what the failing tests saw
-        if: failure()
+        if: failure() && matrix.suite == 'browser'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-results
@@ -219,6 +327,46 @@ jobs:
         run: scripts/staging.sh down
         env:
           COFFER_STAGING_IMAGE: coffer:ci
+
+  e2e:
+    needs: [docker-build, staging]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the image, browser tests and every seed day
+        env:
+          PASSED: ${{ needs.docker-build.result == 'success' && needs.staging.result == 'success' }}
+        run: test "$PASSED" = true
+
+  critical-path:
+    needs: [check, deny, crate-age, openapi-lint, docker-build, e2e]
+    if: github.event_name == 'pull_request' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - *checkout
+      - name: Report the time to required checks, including the runner queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          attempt="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/1"
+          gh api "$attempt" > "$RUNNER_TEMP/run.json"
+          gh api --paginate "$attempt/jobs" --jq '.jobs[]' > "$RUNNER_TEMP/jobs.jsonl"
+          python3 -I .github/scripts/ci_time.py --budget-minutes 10 \
+            --run "$RUNNER_TEMP/run.json" --jobs "$RUNNER_TEMP/jobs.jsonl" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --require check --require deny --require crate-age --require openapi-lint \
+            --require docker-build --require e2e --require lint --require test-build \
+            --require 'test-part (1)' --require 'test-part (2)' --require 'test-part (3)' \
+            --require 'test-part (4)' --require 'test-part (5)' \
+            --require 'staging (browser)' --require 'staging (Monday)' \
+            --require 'staging (Wednesday)' --require 'staging (Sunday)'
 
   report-red-main:
     needs: [check, deny, icons, openapi-lint, docker-build]
