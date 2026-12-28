@@ -372,6 +372,19 @@ async fn in_line<F: Future + Unpin>(store: &Store, place: usize, write: &mut F) 
 
 #[tokio::test]
 async fn an_import_given_up_leaves_nothing() {
+    // How many steps an import has is the database thread's to say: an answer that is there already
+    // takes none. So it is done again until enough were given up.
+    let mut given_up = 0;
+    let mut households = 0;
+    while given_up <= 10 {
+        households += 1;
+        assert!(households <= 20, "{given_up} given up");
+        given_up += imports_given_up_leave_nothing().await;
+    }
+}
+
+/// Gives up an import later and later until one is made, and says how many were given up before.
+async fn imports_given_up_leave_nothing() -> usize {
     let world = world().await;
     let text = file(&[COFFEE, STORE]);
     let plan = world.preview(&text, None).await.unwrap().plan;
@@ -405,7 +418,7 @@ async fn an_import_given_up_leaves_nothing() {
         given_up += 1;
         assert!(given_up < 2_000, "an import that never ends");
     };
-    assert!(given_up > 10, "{given_up} steps");
     assert_eq!(counts(&done), [2, 0, 0]);
     assert_eq!(world.accounts().await, 1);
+    given_up
 }
