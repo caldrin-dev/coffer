@@ -188,6 +188,13 @@ test('the command line keeps to its limits and names no server', () => {
   assert.throws(() => readOptions(['--check', '--task', 'nope']), /no task/);
 });
 
+test('scripted checks cover all seed days unless one is requested', () => {
+  assert.deepEqual(readOptions(['--check']).weekdays, ['Monday', 'Wednesday', 'Sunday']);
+  assert.deepEqual(readOptions(['--check', '--weekday', 'Sunday']).weekdays, ['Sunday']);
+  assert.throws(() => readOptions(['--check', '--weekday', 'Tuesday']), /--weekday/);
+  assert.throws(() => readOptions(['--canary', '--weekday', 'Monday']), /--weekday/);
+});
+
 test('a report is made again from a folder, with two readers or a third', () => {
   const { mode, folder, readings } = readOptions(['--report', 'x', '--readings', 'a.json', 'b.json']);
   assert.deepEqual([mode, folder, readings], ['report', 'x', ['a.json', 'b.json']]);

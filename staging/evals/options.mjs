@@ -5,7 +5,7 @@ import { totalTokens } from './client/output.mjs';
 import { CLIENTS } from './client/run.mjs';
 import { TASKS } from './tasks/index.mjs';
 
-export const USAGE = `scripts/staging.sh eval --check [--task <name>] [--idle-minutes <n>]
+export const USAGE = `scripts/staging.sh eval --check [--weekday Monday|Wednesday|Sunday] [--task <name>] [--idle-minutes <n>]
     prove the tasks and the checker with scripts, without a model
 scripts/staging.sh eval --canary [--client claude|codex]
     prove that a client loads none of its owner's settings, without a model
@@ -62,6 +62,7 @@ function parse(args) {
       allowPositionals: true,
       options: {
         check: { type: 'boolean' },
+        weekday: { type: 'string' },
         canary: { type: 'boolean' },
         client: { type: 'string' },
         model: { type: 'string', multiple: true, default: [] },
@@ -81,6 +82,10 @@ function parse(args) {
     throw new UsageError(error.message);
   }
   const onlyOptions = values['only-options'];
+  const weekdays = ['Monday', 'Wednesday', 'Sunday'];
+  if (values.weekday !== undefined && (!values.check || values.report !== undefined || !weekdays.includes(values.weekday))) {
+    throw new UsageError('--weekday needs --check and Monday, Wednesday or Sunday');
+  }
   if (values.report !== undefined) {
     // `--readings a.json b.json`: the shell's own way to name several files.
     const readings = values.readings.length > 0 ? [...values.readings, ...positionals] : [];
@@ -94,6 +99,7 @@ function parse(args) {
     return {
       onlyOptions,
       mode: 'check',
+      weekdays: values.weekday ? [values.weekday] : weekdays,
       tasks: tasksOf(values.task),
       idleMinutes: count(values, 'idle-minutes', { optional: true }),
     };

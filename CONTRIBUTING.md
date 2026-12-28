@@ -16,12 +16,16 @@ cargo fmt --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo nextest run --workspace --all-features --locked
 cargo test --doc --workspace --all-features --locked
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --locked
 cargo deny check
 ```
 
 All six must pass (run `cargo fmt` to fix formatting); CI runs them on
-every pull request.
+every pull request. CI runs lint alongside a single nextest archive build,
+then runs five disjoint parts of the archive. The required `check` waits for
+all of them and the doctests. The first attempt's `critical-path` report
+shows queue time and execution time against a ten-minute target. The timing
+report is advisory. Only main saves Rust build and Docker layer caches.
 
 ## Fast local loop
 
@@ -83,8 +87,12 @@ scripts/staging.sh test api/sync.spec.mjs     # arguments go to Playwright
 scripts/staging.sh test --project=ui          # the pages only
 ```
 
-CI's `e2e` job runs them on every pull request, on the image `docker-build` made, and keeps
-what a failing test saw as an artifact. They need Node 24 or later on the machine, with npm
+CI's `e2e` check requires the browser suite and all three days of scripted agent
+checks. Each runs on its own runner with the image from `docker-build`. To reproduce
+one day, use `scripts/staging.sh eval --check --weekday Wednesday`. Without
+`--weekday` all three days run. Monday includes the separate audit check.
+The browser job keeps
+what a failing test saw as an artifact. The tests need Node 24 or later on the machine, with npm
 11.10 or later, the first to read `min-release-age` in `staging/e2e/.npmrc`, and run from
 `staging/e2e/` in
 [Playwright](https://playwright.dev): `npm ci` installs what its lockfile says, with no

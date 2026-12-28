@@ -291,6 +291,11 @@ and stops at the first failure. Worktrees share its lock, so gates run one at a
 time, and each worktree keeps its own log at `$(git rev-parse --git-dir)/gate.log`.
 It needs `cargo-nextest` and `cargo-deny`.
 
+On high-core local machines use `NEXTEST_TEST_THREADS=8 scripts/gate.sh`
+when database tests contend. With 36 workers the bill payment date test
+timed out at 30 seconds. With eight the same cases took 10.7 seconds.
+Keep the per-test limits in place and investigate repeat failures.
+
 ## Parallel work
 
 Each task running at the same time gets its own git worktree and branch:
@@ -349,6 +354,20 @@ a throwaway server and seed. What holds it together:
   (`auth/staging_fixture.rs`). That is an accident guard, not a security boundary: with a
   localhost URL, a script holding the key signs in from anywhere that can reach the server, so
   keep the seed where only this machine can. No staging flag or backdoor belongs in the image.
+
+## CI time budget
+
+Aim for required checks within 10 minutes of the start of a pull request run.
+Watch the run after pushing. At 10 minutes inspect the running step, runner queue
+and cache hits, and report the cause and next action. The first successful set
+of checks on the first attempt gets a `critical-path` summary with those job
+times. A red timing report is advisory. Partial reruns omit jobs, so check
+their times directly. Never rerun a slow job just to get a faster number.
+
+If your change makes a job slow, fix the cause in the same pull request.
+Keep every case and assertion. Get owner agreement before raising a budget.
+Compare nextest's count and times across all five parts, including slow tests.
+Do not wait on a superseded run. Check main after merging.
 
 ## CI and supply chain
 
