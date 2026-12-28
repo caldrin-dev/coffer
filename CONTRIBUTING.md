@@ -27,6 +27,12 @@ all of them and the doctests. The first attempt's `critical-path` report
 shows queue time and execution time against a ten-minute target. The timing
 report is advisory. Only main saves Rust build and Docker layer caches.
 
+CodeQL scans Actions, JavaScript and TypeScript, Python and Rust on every
+pull request, on pushes to main and nightly. The Rust extractor uses a
+separate Cargo dependency cache populated on main. A cache miss builds
+dependencies from scratch. Every run extracts source and runs the full
+default query suite.
+
 ## Fast local loop
 
 While iterating, run only the crate you are changing with nextest, which runs
