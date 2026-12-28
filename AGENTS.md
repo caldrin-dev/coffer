@@ -368,6 +368,12 @@ Keep every case and assertion. Get owner agreement before raising a budget.
 Compare nextest's count and times across all five parts, including slow tests.
 Do not wait on a superseded run. Check main after merging.
 
+Check CodeQL separately. Its four reports are required by the scanning rule
+and finish outside the `critical-path` report. If Rust goes over ten minutes,
+check the cache restore, extraction and query times separately. Only a
+successful Rust analysis on a push to main saves extractor dependencies.
+Keep fresh scans for all four categories, including on documentation PRs.
+
 ## CI and supply chain
 
 - Actions are pinned to the full commit SHA of a release at least 7 days old
