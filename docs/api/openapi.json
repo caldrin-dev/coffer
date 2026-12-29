@@ -15674,7 +15674,7 @@
             }
           },
           "503": {
-            "description": "`busy` with `outcome` `not_started`: another import or undo took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "description": "`busy` with `outcome` `not_started`: other statements took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -15707,7 +15707,7 @@
           "connections"
         ],
         "summary": "Says what importing a statement would do.",
-        "description": "What `importStatement` would do with this file now, changing nothing. Show the card's name, the days and the counts, and import only once the person agrees. To show another card, ask again with `into`.\n\nA file only adds. It never removes or changes a purchase. A line that is there already is added no second time, however often files overlap; several lines alike are as many purchases. When the card's issuer changes a line, its date, wording, buyer or amount, coffer can't tell it from another purchase: it is added beside the old one, and both count until somebody says that they are one. If the two resemble each other and the file doesn't list the old one, they are flagged as possible duplicates (`to_check`). `mergeTransactions` makes them one, which shows the line that came last whichever is kept, and `dismissDuplicate` says that they are two. Two that one file lists both can't be merged.\n\nOnly a person asks this, from the phone app, with write access to every account: any agent token is a 403, whatever it may change. A body may have 3 MiB and 64 KiB. One preview of a member is worked out at a time, and two in all: others wait, 10 seconds at most.",
+        "description": "What `importStatement` would do with this file now, changing nothing. Show the card's name, the days and the counts, and import only once the person agrees. To show another card, ask again with `into`.\n\nA file only adds. It never removes or changes a purchase. A line that is there already is added no second time, however often files overlap; several lines alike are as many purchases. When the card's issuer changes a line, its date, wording, buyer or amount, coffer can't tell it from another purchase: it is added beside the old one, and both count until somebody says that they are one. If the two resemble each other and the file doesn't list the old one, they are flagged as possible duplicates (`to_check`). `mergeTransactions` makes them one, which shows the line that came last whichever is kept, and `dismissDuplicate` says that they are two. Two that one file lists both can't be merged.\n\nOnly a person asks this, from the phone app, with write access to every account: any agent token is a 403, whatever it may change. A body may have 3 MiB and 64 KiB. Imports, undos and their previews are worked on one at a time for a member, and two in all: others wait, 10 seconds at most.",
         "operationId": "previewStatementImport",
         "requestBody": {
           "content": {
@@ -15841,7 +15841,7 @@
             }
           },
           "503": {
-            "description": "`busy` with `outcome` `not_started`: other previews took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "description": "`busy` with `outcome` `not_started`: other statements took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -16184,7 +16184,7 @@
             }
           },
           "503": {
-            "description": "`busy` with `outcome` `not_started`: another import or undo took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "description": "`busy` with `outcome` `not_started`: other statements took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -16217,7 +16217,7 @@
           "connections"
         ],
         "summary": "Says what undoing an import would do.",
-        "description": "What `undoStatementImport` would do now, changing nothing: how many purchases go, and which stay because somebody worked on them. Show it, and undo only once the person agrees. Only a person asks this, from the phone app, with write access to every account: any agent token is a 403. It waits for a place among the previews, as `previewStatementImport` does.",
+        "description": "What `undoStatementImport` would do now, changing nothing: how many purchases go, and which stay because somebody worked on them. Show it, and undo only once the person agrees. Only a person asks this, from the phone app, with write access to every account: any agent token is a 403. It waits its turn as `previewStatementImport` does.",
         "operationId": "previewUndoStatementImport",
         "parameters": [
           {
@@ -16349,7 +16349,7 @@
             }
           },
           "503": {
-            "description": "`busy` with `outcome` `not_started`: other previews took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "description": "`busy` with `outcome` `not_started`: other statements took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
             "headers": {
               "Retry-After": {
                 "schema": {
