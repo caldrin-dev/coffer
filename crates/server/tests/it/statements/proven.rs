@@ -7,7 +7,7 @@ use coffer_server::sync::statements::Target;
 use coffer_store::TransactionRecord;
 use jiff::civil::date;
 
-use super::{COFFEE, STORE, file, world};
+use super::{COFFEE, STORE, TAKE_APART, file, world};
 
 const TIPPED: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,14.40,Ada";
 const MORE: &str = "2026-11-29,2026-11-30,ACME STORE,Acme,Bought,13.20,Ada";
@@ -251,11 +251,13 @@ async fn once_a_line_of_before_is_taken_out_the_rest_can_be_merged() {
     let asked = world.one(more).await.duplicate_candidates;
     assert_eq!(asked, [store.id]);
     let ledger = &world.server.ledger;
-    let refused = ledger.merge(&world.alice, store.id, more, false).await;
-    assert!(
-        matches!(refused, Err(LedgerError::Invalid(_))),
-        "one is lost"
-    );
+    for (kept, gone) in [(store.id, more), (more, store.id)] {
+        let refused = ledger.merge(&world.alice, kept, gone, false).await;
+        assert!(
+            matches!(refused, Err(LedgerError::Invalid(why)) if why.contains(TAKE_APART)),
+            "one is lost, or the refusal doesn't say how to go on"
+        );
+    }
 
     let told = world.land(&[STORE, MORE], card).await;
     assert!(told.known);

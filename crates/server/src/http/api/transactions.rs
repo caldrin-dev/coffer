@@ -590,7 +590,10 @@ pub(super) async fn batch(
                    one purchase a new id, for two posted within 4 days of each other: it never \
                    listed them side by side, or they were asked about (the question still open, or \
                    dismissed or un-merged since) and the last answer that listed one didn't list \
-                   the other. Send the `revision` you read of each as `expected_revision` and \
+                   the other. Two purchases of card statements are refused when one file listed \
+                   both; if it listed one only as it was before a merge, the refusal says to \
+                   un-merge that line first, then merge. Send the `revision` you read of each as \
+                   `expected_revision` and \
                    `expected_duplicate_revision`, so that a change made since is never merged \
                    away unseen. Needs `write` on the account.\n\n\
                    A token without the `everything` area merges two transactions only while one \

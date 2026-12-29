@@ -214,7 +214,8 @@ something else by now, no file listed what is asked about, and the question stay
 
 So a merge can be refused while its question stays, until a person dismisses it or a file lists what both show. If the
 person knows that the two are one, the line of before is another purchase's: they take it apart, as §5.2 says, and then merge
-the two.
+the two. The refusal then says so: un-merge that earlier line first, then merge. It says so only when every file that lists
+both does so by a line of before; when one lists both as they show now, it says they are distinct purchases.
 
 ### 5.2 When a file lists a purchase only as it was before
 
