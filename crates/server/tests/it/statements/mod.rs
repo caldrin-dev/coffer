@@ -83,6 +83,9 @@ const COFFEE: &str = "2026-11-28,2026-11-29,COFFEE,Cup,Bought,4.50,Ada";
 const REFUND: &str = "2026-12-01,2026-12-02,ACME REFUND,,Returned,-3.25,";
 const OPEN: &str = "2026-12-02,,NOT YET,,Bought,9.99,Ada";
 
+/// Only the refusal of a merge that says to take a line apart first has this.
+const TAKE_APART: &str = "un-merge";
+
 struct World {
     server: TestServer,
     alice: Actor,

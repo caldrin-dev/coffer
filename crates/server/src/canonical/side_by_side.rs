@@ -30,6 +30,16 @@ pub(crate) enum Question {
     Asked,
 }
 
+/// What makes two transactions two purchases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Apart {
+    /// A bank reported both, or one statement file listed both as they are now.
+    Reported,
+    /// Only statement files say so, each of which listed one of the two only as it was before a
+    /// merge. Taking that line out may leave one purchase.
+    ListedBefore,
+}
+
 /// Whether the times the two were listed don't overlap.
 pub(crate) fn never_side_by_side(one: &SourceRecord, other: &SourceRecord) -> bool {
     one.last_seen_at < other.first_seen_at || other.last_seen_at < one.first_seen_at
@@ -214,7 +224,8 @@ pub(crate) async fn drop_proven_by_moved(
 }
 
 /// Whether a provider account has a posted record in both `one` and `other`, the records of two
-/// transactions, that make them two purchases. Two ids the bank gave one account in turn are two
+/// transactions, that make them two purchases, and if so how: [`Apart::Reported`] as soon as any
+/// account says so for good. Two ids the bank gave one account in turn are two
 /// provider accounts, and say nothing of each other. The posted records `ignored`, such as ones a sync
 /// is about to remove, make nothing two, but still say what was listed beside them.
 ///
@@ -227,8 +238,9 @@ pub(crate) async fn reported_as_two(
     other: &[SourceRecord],
     ignored: &[&HashSet<SourceRecordId>],
     question: Question,
-) -> Result<bool, StoreError> {
+) -> Result<Option<Apart>, StoreError> {
     let posted = posted_by(one, ignored);
+    let mut listed_before = None;
     for by in posted.intersection(&posted_by(other, ignored)) {
         if tx.takes_statements(*by).await? {
             // Its records are never seen again, so what says they are two is one file that
@@ -243,15 +255,22 @@ pub(crate) async fn reported_as_two(
                     .await?
                     .is_empty()
             {
-                return Ok(true);
+                // The proof that would end a question is the one that goes by what both show.
+                let shown = tx
+                    .proven_apart(one, &[other], StatementProof::EndsQuestion)
+                    .await?;
+                if !shown.is_empty() {
+                    return Ok(Some(Apart::Reported));
+                }
+                listed_before = Some(Apart::ListedBefore);
             }
             continue;
         }
         if listed_as_two(*by, one, other, question)
             || !listed_by_windows(tx, &BTreeSet::from([*by])).await?
         {
-            return Ok(true);
+            return Ok(Some(Apart::Reported));
         }
     }
-    Ok(false)
+    Ok(listed_before)
 }

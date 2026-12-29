@@ -71,7 +71,7 @@ use crate::canonical::by_hand::{ask_about_entered, hold_records};
 use crate::canonical::orders::{MergedOrders, attach_source};
 use crate::canonical::{
     apply_imported_fields, drop_candidate, drop_stale_candidates,
-    side_by_side::{Question, reported_as_two},
+    side_by_side::{Apart, Question, reported_as_two},
 };
 use crate::http::problem::ProblemCode;
 use crate::sync::{SyncError, apply};
@@ -89,6 +89,8 @@ pub(crate) const MERGE_DROPS_ENTRY: &str = "the duplicate was entered by hand to
      delete what was typed: set discard_duplicate_state to discard it";
 const MERGE_REPORTED_APART: &str =
     "both transactions hold a posted record of the same connection: they are distinct purchases";
+const MERGE_LISTED_BEFORE: &str = "a card statement file listed both, one of them only as it was \
+     before a merge: if the two are one purchase, un-merge that earlier line first, then merge";
 const MERGE_CONFLICT: &str = "the duplicate has notes, splits, a review, an assignee, an edited \
                               payee or something else of its own: set discard_duplicate_state \
                               to discard them";
@@ -434,7 +436,9 @@ impl Ledger {
     /// twice, transactions of different accounts, two manual ones of which neither lists the
     /// other as a possible duplicate, or two that each hold a posted record of the same connection (distinct
     /// purchases), unless its bank never listed the two side by side, or
-    /// someone was asked about them and it didn't list both in one answer since;
+    /// someone was asked about them and it didn't list both in one answer since, and two card
+    /// statement purchases that one file listed (the refusal says so when un-merging a line of
+    /// before comes first);
     /// [`LedgerError::Conflict`] (`merge_conflict`) when the duplicate has
     /// user state and `discard_duplicate_state` is false, when `target` has and
     /// only `duplicate` was entered by hand, a transfer link
@@ -504,8 +508,11 @@ impl Ledger {
             Question::Never
         };
         let (one, other) = (&target.sources, &duplicate.sources);
-        if reported_as_two(&mut tx, one, other, &[], question).await? {
-            return Err(LedgerError::Invalid(MERGE_REPORTED_APART));
+        if let Some(apart) = reported_as_two(&mut tx, one, other, &[], question).await? {
+            return Err(LedgerError::Invalid(match apart {
+                Apart::Reported => MERGE_REPORTED_APART,
+                Apart::ListedBefore => MERGE_LISTED_BEFORE,
+            }));
         }
         // When only one was entered by hand it survives, whichever way it is asked.
         let turned = duplicate.entered_by_hand && !target.entered_by_hand;
