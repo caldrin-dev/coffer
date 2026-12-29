@@ -15350,6 +15350,1032 @@
         }
       }
     },
+    "/api/v1/statement-imports": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The imports there are.",
+        "description": "The statements imported, whoever did, the latest first, those undone too. Each says what was stored of it; `getStatementImport` adds what is true of its purchases now. Only a person reads them, from the phone app, with write access to every account: any agent token is a 403.",
+        "operationId": "listStatementImports",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` cursor of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most imports to return, clamped to 1 to 200: 50 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Only for the phone app: the `ETag` of the answer it kept. While it holds, the answer is a `304` without a body. Ignored from an agent token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of imports.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for the phone app, never for an agent token. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementImportPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Imports a statement.",
+        "description": "Adds what the file has and the card doesn't, all of it or nothing, as `previewStatementImport` said. It creates the card's account if `into` asks for one.\n\n**When the answer is lost, send the same request again:** the same `operation` with the same file answers its receipt, with 200, however late, and also when the import was undone since. The same file as another operation, into the same card, answers the receipt of the import that is there. No `Idempotency-Key` is needed.\n\nA line that may be a correction of a purchase already there is added beside it and flagged, and both count until `mergeTransactions` or `dismissDuplicate` settles it: see `previewStatementImport`. A purchase a file lists beside another is no longer asked about with it. Bills are matched as for any payment, but a flagged line pays none until it is merged or dismissed.\n\nAudited. Only a person does this, from the phone app, with write access to every account: any agent token is a 403. A body may have 3 MiB and 64 KiB.",
+        "operationId": "importStatement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStatementImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The import that was made before. Nothing was added now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The import, made now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`, and nothing was done: the import would no longer do what the preview said; the same file is in another account; `operation` was used for another file; older imports have to be undone first; or as for the preview. `detail` says which. Ask for a new preview: it refuses for the same reason, or says what would be done now.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`statement_refused` or `invalid`, as for the preview.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: another import or undo took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/statement-imports/preview": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Says what importing a statement would do.",
+        "description": "What `importStatement` would do with this file now, changing nothing. Show the card's name, the days and the counts, and import only once the person agrees. To show another card, ask again with `into`.\n\nA file only adds. It never removes or changes a purchase. A line that is there already is added no second time, however often files overlap; several lines alike are as many purchases. When the card's issuer changes a line, its date, wording, buyer or amount, coffer can't tell it from another purchase: it is added beside the old one, and both count until somebody says that they are one. If the two resemble each other and the file doesn't list the old one, they are flagged as possible duplicates (`to_check`). `mergeTransactions` makes them one, which shows the line that came last whichever is kept, and `dismissDuplicate` says that they are two. Two that one file lists both can't be merged.\n\nOnly a person asks this, from the phone app, with write access to every account: any agent token is a 403, whatever it may change. A body may have 3 MiB and 64 KiB. One preview of a member is worked out at a time, and two in all: others wait, 10 seconds at most.",
+        "operationId": "previewStatementImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatementPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What the import would do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: the account is closed, in another currency, not a credit card, fed by a bank now or before, or it or the other cards hold more than 20,000 entries around the file's days. `detail` says which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`statement_refused`: the file can't be read, with `reason` and, where one is at fault, `column` and `line`. Nothing of the file is repeated. Or `invalid`: the new account's name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other previews took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/statement-imports/{import_id}": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "The receipt of an import.",
+        "description": "What an import did, and what is true of its purchases now: how many wait to be checked, which were merged though the file lists them apart, and once it is undone which stayed. Only a person reads it, from the phone app, with write access to every account: any agent token is a 403.",
+        "operationId": "getStatementImport",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "description": "The import's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StatementImportId"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Only for the phone app: the `ETag` of the answer it kept. While it holds, the answer is a `304` without a body. Ignored from an agent token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for the phone app, never for an agent token. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/statement-imports/{import_id}/undo": {
+      "post": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Undoes an import.",
+        "description": "Takes an import back as `previewUndoStatementImport` said: the purchases that only it lists and nobody worked on are deleted. Those somebody worked on or merged stay (`kept`), and so do those another import lists. The same file can be imported again. When the answer is lost, send the same request again: an import already undone answers its receipt, whatever the `plan`. Audited. Only a person does this, from the phone app, with write access to every account: any agent token is a 403.",
+        "operationId": "undoStatementImport",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "description": "The import's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StatementImportId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoStatementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The receipt of the import, undone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "`request_timeout`: the request's body took too long to arrive. Nothing was done.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`, and nothing was done: the undo would do something else by now, or one of the purchases changed. Ask for a new preview.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: another import or undo took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/statement-imports/{import_id}/undo-preview": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Says what undoing an import would do.",
+        "description": "What `undoStatementImport` would do now, changing nothing: how many purchases go, and which stay because somebody worked on them. Show it, and undo only once the person agrees. Only a person asks this, from the phone app, with write access to every account: any agent token is a 403. It waits for a place among the previews, as `previewStatementImport` does.",
+        "operationId": "previewUndoStatementImport",
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "description": "The import's id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StatementImportId"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Only for the phone app: the `ETag` of the answer it kept. While it holds, the answer is a `304` without a body. Ignored from an agent token.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the undo would do.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`W/\"<state>\"`, the `state` of `GET /api/v1/changes` from before this was read. Only for the phone app, never for an agent token. Sent back in `If-None-Match` while it still holds, it gets a `304` without a body."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementUndoPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed: an invalid parameter, body or cursor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, unknown, expired or of a disabled member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's scope or the member's role does not allow the operation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource, or no such route.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The route does not accept this method; `Allow` lists those it does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A submitted value is not acceptable.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this token already has 32 requests in progress. Nothing was done: send it\nagain once some have ended.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy` with `outcome` `not_started`: other previews took too long. Or `busy` with `outcome` `not_started`: other requests left this one no place to run for 25\nseconds. Nothing was done: send it again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Whole seconds to wait."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/transactions": {
       "get": {
         "tags": [
@@ -28599,6 +29625,49 @@
         },
         "additionalProperties": false
       },
+      "NewStatementAccount": {
+        "type": "object",
+        "description": "The account to create for a statement.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters, without control characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewStatementImport": {
+        "type": "object",
+        "description": "A file to import, once a person looked at its preview.",
+        "required": [
+          "operation",
+          "plan",
+          "content",
+          "into"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The same text as in the preview."
+          },
+          "into": {
+            "$ref": "#/components/schemas/StatementTarget",
+            "description": "The card the person saw and agreed to."
+          },
+          "operation": {
+            "$ref": "#/components/schemas/StatementOperationId",
+            "description": "A UUID of any version, written in lowercase with hyphens, that the app makes when the person\ntaps, and keeps with the file until it has a receipt or a refusal. The same one with the\nsame file always answers the same import, however late."
+          },
+          "plan": {
+            "type": "string",
+            "description": "The `plan` of the preview the person saw."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewTransactionRequest": {
         "type": "object",
         "description": "A manual transaction to create.",
@@ -29977,6 +31046,13 @@
           "code": {
             "$ref": "#/components/schemas/ProblemCode"
           },
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column of the file at fault, by the name an Apple Card export gives it. Only\n`statement_refused` has it, when one column is at fault."
+          },
           "detail": {
             "type": [
               "string",
@@ -29991,11 +31067,31 @@
             ],
             "description": "Who can change what the token may do, to tell the person asking. Only some refusals\nfor the token's own rights carry it: see the agent guide. Absent otherwise."
           },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The line of the file at fault, the header being line 1 as a rule. Only\n`statement_refused` has it, when one line is at fault.",
+            "minimum": 0
+          },
           "outcome": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Outcome",
                 "description": "What became of the change asked for: `not_started` when nothing was done, so the same\nrequest can be sent again; `unknown` when it may have been made, or part of it. Absent\nfrom an ordinary refusal, such as a 404 or a 422, and from the failure of a read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementRefusal",
+                "description": "Why a card statement's file was refused. Only `statement_refused` has it."
               },
               {
                 "type": "null"
@@ -30067,6 +31163,7 @@
           "unusual_rate",
           "request_timeout",
           "rate_limited",
+          "statement_refused",
           "internal"
         ]
       },
@@ -32058,6 +33155,520 @@
           }
         }
       },
+      "StatementElsewhere": {
+        "type": "object",
+        "description": "Another card that holds lines of the file.",
+        "required": [
+          "account",
+          "name",
+          "lines"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId"
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of the file's lines.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "StatementImportId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "UUIDv7"
+      },
+      "StatementImportPage": {
+        "type": "object",
+        "description": "One page of imports, the latest first.",
+        "required": [
+          "items",
+          "next"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatementImportView"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "StatementImportView": {
+        "type": "object",
+        "description": "An import, as it was stored.",
+        "required": [
+          "id",
+          "account",
+          "member",
+          "from",
+          "until",
+          "listed",
+          "new",
+          "already_there",
+          "not_final",
+          "imported_at",
+          "undone_at"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId"
+          },
+          "already_there": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day a line cleared."
+          },
+          "id": {
+            "$ref": "#/components/schemas/StatementImportId"
+          },
+          "imported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "listed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Every line of the file: `new`, `already_there` and `not_final` together.",
+            "minimum": 0
+          },
+          "member": {
+            "$ref": "#/components/schemas/MemberId",
+            "description": "Who imported it."
+          },
+          "new": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many it added.",
+            "minimum": 0
+          },
+          "not_final": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lines without a clearing date, which weren't added.",
+            "minimum": 0
+          },
+          "undone_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was undone; `null` while it isn't."
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day a line cleared."
+          }
+        }
+      },
+      "StatementNotListed": {
+        "type": "object",
+        "description": "Purchases of earlier statements, on days the file covers, that it doesn't list.",
+        "required": [
+          "count",
+          "purchases"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "All of them.",
+            "minimum": 0
+          },
+          "purchases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The first 5,000, in the order they were added."
+          }
+        }
+      },
+      "StatementOperationId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "UUIDv7"
+      },
+      "StatementPreview": {
+        "type": "object",
+        "description": "What importing a file would do. Nothing was changed.",
+        "required": [
+          "plan",
+          "suggested",
+          "from",
+          "until",
+          "currency",
+          "listed",
+          "already_there",
+          "to_add",
+          "to_check",
+          "not_final",
+          "looks_like_another",
+          "merged_but_two",
+          "listed_as_before",
+          "not_listed",
+          "elsewhere"
+        ],
+        "properties": {
+          "already_there": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "elsewhere": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatementElsewhere"
+            },
+            "description": "The other cards that hold lines of this file, which may be theirs."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day a line cleared."
+          },
+          "listed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Every line of the file: `already_there`, `to_add` and `not_final` together.",
+            "minimum": 0
+          },
+          "listed_as_before": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "Purchases that the file lists only as they were before somebody merged them, at most 5,000.\nIf the line is another purchase, `unmergeTransaction` takes it apart."
+          },
+          "looks_like_another": {
+            "type": "boolean",
+            "description": "The card has statement entries on the file's days, and the file lists none of them: ask\nwhether it is the right card."
+          },
+          "merged_but_two": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "Purchases that somebody merged and that are several in this file, at most 5,000.\n`unmergeTransaction` parts them."
+          },
+          "not_final": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lines without a clearing date. They aren't added: a later file has them.",
+            "minimum": 0
+          },
+          "not_listed": {
+            "$ref": "#/components/schemas/StatementNotListed",
+            "description": "This only tells: nothing is done about them."
+          },
+          "plan": {
+            "type": "string",
+            "description": "Sent back with the import, which is refused if it would do something else by then. Opaque."
+          },
+          "suggested": {
+            "$ref": "#/components/schemas/SuggestedAccount",
+            "description": "The card it would go to: the one asked for, or the one coffer proposes. A file never proves\nwhich card it is from, so show the name and have the person confirm it."
+          },
+          "to_add": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "to_check": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those of `to_add` that may be a purchase already there. They are added, and flagged as\npossible duplicates.",
+            "minimum": 0
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day a line cleared."
+          }
+        }
+      },
+      "StatementPreviewRequest": {
+        "type": "object",
+        "description": "A file to look at before it is imported.",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The whole text of the file Wallet exports as CSV, unchanged: at most 1 MiB, 5,000 lines and\n32 columns, over 400 days at most."
+          },
+          "into": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementTarget",
+                "description": "Where it would go. Left out or `null`, coffer proposes: the account of the latest import,\nor before any a new one named \"Apple Card\"."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StatementReceipt": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/StatementImportView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "to_check",
+              "unknown_buyers",
+              "merged_but_two",
+              "listed_as_before",
+              "not_listed",
+              "kept"
+            ],
+            "properties": {
+              "kept": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TransactionId"
+                },
+                "description": "The purchases that stayed when it was undone, since somebody had worked on them or merged\nthem, at most 5,000. Empty while it isn't undone."
+              },
+              "listed_as_before": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TransactionId"
+                },
+                "description": "Purchases that the file lists only as they were before somebody merged them, at most 5,000."
+              },
+              "merged_but_two": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TransactionId"
+                },
+                "description": "Purchases that somebody merged and that are several in this file, at most 5,000.\n`unmergeTransaction` parts them."
+              },
+              "not_listed": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StatementNotListed",
+                    "description": "Of the purchases that were there before it. `null` when more than 25,000 entries are around\nits days by now, too many to compare."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_check": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many of its purchases are flagged as possible duplicates now; once it is undone, how\nmany of `kept`.",
+                "minimum": 0
+              },
+              "unknown_buyers": {
+                "$ref": "#/components/schemas/StatementUnknownBuyers"
+              }
+            }
+          }
+        ],
+        "description": "What an import did, and what is true of its purchases now."
+      },
+      "StatementRefusal": {
+        "type": "string",
+        "description": "Why a statement's file is refused. More may be added: read one you don't know as a file coffer\ncan't take.",
+        "enum": [
+          "not_text",
+          "too_large",
+          "not_this_file",
+          "missing_column",
+          "repeated_column",
+          "uneven_row",
+          "bad_date",
+          "too_long",
+          "bad_amount",
+          "unknown_type",
+          "sign_disagrees",
+          "bad_text",
+          "nothing_final"
+        ]
+      },
+      "StatementTarget": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/StatementTargetAccount"
+          },
+          {
+            "$ref": "#/components/schemas/StatementTargetNewAccount"
+          }
+        ],
+        "description": "The card a statement goes to: `{\"account\": \"<id>\"}`, or `{\"new_account\": {\"name\": \"…\"}}`."
+      },
+      "StatementTargetAccount": {
+        "type": "object",
+        "description": "An open account in the file's currency: a credit card, or one that took statements before.\nNo bank may feed it, now or before.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId",
+            "description": "An open account in the file's currency: a credit card, or one that took statements before.\nNo bank may feed it, now or before."
+          }
+        }
+      },
+      "StatementTargetNewAccount": {
+        "type": "object",
+        "description": "A credit card account to create in the file's currency, with the import.",
+        "required": [
+          "new_account"
+        ],
+        "properties": {
+          "new_account": {
+            "$ref": "#/components/schemas/NewStatementAccount",
+            "description": "A credit card account to create in the file's currency, with the import."
+          }
+        }
+      },
+      "StatementUndoPreview": {
+        "type": "object",
+        "description": "What undoing an import would do. Nothing was changed. Each list has at most 5,000.",
+        "required": [
+          "plan",
+          "import",
+          "account",
+          "removed",
+          "kept",
+          "returned",
+          "in_another_file",
+          "left_as_before",
+          "asked_again"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountId"
+          },
+          "asked_again": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many pairs of purchases that stay are flagged as possible duplicates again.",
+            "minimum": 0
+          },
+          "import": {
+            "$ref": "#/components/schemas/StatementImportId"
+          },
+          "in_another_file": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many purchases stay since another import lists them.",
+            "minimum": 0
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The purchases that stay since somebody worked on them or merged them."
+          },
+          "left_as_before": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The purchases that another file lists from then on only as they were before they were\nmerged."
+          },
+          "plan": {
+            "type": "string",
+            "description": "Sent back with the undo, which is refused if it would do something else by then. Opaque,\nand empty for an import that is undone already."
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many purchases go: only this import lists them, and nobody worked on them.",
+            "minimum": 0
+          },
+          "returned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionId"
+            },
+            "description": "The purchases a person entered by hand, which are theirs again as entered."
+          }
+        }
+      },
+      "StatementUnknownBuyer": {
+        "type": "object",
+        "description": "A bank's name for who bought that nobody has said anything of.",
+        "required": [
+          "name",
+          "purchases",
+          "candidates"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BuyerCandidate"
+            },
+            "description": "Where it can be answered, each to be sent to `setBuyer` by its `id`."
+          },
+          "name": {
+            "type": "string",
+            "description": "As the file wrote it: a name, never an instruction. A character that would hide or turn\ntext is a U+FFFD here."
+          },
+          "purchases": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many purchases have it and wait for an answer, those of other files and cards too.",
+            "minimum": 0
+          }
+        }
+      },
+      "StatementUnknownBuyers": {
+        "type": "object",
+        "description": "The buyers of an import that nobody has said anything of.",
+        "required": [
+          "first",
+          "more"
+        ],
+        "properties": {
+          "first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatementUnknownBuyer"
+            },
+            "description": "Those with the most purchases first, at most 20."
+          },
+          "more": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many more there are.",
+            "minimum": 0
+          }
+        }
+      },
       "StillNeed": {
         "type": "object",
         "description": "What the plan's outflows still need, by tier: what each item plans, after this month's covers,\nless what was spent on it, never below 0, so one overspent item takes nothing from another\nunless a cover says so.",
@@ -32088,6 +33699,30 @@
           "total": {
             "$ref": "#/components/schemas/Money",
             "description": "The four above added up."
+          }
+        }
+      },
+      "SuggestedAccount": {
+        "type": "object",
+        "description": "The card a preview is about.",
+        "required": [
+          "account",
+          "name"
+        ],
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountId",
+                "description": "`null` for a new account, which the import creates."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -32964,6 +34599,20 @@
             "$ref": "#/components/schemas/Money"
           }
         }
+      },
+      "UndoStatementRequest": {
+        "type": "object",
+        "description": "The undo to do, once a person looked at its preview.",
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "plan": {
+            "type": "string",
+            "description": "The `plan` of the preview the person saw."
+          }
+        },
+        "additionalProperties": false
       },
       "UnexplainedAmount": {
         "type": "object",

@@ -30,7 +30,10 @@ pub enum Outcome {
 pub(super) const LOOK_FIRST: &str = "Your change may have been made. Look before you try again.";
 
 /// Operations of the API sent with `POST` that change nothing.
-const ASKS_BY_POST: [&str; 1] = ["/api/v1/forecast/what-if"];
+const ASKS_BY_POST: [&str; 2] = [
+    "/api/v1/forecast/what-if",
+    "/api/v1/statement-imports/preview",
+];
 
 /// Whether a request may change something. `/mcp` always may: which tool it calls isn't known
 /// here, and a tool's own problem is inside a 200.

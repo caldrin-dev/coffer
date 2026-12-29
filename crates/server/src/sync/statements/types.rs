@@ -134,6 +134,9 @@ impl std::fmt::Debug for Preview {
 pub struct Receipt {
     /// As in the preview: of the purchases that were there before it.
     pub not_listed: NotListed,
+    /// So many entries are around its days by now that they weren't compared: `not_listed` is
+    /// empty and says nothing.
+    pub too_many_around: bool,
     pub id: StatementImportId,
     pub account: AccountId,
     pub member: MemberId,

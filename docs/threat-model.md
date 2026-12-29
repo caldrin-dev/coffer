@@ -839,11 +839,14 @@
   kept nor logged: its lines are, as a bank's records are. Only a member imports or previews one, signed in in a
   browser or in the phone app (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
   account an import or a preview compares it with is bounded too, since an import holds the write lock. The answer to a file or
-  an operation that is known already has no such bound: it is worked out once the write lock is given up, so it holds up
-  nobody's change, and may take seconds after many files of the same days. A merge of two statement purchases reads, under the write lock,
+  an operation that is known already is worked out once the write lock is given up, and compared with 25,000 entries at
+  most: past that it doesn't say what the file leaves out. A merge of two statement purchases reads, under the write lock,
   only the imports whose lines stood for the records they hold, and those of what they are asked about with; what all
   imports may list bounds that. Each import is audited, and so is a
-  known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
+  known file sent again. The file doesn't prove which card it is from: a person confirms the card. The operations are under
+  `/api/v1/statement-imports`. An agent's token is refused there before its body is read, on the reads too, and no MCP tool
+  calls them. A body may have 3 MiB and 64 KiB on the two that take a file, and only once the sender may import. One
+  preview of a member is worked out at a time, and two in all.
   **What a preview and a receipt tell** is counts, the ids of purchases of that card (those merged that may be two, those listed only as
   they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.
   The refusal of a file that is in another account already names that account. All go only to who may import, who reads every account anyway. No log line holds any of it but the ids of the import and the

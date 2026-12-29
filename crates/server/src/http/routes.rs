@@ -115,6 +115,11 @@ impl Classes {
         self.operations.insert(operation.to_owned(), class);
     }
 
+    /// Has the route `path` take a body of up to `limit` bytes, whatever its router's limit.
+    pub(crate) fn limit_body(&mut self, path: &str, limit: usize) {
+        self.body_limits.insert(path.to_owned(), limit);
+    }
+
     /// The class of a request for `method` on the route `path`, if it matched one. `HEAD` has
     /// its `GET`'s, and what no route takes is [`Class::Open`].
     pub(crate) fn of(&self, method: &Method, path: Option<&str>) -> Class {
@@ -246,11 +251,12 @@ impl Routes {
         self
     }
 
-    /// Limits the body of the routes added so far.
+    /// Limits the body of the routes added so far, but of those that have a limit of their own.
     pub(crate) fn body_limit(mut self, limit: usize) -> Self {
         self.router = self.router.layer(DefaultBodyLimit::max(limit));
         for path in self.classes.paths.keys() {
-            self.classes.body_limits.insert(path.clone(), limit);
+            let limits = &mut self.classes.body_limits;
+            limits.entry(path.clone()).or_insert(limit);
         }
         self
     }

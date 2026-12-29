@@ -62,6 +62,29 @@ pub(super) async fn writes(world: &World) -> Vec<Write> {
         &format!("PUT agent-questions/{question}/answer"),
         json!({"place": 0}),
     ));
+    let import = coffer_domain::ids::StatementImportId::new();
+    let into = json!({"new_account": {"name": "Card"}});
+    rows.extend([
+        // It stores nothing, but only a person shares a file.
+        row(
+            "previewStatementImport",
+            Needs::Person,
+            "POST statement-imports/preview",
+            json!({"content": "x"}),
+        ),
+        row(
+            "importStatement",
+            Needs::Person,
+            "POST statement-imports",
+            json!({"operation": import, "plan": "x", "content": "x", "into": into}),
+        ),
+        row(
+            "undoStatementImport",
+            Needs::Person,
+            &format!("POST statement-imports/{import}/undo"),
+            json!({"plan": "x"}),
+        ),
+    ]);
     rows.push(row(
         "endAppSession",
         Needs::Everything,

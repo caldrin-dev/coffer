@@ -22,13 +22,14 @@ const OPERATIONS: &[(&str, &str)] = &[
          countReviewQueue getTransaction getTransferLink listTransferCandidates listPlanItems
          getPlanItem listCovers getFxCoverage getFxRates listManualRates listConnections
          listSyncRuns listProviderAccounts previewUnbindProviderAccount listAgentReports
-         listAgentQuestions",
+         listAgentQuestions listStatementImports",
     ),
     (
         "report",
         "dryRunRule getAgentActivity getBuckets getCashProjection getComing getForecast
          whatIfForecast getFreeMoney getFuture getNeedsALook getNetWorth getNetWorthChange getPlanVsActual getSpending
-         getSpendingComparison listBillNames listBills listBuyers",
+         getSpendingComparison listBillNames listBills listBuyers previewStatementImport
+         getStatementImport previewUndoStatementImport",
     ),
     (
         "write",
@@ -42,7 +43,10 @@ const OPERATIONS: &[(&str, &str)] = &[
          syncConnection bindProviderAccount unbindProviderAccount
          createAccountForProviderAccount dismissProviderAccount restoreProviderAccount",
     ),
-    ("reporting_write", "createCover answerBills undoBillAnswer setBuyer"),
+    (
+        "reporting_write",
+        "createCover answerBills undoBillAnswer setBuyer importStatement undoStatementImport",
+    ),
     ("long", "applyRule undoRule"),
     (
         "provider",

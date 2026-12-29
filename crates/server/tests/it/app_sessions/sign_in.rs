@@ -569,10 +569,22 @@ async fn an_app_may_do_what_its_member_may_at_every_operation() {
                 }
             }
         }
-        let expected = BTreeSet::from([("getAppSession", 200, 404), ("getMe", 403, 200)]);
+        let expected = BTreeSet::from([
+            ("getAppSession", 200, 404),
+            ("getMe", 403, 200),
+            // A statement is a person's to share, and no agent reads of one.
+            ("getStatementImport", 404, 403),
+            ("importStatement", 400, 403),
+            ("listStatementImports", 200, 403),
+            ("previewStatementImport", 400, 403),
+            ("previewUndoStatementImport", 404, 403),
+            ("undoStatementImport", 400, 403),
+        ]);
         assert_eq!(different, expected, "{name}");
     }
 }
+
+mod statements;
 
 #[tokio::test]
 async fn an_app_token_opens_neither_the_pages_nor_mcp() {

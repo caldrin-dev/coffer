@@ -1,6 +1,7 @@
 //! [`ApiRouter`]: the only way to add an API route, so every route is in
 //! the OpenAPI document.
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::Method;
 use axum::middleware::map_request;
 use utoipa::IntoResponses as _;
@@ -49,6 +50,22 @@ impl ApiRouter {
     #[must_use]
     pub(super) fn op_untagged(self, class: Class, routes: UtoipaMethodRouter<AppState>) -> Self {
         self.add(class, routes.layer(map_request(state_tags::untagged)))
+    }
+
+    /// As [`Self::op`], for an operation whose body may have up to `limit` bytes instead of
+    /// [`BODY_LIMIT`].
+    #[must_use]
+    pub(super) fn op_with_body(
+        mut self,
+        class: Class,
+        routes: UtoipaMethodRouter<AppState>,
+        limit: usize,
+    ) -> Self {
+        for path in routes.1.paths.keys() {
+            self.classes.limit_body(path, limit);
+        }
+        // Inside the limit of the whole router, so it is the one that holds.
+        self.op(class, routes.layer(DefaultBodyLimit::max(limit)))
     }
 
     #[expect(

@@ -474,8 +474,15 @@ pub async fn open_state(config: Config) -> Result<AppState, CliError> {
         clock.clone(),
         config.default_timezone.clone(),
     ));
+    let statements = Arc::new(crate::sync::statements::StatementImports::new(
+        store.clone(),
+        clock.clone(),
+        Arc::clone(&access),
+        config.default_timezone.clone(),
+    ));
     Ok(AppState {
         household_state,
+        statements,
         sessions,
         agent_tokens,
         identity,

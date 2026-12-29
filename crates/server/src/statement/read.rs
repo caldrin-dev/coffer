@@ -18,22 +18,34 @@ const MAX_DESCRIPTION_CHARS: usize = 500;
 const MAX_MERCHANT_CHARS: usize = 200;
 const MAX_BUYER_CHARS: usize = 100;
 
-/// Why a file is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why a statement's file is refused. More may be added: read one you don't know as a file coffer
+/// can't take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = StatementRefusal)]
 #[non_exhaustive]
 pub enum Code {
+    /// It isn't text, or isn't CSV.
     NotText,
+    /// It is over 1 MiB, 5,000 lines or 32 columns.
     TooLarge,
+    /// It has none of the columns of an Apple Card export.
     NotThisFile,
     MissingColumn,
     RepeatedColumn,
+    /// A line has fewer or more fields than the header.
     UnevenRow,
     BadDate,
+    /// Its final lines are more than 400 days apart.
     TooLong,
     BadAmount,
+    /// The type of a line is a word coffer doesn't know.
     UnknownType,
+    /// The type of a line says money in and its amount money out, or the other way round.
     SignDisagrees,
+    /// A text of a line is empty, too long or holds a control character.
     BadText,
+    /// No line has a clearing date yet.
     NothingFinal,
 }
 

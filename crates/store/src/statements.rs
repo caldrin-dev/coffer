@@ -15,7 +15,7 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 
 use crate::convert::{corrupt, parsed, parsed_opt, time, time_opt};
 use crate::provider_accounts::ProviderAccountUpsert;
-use crate::{ProviderAccountRecord, StoreError, StoreTx};
+use crate::{Page, PageRequest, ProviderAccountRecord, StoreError, StoreTx};
 
 pub use around::{HeldElsewhere, StatementPurchase};
 pub use records::{StatementLine, StatementProof, StatementRecord};
@@ -387,6 +387,41 @@ impl StoreTx {
             .await
             .map_err(StoreError::from_sqlx)?;
         import_from_row(&row)
+    }
+
+    /// The imports, those undone too, the latest first by number. The returned cursor continues
+    /// after the last item of the page.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidCursor`] if `page.after` is not a cursor issued by this method;
+    /// otherwise a backend error, or a row that no longer parses.
+    pub async fn list_statement_imports(
+        &mut self,
+        page: &PageRequest,
+    ) -> Result<Page<StatementImportRecord>, StoreError> {
+        let limit = page.effective_limit();
+        let after = page.after.as_deref().map(str::parse::<StatementImportId>);
+        let after = after.transpose().map_err(|_| StoreError::InvalidCursor)?;
+        let rows = sqlx::query(import_where!(
+            "(?1 IS NULL OR i.number < (SELECT number FROM statement_imports WHERE id = ?1)) \
+             ORDER BY i.number DESC LIMIT ?2"
+        ))
+        .bind(after.map(|id| id.to_string()))
+        // One extra row tells whether another page exists.
+        .bind(i64::from(limit) + 1)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let items = rows.iter().map(import_from_row);
+        let mut items = items.collect::<Result<Vec<_>, _>>()?;
+        let next = if items.len() > limit as usize {
+            items.truncate(limit as usize);
+            items.last().map(|import| import.id.to_string())
+        } else {
+            None
+        };
+        Ok(Page { items, next })
     }
 
     /// The first and last clearing date of each of `imports`.

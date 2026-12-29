@@ -423,14 +423,26 @@ token meets it, `everything` included. No MCP tool.
 
 A preview can also name a new account (`"into"` as in the import): `null` means the preselected one. A name that can't be an account's is refused there, not only at the import.
 
-Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
+Besides the two below, `GET /api/v1/statement-imports` lists what was stored of each import, a page at a time, the
+latest first, and `GET .../{id}` gives a receipt, worked out when it is read; `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). **`to_check` in a preview** is how many lines would be added beside a purchase
 they may be, of an earlier statement or entered by hand. **In a receipt** it is how many of the purchases the import lists,
 those already there too, are flagged when it is read: those its lines stand for (§5), so never an equal one it doesn't list. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
 a refusal.
 
+**As built.**
+
+- `http/places.rs` checks the rights of every route under `/api/v1/statement-imports` once the credential is known
+  and before the body is read, by the route, so a new one there is a person's only too.
+- The two reads and the undo's preview depend only on what is stored, so the app's answers carry the household's state.
+- One preview of a member, of an import or of an undo, is worked out at a time, and two in all. Others wait 10 seconds,
+  then get a 503 `busy`, `not_started`. The limit is the member's, not the session's: two phones share it.
+- A receipt read later is compared with 25,000 entries around the import's days at most: the 20,000 an import may meet and
+  the 5,000 it may add. Past that `not_listed` is `null`. Every list of purchases has at most 5,000.
+- A refused file is a 422 with `reason`, `column` (the layout's name) and `line`.
+
 ```json
-POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "account": null }
+POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "into": null }
 200 { "plan": "…", "from": "2026-11-01", "until": "2026-11-30", "currency": "USD", "listed": 42, "already_there": 38,
       "to_add": 2, "to_check": 1, "merged_but_two": [], "listed_as_before": [], "not_listed": { "count": 0, "purchases": [] }, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false }
 POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "content": "…",
@@ -457,5 +469,5 @@ purchase one that someone worked on (§6). Every agent that can read the card's 
 | | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left. **Done** |
 | 2 | The tables, the `buyer` field, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 that resemble others, into an account with 20,000 purchases, stay in the test's time limit, equal or not, with the time under the write lock written in the PR. No bank test changes |
 | 3 | Undo, its preview, deleting a kept purchase (§6) | Each row of §3 and §6 is a test. Generated orders of import, undo, merge, un-merge and deletion keep the three statements of §3. A stale plan is refused |
-| 4 | The API (§9), once the app's sign-in has shipped | **How many previews run at once is bounded**, in all and for one member, with a test: each reads up to 20,000 entries. The API's text on merging says what §5 does. An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |
+| 4 | The API (§9), once the app's sign-in has shipped | **How many previews run at once is bounded**, in all and for one member, with a test: each reads up to 20,000 entries. **Built.** The API's text on merging says what §5 does. An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |
 | 5 | The share extension (the app's repository) | On a real phone: share, one tap, receipt; again, all there; the network cut after sending, "Try again" shows the first receipt |

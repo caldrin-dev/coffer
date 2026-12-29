@@ -10,6 +10,7 @@ use utoipa::{IntoResponses, ToSchema};
 pub use super::outcome::Outcome;
 use super::outcome::{is_unsaid, look_first_after};
 use crate::auth::{AuthError, denied_message};
+use crate::statement::{Code, ReadError};
 
 /// Who can change what a token may do. Its scope is fixed, hence the new one.
 const TOKEN_HELP: &str = "The member who made this token can change what it may do, or make a \
@@ -64,6 +65,9 @@ pub enum ProblemCode {
     RequestTimeout,
     /// This token, app or browser session has too many requests in progress. Nothing was done.
     RateLimited,
+    /// A card statement's file can't be read; `reason`, `column` and `line` say why. Nothing
+    /// was done.
+    StatementRefused,
     Internal,
 }
 
@@ -72,6 +76,7 @@ impl ProblemCode {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::StatementRefused => "statement_refused",
             Self::Unauthenticated => "unauthenticated",
             Self::Forbidden => "forbidden",
             Self::CsrfInvalid => "csrf_invalid",
@@ -137,6 +142,17 @@ pub struct ProblemBody {
     /// merge lists both transactions if both did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale: Option<Vec<StaleThing>>,
+    /// Why a card statement's file was refused. Only `statement_refused` has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Code>,
+    /// The column of the file at fault, by the name an Apple Card export gives it. Only
+    /// `statement_refused` has it, when one column is at fault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    /// The line of the file at fault, the header being line 1 as a rule. Only
+    /// `statement_refused` has it, when one line is at fault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 /// One thing that has changed since the revision sent for it.
@@ -260,6 +276,8 @@ pub struct Problem {
     pub outcome: Option<Outcome>,
     /// What has changed since the revisions sent, for API clients: a page doesn't show it.
     pub stale: Option<Vec<StaleThing>>,
+    /// What is wrong with a card statement's file. It holds nothing of the file.
+    pub statement: Option<ReadError>,
 }
 
 impl Problem {
@@ -275,7 +293,15 @@ impl Problem {
             retry_after: None,
             outcome: None,
             stale: None,
+            statement: None,
         }
+    }
+
+    /// This problem saying what is wrong with a card statement's file.
+    #[must_use]
+    pub(crate) fn with_statement(mut self, error: ReadError) -> Self {
+        self.statement = Some(error);
+        self
     }
 
     /// This problem as the refusal of a change decided on older revisions of `things`.
@@ -376,6 +402,11 @@ impl Problem {
             retry_after: self.retry_after,
             outcome: self.outcome,
             stale: self.stale.clone(),
+            reason: self.statement.map(|error| error.code),
+            column: self
+                .statement
+                .and_then(|error| error.column.map(str::to_owned)),
+            line: self.statement.and_then(|error| error.line),
         }
     }
 }

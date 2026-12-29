@@ -18,6 +18,7 @@ use coffer_domain::identity::{Actor, Via};
 use http_body::{Frame, SizeHint};
 use tokio::time::Instant;
 
+use super::api::takes_statements;
 use super::extract::{CheckedSession, CheckedToken, session_actor, state_before, token_actor};
 use super::late_body::Lateness;
 use super::pages::{PageError, in_api};
@@ -95,6 +96,11 @@ async fn placed(
     body_limit: usize,
 ) -> Result<(Actor, Held, Request), Problem> {
     let entry = enter(&state.places, &actor)?;
+    let route = request.extensions().get::<MatchedPath>();
+    if route.is_some_and(|route| takes_statements(route.as_str())) {
+        // A private file, and a large body: only who may send one has it read.
+        state.statements.may_import(&actor).await?;
+    }
     let (actor, request) = received(state, &entry, actor, request, body_limit).await?;
     let (actor, held) = hold(state, entry, actor, class).await?;
     Ok((actor, held, request))

@@ -31,12 +31,15 @@ use tokio::sync::{Mutex, MutexGuard};
 
 mod asking_again;
 mod may_be_one;
+mod reading;
 mod undoing;
 
 pub(crate) use self::asking_again::{may_have_been_asked, once_parted};
 pub(crate) use self::may_be_one::{Pair, pair};
+pub use self::reading::PreviewPlace;
 pub(crate) use self::resembling::MOST_CHECKED;
 
+use self::reading::Previews;
 use self::resembling::around;
 use self::standing::{Standing, by_print, records_for};
 pub use self::types::{
@@ -72,6 +75,10 @@ const MOST_LISTED: u64 = 500_000;
 /// How many entries an account may hold around a file's days: 50 a day over the longest file.
 /// All of them are read, by an import under the write lock.
 const MOST_AROUND: u32 = 20_000;
+
+/// The same for a receipt read later: with the 5,000 lines the import itself may add, so that one
+/// just made is always told whole.
+const MOST_IN_RECEIPT: u32 = MOST_AROUND + 5_000;
 
 const BANK_FEEDS: &str =
     "A bank feeds this account, or did. A statement needs an account of its own.";
@@ -140,14 +147,23 @@ struct Found {
     standing: Standing,
     not_listed: NotListed,
     kept: Vec<TransactionId>,
+    /// `not_listed` wasn't worked out.
+    too_many_around: bool,
 }
 
-async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found, ImportError> {
+/// `most` is how many entries around the import's days are compared with it: past that, what it
+/// doesn't list isn't told. `None` where the import has just counted them.
+async fn found(
+    tx: &mut StoreTx,
+    import: &StatementImportRecord,
+    most: Option<u32>,
+) -> Result<Found, ImportError> {
     if import.undone.is_some() {
         return Ok(Found {
             standing: Standing::by([]),
             not_listed: NotListed::default(),
             kept: undoing::left_by(tx, import.id).await?,
+            too_many_around: false,
         });
     }
     let days = (import.first_cleared_on, import.last_cleared_on);
@@ -156,6 +172,18 @@ async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found
     let listed = tx.statement_import_lines(import.id).await?;
     let standing = Standing::by(listed.iter().map(|one| &one.record));
     let around = around(days);
+    if let Some(most) = most
+        && tx
+            .statement_period_exceeds(import.account, around, most)
+            .await?
+    {
+        return Ok(Found {
+            standing,
+            not_listed: NotListed::default(),
+            kept: Vec::new(),
+            too_many_around: true,
+        });
+    }
     let mut purchases = tx
         .statement_purchases(import.account, feed.id, around)
         .await?;
@@ -175,6 +203,7 @@ async fn found(tx: &mut StoreTx, import: &StatementImportRecord) -> Result<Found
         standing,
         not_listed: not_listed.unwrap_or_default(),
         kept: Vec::new(),
+        too_many_around: false,
     })
 }
 
@@ -207,6 +236,7 @@ async fn receipt(
         merged_but_two: found.standing.merged_but_two(),
         listed_as_before: found.standing.listed_as_before(),
         not_listed: found.not_listed.clone(),
+        too_many_around: found.too_many_around,
         imported_at: import.imported_at,
         undone_at: import.undone.map(|(at, _)| at),
         kept: found.kept.clone(),
@@ -233,9 +263,12 @@ pub struct StatementImports {
     time: HouseholdTime,
     /// One import runs at a time: each may hold the write lock for seconds.
     running: Mutex<()>,
+    previews: Previews,
     wait: Duration,
     most_listed: u64,
     most_around: u32,
+    /// How many entries a receipt read later is compared with.
+    most_in_receipt: u32,
 }
 
 impl std::fmt::Debug for StatementImports {
@@ -258,10 +291,20 @@ impl StatementImports {
             clock,
             access,
             running: Mutex::new(()),
+            previews: Previews::default(),
             wait: WAIT,
             most_listed: MOST_LISTED,
             most_around: MOST_AROUND,
+            most_in_receipt: MOST_IN_RECEIPT,
         }
+    }
+
+    /// This service not telling what an import doesn't list, in a receipt read later, once more
+    /// than `most` entries are around its days.
+    #[must_use]
+    pub fn with_most_in_receipt(mut self, most: u32) -> Self {
+        self.most_in_receipt = most;
+        self
     }
 
     /// This service waiting `wait` for another import, and refusing one after which imports
@@ -411,7 +454,7 @@ impl StatementImports {
             }
         };
         let import = carry_out(&mut tx, now, actor, &account, &listing, &worked, operation).await?;
-        let found = found(&mut tx, &import).await?;
+        let found = found(&mut tx, &import, None).await?;
         settle_proven(&mut tx, now, &found.standing).await?;
         let receipt = receipt(&mut tx, &import, &found).await?;
         tx.commit().await?;
@@ -429,11 +472,12 @@ impl StatementImports {
     }
 
     /// The receipt of an import that was made before. Later files may have added any number of
-    /// purchases on its days, so it is worked out without the write lock and in nobody's way.
+    /// purchases on its days, so it is worked out without the write lock and in nobody's way, and
+    /// compared with so many of them and no more.
     async fn answer_known(&self, import: StatementImportId) -> Result<Imported, ImportError> {
         let mut tx = self.store.begin_read().await?;
         let import = tx.get_statement_import(import).await?;
-        let found = found(&mut tx, &import).await?;
+        let found = found(&mut tx, &import, Some(self.most_in_receipt)).await?;
         Ok(Imported {
             receipt: receipt(&mut tx, &import, &found).await?,
             known: true,

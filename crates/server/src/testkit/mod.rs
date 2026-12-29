@@ -434,6 +434,12 @@ impl TestServer {
             ledger: Arc::clone(&self.ledger),
             access: Arc::clone(&self.access),
             sync: Arc::clone(&self.sync),
+            statements: Arc::new(crate::sync::statements::StatementImports::new(
+                self.store.clone(),
+                Arc::clone(&self.services_clock),
+                Arc::clone(&self.access),
+                self.config.default_timezone.clone(),
+            )),
             fx: Arc::new(FxService::new(
                 self.store.clone(),
                 Arc::clone(&self.services_clock),
