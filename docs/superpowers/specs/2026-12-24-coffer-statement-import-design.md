@@ -17,27 +17,36 @@ The same file again adds nothing, and an import can be undone.
 
 ### 2.1 Layout
 
-**The two tables below wait for one real export from the owner.** The columns are
-[reported by others](https://github.com/dflippojr/financial-planner/issues/14), not checked. Column names, the date form
-and the type table are one value, the *layout*, handed to a reader that knows no Apple name, so that another bank's CSV
+**Checked on 2026-12-29 against one real export of two months.** Column names, the date form and the type table are one
+value, the *layout* (`statement/apple_card.rs`), handed to a reader that knows no Apple name, so that another bank's CSV
 can be a second layout later (cof-c25r).
 
-| Column | Use | To confirm |
+| Column | Use | In the export |
 |---|---|---|
-| `Transaction Date` | The day it was made | Form (month first?), whose time zone |
-| `Clearing Date` | The day it posted. Empty: not final, so the line is counted and not stored | Whether it is ever empty |
-| `Description`, `Merchant` | Description, payee | |
-| `Type` | Only checks the sign | The full list of words |
-| `Amount (USD)` | Amount, and the currency from the header | Sign, separators, zero |
-| `Purchased By` | Part of the line's print (§3), and the record's `buyer` (§10) | Whether it is always there |
+| `Transaction Date` | The day it was made | `MM/DD/YYYY`. Nothing says whose time zone |
+| `Clearing Date` | The day it posted. Empty: not final, so the line is counted and not stored | Never empty there |
+| `Description`, `Merchant` | Description, payee | The merchant is Apple's guess and can name another business |
+| `Type` | Only checks the sign | The table below |
+| `Amount (USD)` | Amount, and the currency from the header | Two decimals, `-` before money in, no thousands separator |
+| `Purchased By` | Part of the line's print (§3), and the record's `buyer` (§10) | A full name on every line, payments too |
 | `Category` | Ignored: rules and people file purchases | |
 
 | Type | Sign in the file | In coffer |
 |---|---|---|
-| *from the export* | *from the export* | *money out or money in* |
+| `Purchase` | positive | money out |
+| `Installment`, a month's part of purchases paid in installments | positive | money out |
+| `Debit`, cash back taken back | positive | money out |
+| `Other`, a charge Apple gives no better word | positive | money out |
+| `Payment` | negative | money in |
+| `Credit`, a refund | negative | money in |
+
+**A file lists what was billed.** The full price of a purchase paid in installments isn't beside its parts (the owner,
+2026-12-29), so every line counts as it comes and nothing counts twice. Several lines can be the same in every column:
+they are as many purchases (§3).
 
 **Nobody guesses a row of the second table.** A type that isn't in it, or another sign than the table's, refuses the whole
-file: a word Apple adds later costs one refused file, never a purchase counted as income.
+file: a word Apple adds later costs one refused file, never a purchase counted as income. The export had no interest, so
+its word is still unknown.
 
 ### 2.2 The reader
 
@@ -433,7 +442,7 @@ POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "conte
 
 ## 10. For the owner
 
-**Needed: one real export,** as CSV, of a month with a payment and, if possible, a refund. Only its layout is kept.
+**The real export came on 2026-12-29.** Only its layout is kept (§2.1).
 
 **The buyer's name is kept as a field of its own, `buyer`,** on the record and the purchase, not in the memo. Somebody says
 once which member it is, and past and later purchases show them, unless a person was set by hand:
@@ -445,7 +454,7 @@ purchase one that someone worked on (§6). Every agent that can read the card's 
 | | What | Accepted when |
 |---|---|---|
 | 1 | The reader and the print (§2.2, §3), pure functions, with a made-up layout in the tests. **Can start now** | Each row of §2.2 is a test, and no error holds a value. Generated garbage neither panics nor takes more than linear time. Equal prints for lines that differ in merchant, type or category, others for each field of the print |
-| | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left |
+| | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left. **Done** |
 | 2 | The tables, the `buyer` field, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 that resemble others, into an account with 20,000 purchases, stay in the test's time limit, equal or not, with the time under the write lock written in the PR. No bank test changes |
 | 3 | Undo, its preview, deleting a kept purchase (§6) | Each row of §3 and §6 is a test. Generated orders of import, undo, merge, un-merge and deletion keep the three statements of §3. A stale plan is refused |
 | 4 | The API (§9), once the app's sign-in has shipped | **How many previews run at once is bounded**, in all and for one member, with a test: each reads up to 20,000 entries. The API's text on merging says what §5 does. An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |

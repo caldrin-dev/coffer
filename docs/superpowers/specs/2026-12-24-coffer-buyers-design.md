@@ -117,7 +117,7 @@ counted cash and were open that day (§8.12).
 
 | Provider | Documented field, read on 2026-12-24 | coffer today |
 |---|---|---|
-| Card statement | `Purchased By`, a column, still to confirm on a real file | Read, and put in the memo |
+| Card statement | `Purchased By`, a column, on every line of a real file | Read, and put in the memo |
 | Plaid | `account_owner` on a transaction: a name, a mask or both, "not typically populated" and "not standardized" ([Transactions](https://plaid.com/docs/api/products/transactions/)) | **Dropped** in `plaid/client.rs` |
 | SimpleFIN | **None**, only a free `extra` object ([protocol](https://www.simplefin.org/protocol.html)) | `extra` is dropped |
 | FinanceKit (not built) | **None** among a [Transaction](https://developer.apple.com/documentation/financekit/transaction)'s properties | Nothing |
