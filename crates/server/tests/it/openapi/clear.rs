@@ -27,7 +27,7 @@ use super::document_json;
 const COMPONENTS: &str = "#/components/schemas/";
 
 /// The unions no field tells apart, and why.
-const WITHOUT_A_TAG: [(&str, &str); 4] = [
+const WITHOUT_A_TAG: [(&str, &str); 5] = [
     (
         "AuditValue",
         "a plain value: null, a flag, a number or text",
@@ -35,6 +35,7 @@ const WITHOUT_A_TAG: [(&str, &str); 4] = [
     ("BuyerIs", "a word, or an object with its one field"),
     ("PaidFromInput", "the one field it has says which it is"),
     ("PaidFromView", "the one field it has says which it is"),
+    ("StatementTarget", "the one field it has says which it is"),
 ];
 
 /// Every union below `node`: where it is, and its alternatives but `null`. A field that may be

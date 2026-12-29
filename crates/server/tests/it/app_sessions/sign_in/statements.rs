@@ -12,7 +12,7 @@ use coffer_domain::ids::{StatementImportId, StatementOperationId};
 use coffer_server::http::{AppState, router};
 use coffer_server::sync::statements::StatementImports;
 use coffer_server::testkit::browser::held_body;
-use coffer_server::testkit::{capture_logs, captured_logs};
+use coffer_server::testkit::{capture_logs, captured_log_text, log_marker};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 use tower::ServiceExt as _;
@@ -154,13 +154,16 @@ async fn imports_are_listed_a_page_at_a_time_the_latest_first() {
     assert_eq!((status, &refused["code"]), expected);
 }
 
-/// What was refused is said by its place in the file. The file is nowhere, imported or not.
+/// What was refused is said by its place in the file. No answer here holds a value of the file,
+/// but for a buyer's name to be answered, and no log line any. The audit log keeps the purchases,
+/// as it does a bank's.
 #[tokio::test]
 async fn nothing_of_a_file_is_repeated_or_logged() {
     capture_logs();
+    let marker = log_marker();
     let (server, _, mut auth) = with_admin().await;
     let phone = app(&server, &mut auth, "alice").await;
-    let secret = "01/03/2027,01/04/2027,XQZWORDING,XQZSHOP,Purchase,-73.19,Xqz Buyer";
+    let secret = "01/03/2027,01/04/2027,XQZWORDING,XQZSHOP,Purchase,-73191.37,Xqz Buyer";
     let asked = Some(json!({"content": file(&[COFFEE, secret])}));
     let (status, refused) = call(&server, Method::POST, PREVIEW, Some(&phone), asked).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -172,22 +175,67 @@ async fn nothing_of_a_file_is_repeated_or_logged() {
     );
 
     let taken = file(&[&secret.replace('-', "")]);
+    let asked = Some(json!({"content": taken}));
+    let (_, preview) = call(&server, Method::POST, PREVIEW, Some(&phone), asked).await;
     let body = importing(&server, &phone, &taken).await;
     // One that can't be read as the operation's: its content is where a name should be.
     let mut broken = body.clone();
     broken["into"] = json!({"XQZWORDING": taken});
     let (status, unread) = call(&server, Method::POST, IMPORTS, Some(&phone), Some(broken)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) = call(&server, Method::POST, IMPORTS, Some(&phone), Some(body)).await;
+    let mut reused = body.clone();
+    reused["content"] = json!(file(&[COFFEE, &secret.replace('-', "")]));
+    let (status, mut receipt) =
+        call(&server, Method::POST, IMPORTS, Some(&phone), Some(body)).await;
     assert_eq!(status, StatusCode::CREATED);
+    let (status, reused) = call(&server, Method::POST, IMPORTS, Some(&phone), Some(reused)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let one = format!("{IMPORTS}/{}", receipt["id"].as_str().unwrap());
+    let buyers = receipt["unknown_buyers"].take();
+    assert_eq!(buyers["first"][0]["name"], "Xqz Buyer");
+    let mut said = vec![refused, preview, unread, receipt, reused];
+    for uri in [IMPORTS, &format!("{one}/undo-preview")] {
+        let (status, answer) = call(&server, Method::GET, uri, Some(&phone), None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        said.push(answer);
+    }
 
-    let said = format!("{refused}{unread}{}", captured_logs()).to_lowercase();
-    for private in ["xqz", "73.19", "7319"] {
-        assert!(!said.contains(private), "a value of the file is told");
+    let logged = captured_log_text();
+    assert!(logged.contains(&marker), "nothing logged since was dropped");
+    assert!(logged.contains("statement imported"));
+    for (place, told) in said
+        .iter()
+        .map(ToString::to_string)
+        .chain([logged])
+        .enumerate()
+    {
+        let told = told.to_lowercase();
+        // Long enough to be in no id or digest by chance.
+        for private in ["xqz", "73191.37", "7319137"] {
+            assert!(!told.contains(private), "{private} in {place}");
+        }
     }
 }
 
-/// Every operation, those that only read too.
+/// Asks `server` with a body that says whether it was read.
+async fn is_read(server: &TestServer, method: &Method, uri: &str, token: &str) -> (u16, bool) {
+    let read = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&read);
+    let body = held_body("{}".to_owned(), async move {
+        seen.store(true, Ordering::SeqCst);
+    });
+    let request = Request::builder()
+        .method(method.clone())
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .unwrap();
+    let answer = server.app().oneshot(request).await.unwrap();
+    (answer.status().as_u16(), read.load(Ordering::SeqCst))
+}
+
+/// Every operation of the document there is on statements, those that only read too.
 #[tokio::test]
 async fn an_agent_is_refused_before_its_body_is_read() {
     let (server, _, mut auth) = with_admin().await;
@@ -204,33 +252,39 @@ async fn an_agent_is_refused_before_its_body_is_read() {
         .agent_tokens
         .create(&admin, Check::AssumedForTests, new);
     let (_, agent) = made.await.unwrap();
-    let one = format!("{IMPORTS}/{}", StatementImportId::new());
-    for (method, uri) in [
-        (Method::GET, IMPORTS.to_owned()),
-        (Method::POST, IMPORTS.to_owned()),
-        (Method::POST, PREVIEW.to_owned()),
-        (Method::GET, one.clone()),
-        (Method::GET, format!("{one}/undo-preview")),
-        (Method::POST, format!("{one}/undo")),
-    ] {
-        for (token, reads) in [(agent.expose_secret(), false), (phone.as_str(), true)] {
-            let read = Arc::new(AtomicBool::new(false));
-            let seen = Arc::clone(&read);
-            let body = held_body("{}".to_owned(), async move {
-                seen.store(true, Ordering::SeqCst);
-            });
-            let request = Request::builder()
-                .method(method.clone())
-                .uri(&uri)
-                .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(body)
-                .unwrap();
-            let answer = server.app().oneshot(request).await.unwrap();
-            let refused = answer.status() == StatusCode::FORBIDDEN;
-            assert_eq!(refused, !reads, "{method} {uri}");
-            assert_eq!(read.load(Ordering::SeqCst), reads, "{method} {uri}");
+    let agent = agent.expose_secret();
+    let document = serde_json::to_value(document()).unwrap();
+    let mut asked = 0;
+    for (path, methods) in document["paths"].as_object().unwrap() {
+        let methods = methods.as_object().unwrap();
+        for (method, operation) in methods {
+            let id = operation["operationId"].as_str().unwrap();
+            if !path.starts_with(IMPORTS) && !id.contains("Statement") {
+                continue;
+            }
+            asked += 1;
+            let method: Method = method.to_uppercase().parse().unwrap();
+            let uri = on_something_made_up(path);
+            let refused = is_read(&server, &method, &uri, agent).await;
+            assert_eq!(refused, (403, false), "{id}");
+            let (status, read) = is_read(&server, &method, &uri, &phone).await;
+            assert!(status != 403 && read, "{id}");
         }
+    }
+    assert_eq!(asked, 6);
+
+    // Another spelling of the address is no way round: no route takes it.
+    for uri in [
+        "/api/v1/statement-imports/",
+        "/api/v1/statement%2Dimports",
+        "/api/v1//statement-imports",
+        "/api/v1/Statement-Imports/preview",
+        "/api/v1/statement-imports/preview/",
+        "/api/v1/statement-imports%2Fpreview",
+        "/api/v1/x/../statement-imports/preview",
+    ] {
+        let found = is_read(&server, &Method::POST, uri, agent).await;
+        assert_eq!(found, (404, false), "{uri}");
     }
 }
 
@@ -244,22 +298,38 @@ async fn only_a_file_may_make_a_body_large() {
         json!({"content": "x".repeat(bytes - around)}).to_string()
     };
     let most = 3 * 1024 * 1024 + 64 * 1024;
-    // The reader's own limit of 1 MiB is what refuses the first.
-    for (uri, bytes, status, code) in [
-        (PREVIEW, most, 422, "statement_refused"),
-        (PREVIEW, most + 1, 400, "invalid"),
-        (IMPORTS, most + 1, 400, "invalid"),
-        ("/api/v1/category-groups", 256 * 1024 + 1, 400, "invalid"),
-    ] {
-        let (found, refused) = ask(&app, uri, &phone, Body::from(of(bytes))).await;
-        assert_eq!(
-            (found.as_u16(), &refused["code"]),
-            (status, &json!(code)),
-            "{uri}"
-        );
-        let is_too_large = refused["detail"] == "the request body is too large";
-        assert_eq!(is_too_large, status == 400, "{uri} {bytes}");
+    let is_too_large = async |method: Method, uri: &str, bytes: usize| {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {phone}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(of(bytes)))
+            .unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        let answer: Value = serde_json::from_slice(&bytes).unwrap();
+        answer["detail"] == "the request body is too large"
+    };
+    let document = serde_json::to_value(document()).unwrap();
+    let mut large = BTreeSet::new();
+    for (path, methods) in document["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            if operation.get("requestBody").is_none() {
+                continue;
+            }
+            let id = operation["operationId"].as_str().unwrap();
+            let method: Method = method.to_uppercase().parse().unwrap();
+            let uri = on_something_made_up(path);
+            if !is_too_large(method.clone(), &uri, 256 * 1024 + 1).await {
+                let within = !is_too_large(method.clone(), &uri, most).await;
+                let above = is_too_large(method, &uri, most + 1).await;
+                large.insert((id, within, above));
+            }
+        }
     }
+    let files = ["importStatement", "previewStatementImport"];
+    assert_eq!(large, BTreeSet::from(files.map(|id| (id, true, true))));
 }
 
 #[tokio::test]
@@ -298,6 +368,19 @@ async fn so_many_previews_run_at_once_in_all_and_for_a_member() {
         preview(&bobs).await,
     ];
     assert_eq!(ran, [false, false, true]);
+    // The preview of an undo needs a place too.
+    let unknown = format!("{IMPORTS}/{}/undo-preview", StatementImportId::new());
+    let undo_preview = async |token: &str| {
+        let request =
+            Request::get(&unknown).header(header::AUTHORIZATION, format!("Bearer {token}"));
+        let request = request.body(Body::empty()).unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    };
+    assert_eq!(
+        undo_preview(&alices[0]).await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(undo_preview(&bobs).await, StatusCode::NOT_FOUND);
     // With bob's too, all places are taken: a third member gets none.
     let his = statements.previewing(bob).await.unwrap();
     let third = coffer_domain::ids::MemberId::new();
@@ -313,6 +396,11 @@ async fn so_many_previews_run_at_once_in_all_and_for_a_member() {
 #[tokio::test]
 async fn one_import_runs_at_a_time_whoever_sends_it() {
     let (server, _, mut auth) = with_admin().await;
+    let [of_one, of_another] = [server.app_state(), server.app_state()].map(|one| one.statements);
+    assert!(
+        Arc::ptr_eq(&of_one, &of_another),
+        "tests see what is served"
+    );
     let one = app(&server, &mut auth, "alice").await;
     let two = app(&server, &mut auth, "alice").await;
     let bodies = [

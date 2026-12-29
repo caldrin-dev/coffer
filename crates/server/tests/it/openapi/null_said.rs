@@ -11,7 +11,7 @@ use super::document_json;
 const COMPONENTS: &str = "#/components/schemas/";
 
 /// The operations that take `null` and say nothing of it, and why.
-const SAY_NOTHING: [(&str, &str); 11] = [
+const SAY_NOTHING: [(&str, &str); 12] = [
     (
         "createAccount",
         "a create: null is the same as leaving it out",
@@ -44,6 +44,10 @@ const SAY_NOTHING: [(&str, &str); 11] = [
     (
         "mergeTransactions",
         "null in an expected revision is the same as leaving it out: none is checked",
+    ),
+    (
+        "previewStatementImport",
+        "a question, which changes nothing: null is the same as leaving it out",
     ),
     (
         "setBuyer",

@@ -5,6 +5,9 @@
 use std::collections::BTreeSet;
 
 use coffer_domain::agent_activity::named;
+use coffer_domain::ids::StatementOperationId;
+use coffer_server::statement::APPLE_CARD;
+use coffer_server::sync::statements::{ImportRequest, Target};
 use coffer_server::testkit::SoftAuthenticator;
 use coffer_server::testkit::phone::app_code;
 use jiff::SignedDuration;
@@ -246,10 +249,6 @@ async fn every_write_moves_the_state() {
     let none = BTreeSet::new();
     assert_eq!(unnamed, none, "say what each counts as in agent_activity");
 }
-
-use coffer_domain::ids::StatementOperationId;
-use coffer_server::statement::APPLE_CARD;
-use coffer_server::sync::statements::{ImportRequest, Target};
 
 /// Where each `GET` of the document is asked, on what the household holds.
 async fn reads(world: &World, full: &str) -> Vec<(String, String)> {

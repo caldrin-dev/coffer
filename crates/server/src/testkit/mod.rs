@@ -131,6 +131,8 @@ pub struct TestServer {
     pub sync: Arc<SyncService>,
     /// One for the server's life, as in production: another is what a restart makes.
     household_state: Arc<crate::household_state::HouseholdState>,
+    /// One for the server's life too: every router made of this server shares its limits.
+    statements: Arc<crate::sync::statements::StatementImports>,
     /// The places requests run in, the same for every router made of this server.
     pub places: Arc<Places>,
     registry: ProviderRegistry,
@@ -401,6 +403,12 @@ impl TestServer {
                 clock.clone(),
                 config.default_timezone.clone(),
             )),
+            statements: Arc::new(crate::sync::statements::StatementImports::new(
+                store.clone(),
+                clock.clone(),
+                Arc::clone(&access),
+                config.default_timezone.clone(),
+            )),
             clock: manual,
             services_clock: clock,
             store,
@@ -434,12 +442,7 @@ impl TestServer {
             ledger: Arc::clone(&self.ledger),
             access: Arc::clone(&self.access),
             sync: Arc::clone(&self.sync),
-            statements: Arc::new(crate::sync::statements::StatementImports::new(
-                self.store.clone(),
-                Arc::clone(&self.services_clock),
-                Arc::clone(&self.access),
-                self.config.default_timezone.clone(),
-            )),
+            statements: Arc::clone(&self.statements),
             fx: Arc::new(FxService::new(
                 self.store.clone(),
                 Arc::clone(&self.services_clock),
