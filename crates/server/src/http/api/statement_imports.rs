@@ -511,8 +511,8 @@ impl From<ImportError> for Problem {
                    says that they are two. Two that one file lists both can't be merged.\n\n\
                    Only a person asks this, from the phone app, with write access to every \
                    account: any agent token is a 403, whatever it may change. A body may have 3 \
-                   MiB and 64 KiB. One preview of a member is worked out at a time, and two in \
-                   all: others wait, 10 seconds at most.",
+                   MiB and 64 KiB. Imports, undos and their previews are worked on one at a \
+                   time for a member, and two in all: others wait, 10 seconds at most.",
     security(("bearer" = [])),
     request_body = StatementPreviewRequest,
     responses(
@@ -529,8 +529,8 @@ impl From<ImportError> for Problem {
                                       and, where one is at fault, `column` and `line`. Nothing of \
                                       the file is repeated. Or `invalid`: the new account's name.",
          body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "`busy` with `outcome` `not_started`: other previews took too \
-                                      long.",
+        (status = 503, description = "`busy` with `outcome` `not_started`: other statements took \
+                                      too long.",
          body = ProblemBody, content_type = "application/problem+json",
          headers(("Retry-After" = u32, description = "Whole seconds to wait."))),
     ),
@@ -586,8 +586,8 @@ pub(super) async fn preview(
          body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "`statement_refused` or `invalid`, as for the preview.",
          body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "`busy` with `outcome` `not_started`: another import or undo \
-                                      took too long.",
+        (status = 503, description = "`busy` with `outcome` `not_started`: other statements took \
+                                      too long.",
          body = ProblemBody, content_type = "application/problem+json",
          headers(("Retry-After" = u32, description = "Whole seconds to wait."))),
     ),
@@ -681,15 +681,15 @@ pub(super) async fn get(
     description = "What `undoStatementImport` would do now, changing nothing: how many purchases \
                    go, and which stay because somebody worked on them. Show it, and undo only once \
                    the person agrees. Only a person asks this, from the phone app, with write \
-                   access to every account: any agent token is a 403. It waits for a place among \
-                   the previews, as `previewStatementImport` does.",
+                   access to every account: any agent token is a 403. It waits its turn as \
+                   `previewStatementImport` does.",
     security(("bearer" = [])),
     params(StatementImportPath),
     responses(
         (status = 200, description = "What the undo would do.", body = StatementUndoPreview),
         CommonProblems,
-        (status = 503, description = "`busy` with `outcome` `not_started`: other previews took too \
-                                      long.",
+        (status = 503, description = "`busy` with `outcome` `not_started`: other statements took \
+                                      too long.",
          body = ProblemBody, content_type = "application/problem+json",
          headers(("Retry-After" = u32, description = "Whole seconds to wait."))),
     ),
@@ -726,8 +726,8 @@ pub(super) async fn undo_preview(
                                       something else by now, or one of the purchases changed. Ask \
                                       for a new preview.",
          body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "`busy` with `outcome` `not_started`: another import or undo \
-                                      took too long.",
+        (status = 503, description = "`busy` with `outcome` `not_started`: other statements took \
+                                      too long.",
          body = ProblemBody, content_type = "application/problem+json",
          headers(("Retry-After" = u32, description = "Whole seconds to wait."))),
     ),

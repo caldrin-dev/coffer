@@ -67,7 +67,7 @@ first write itself fails, as it does today.
 its own, never more than the 25, and what it took is taken off them: a request still waits 25 s in all. The body's own
 20 s begin when coffer first asks for the body, so the wait for this place uses none of them.
 
-**The write line is not under this deadline. It keeps the 15 s and the error a wait for the lock has now. SQLite's own
+**The write line is not under this deadline.** It keeps the 15 s and the error a wait for the lock has now. SQLite's own
 15 s stay behind it for other processes, such as `coffer rebuild-net-worth`: only then can the two add up to 30.
 
 ### 3.3 Database connections: 10 are enough
