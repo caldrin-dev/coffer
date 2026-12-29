@@ -286,6 +286,10 @@ async fn an_agent_never_imports_or_undoes() {
     assert!(denied(preview.err()));
     let undone = world.imports.undo(&agent, unknown, "").await;
     assert!(denied(undone.err()));
+    let receipt = world.imports.get(&agent, unknown).await;
+    assert!(denied(receipt.err()));
+    let listed = world.imports.list(&agent, &PageRequest::default()).await;
+    assert!(matches!(listed.err(), Some(SyncError::Denied(_))));
     assert_eq!(world.accounts().await, 0);
 }
 

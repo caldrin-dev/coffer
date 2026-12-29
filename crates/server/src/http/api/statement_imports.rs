@@ -40,6 +40,8 @@ const ROUTES: &str = "/api/v1/statement-imports";
 const BUSY_RETRY_SECONDS: u32 = 5;
 
 /// Whether `route` is one of the operations here, each of which only a person who may import has.
+/// It is the route as it was added, never the address as sent, so a spelling can't get past it, and
+/// an operation added here later is one of them without saying so.
 pub(in crate::http) fn takes_statements(route: &str) -> bool {
     let rest = route.strip_prefix(ROUTES);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

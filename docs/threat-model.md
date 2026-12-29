@@ -844,8 +844,8 @@
   only the imports whose lines stood for the records they hold, and those of what they are asked about with; what all
   imports may list bounds that. Each import is audited, and so is a
   known file sent again. The file doesn't prove which card it is from: a person confirms the card. The operations are under
-  `/api/v1/statement-imports`. An agent's token is refused there before its body is read, on the reads too, and no MCP tool
-  calls them. A body may have 3 MiB and 64 KiB on the two that take a file, and only once the sender may import. One
+  `/api/v1/statement-imports`. An agent's token is refused on each of them, those that read too, before its body is read, and no MCP
+  tool calls them. The two that take a file read a body of up to 3 MiB and 64 KiB, and only from who may import. One
   preview of a member is worked out at a time, and two in all.
   **What a preview and a receipt tell** is counts, the ids of purchases of that card (those merged that may be two, those listed only as
   they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.

@@ -222,7 +222,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `HTTPS_PROXY` or an operator's relay, no redirects, time and size caps); `vault` (provider
   credentials sealed with XChaCha20-Poly1305 under a key derived from the
   server key, bound to their connection id); `statement`, the pure reader of a card statement's CSV
-  by a `Layout` it is handed, and each line's print, with Apple Card's layout; `sync` (the provider interface
+  by a `Layout` it is handed (`apple_card.rs` is Apple Card's), and each line's print; `sync` (the provider interface
   and the `ProviderRegistry`, the one place providers are registered; `dating`, which
   keeps a record reported again on its day after a change of zone; the
   `SimpleFin` provider and `sync::plaid` (`client.rs`, Plaid's API over
@@ -249,7 +249,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
   `statements/`, the import of a card statement a person shares, once however often it is shared, which `http/api/statement_imports.rs`
-  offers to people alone, their rights checked in `http/places.rs` before the body is read (`reading.rs` lists imports, gives a receipt and holds the places previews run in, `mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
+  offers to people and never to an agent's token: `http/places.rs` refuses whoever may not import before the body is read, and each operation of the service checks again (`reading.rs` lists imports, gives a receipt and holds the places previews run in, `mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do, which purchases on its days it doesn't list, and the plan, a digest of the preview and all the result depends on,
   `standing.rs`, the one place that chooses which record each line of a file stands for, merged purchases' included, once, for the import to store: receipts, merges and the list of possible duplicates read that and never choose again, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines and asks about those,
   `may_be_one.rs`, the one rule by which an undo and an un-merge ask again (`asking_again.rs`),
