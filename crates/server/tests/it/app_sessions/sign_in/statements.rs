@@ -77,8 +77,8 @@ fn state_with(
 async fn a_lost_answer_is_asked_for_again_and_an_undo_stands() {
     let (server, _, mut auth) = with_admin().await;
     let phone = app(&server, &mut auth, "alice").await;
+    let body = importing(&server, &phone, &file(&[SOFA, COFFEE])).await;
     let phone = Some(phone.as_str());
-    let body = importing(&server, phone.unwrap(), &file(&[SOFA, COFFEE])).await;
     let send = async || call(&server, Method::POST, IMPORTS, phone, Some(body.clone())).await;
 
     let (status, first) = send().await;
@@ -115,9 +115,9 @@ async fn a_lost_answer_is_asked_for_again_and_an_undo_stands() {
     // The operation is that file's for good.
     let mut other = body.clone();
     other["content"] = json!(file(&[SOFA]));
-    let (status, reused) = call(&server, Method::POST, IMPORTS, phone, Some(other)).await;
+    let (status, conflict) = call(&server, Method::POST, IMPORTS, phone, Some(other)).await;
     assert_eq!(
-        (status, &reused["code"]),
+        (status, &conflict["code"]),
         (StatusCode::CONFLICT, &json!("conflict"))
     );
 }
@@ -126,8 +126,8 @@ async fn a_lost_answer_is_asked_for_again_and_an_undo_stands() {
 async fn imports_are_listed_a_page_at_a_time_the_latest_first() {
     let (server, _, mut auth) = with_admin().await;
     let phone = app(&server, &mut auth, "alice").await;
+    let first = importing(&server, &phone, &file(&[SOFA])).await;
     let phone = Some(phone.as_str());
-    let first = importing(&server, phone.unwrap(), &file(&[SOFA])).await;
     let (_, first) = call(&server, Method::POST, IMPORTS, phone, Some(first)).await;
     let into = json!({"account": first["account"]});
     let text = file(&[SOFA, COFFEE]);
@@ -183,17 +183,17 @@ async fn nothing_of_a_file_is_repeated_or_logged() {
     broken["into"] = json!({"XQZWORDING": taken});
     let (status, unread) = call(&server, Method::POST, IMPORTS, Some(&phone), Some(broken)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let mut reused = body.clone();
-    reused["content"] = json!(file(&[COFFEE, &secret.replace('-', "")]));
+    let mut other = body.clone();
+    other["content"] = json!(file(&[COFFEE, &secret.replace('-', "")]));
     let (status, mut receipt) =
         call(&server, Method::POST, IMPORTS, Some(&phone), Some(body)).await;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, reused) = call(&server, Method::POST, IMPORTS, Some(&phone), Some(reused)).await;
+    let (status, conflict) = call(&server, Method::POST, IMPORTS, Some(&phone), Some(other)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     let one = format!("{IMPORTS}/{}", receipt["id"].as_str().unwrap());
     let buyers = receipt["unknown_buyers"].take();
     assert_eq!(buyers["first"][0]["name"], "Xqz Buyer");
-    let mut said = vec![refused, preview, unread, receipt, reused];
+    let mut said = vec![refused, preview, unread, receipt, conflict];
     for uri in [IMPORTS, &format!("{one}/undo-preview")] {
         let (status, answer) = call(&server, Method::GET, uri, Some(&phone), None).await;
         assert_eq!(status, StatusCode::OK, "{uri}");

@@ -276,8 +276,9 @@ pub struct Problem {
     pub outcome: Option<Outcome>,
     /// What has changed since the revisions sent, for API clients: a page doesn't show it.
     pub stale: Option<Vec<StaleThing>>,
-    /// What is wrong with a card statement's file. It holds nothing of the file.
-    pub statement: Option<ReadError>,
+    /// What is wrong with a card statement's file. It holds nothing of the file. Boxed, since every
+    /// handler's answer has room for a problem.
+    pub statement: Option<Box<ReadError>>,
 }
 
 impl Problem {
@@ -300,7 +301,7 @@ impl Problem {
     /// This problem saying what is wrong with a card statement's file.
     #[must_use]
     pub(crate) fn with_statement(mut self, error: ReadError) -> Self {
-        self.statement = Some(error);
+        self.statement = Some(Box::new(error));
         self
     }
 
@@ -392,6 +393,7 @@ impl Problem {
     /// The body every API client sees.
     #[must_use]
     pub fn body(&self) -> ProblemBody {
+        let statement = self.statement.as_deref();
         ProblemBody {
             r#type: format!("urn:coffer:problem:{}", self.code.as_str()),
             title: self.title.clone(),
@@ -402,11 +404,9 @@ impl Problem {
             retry_after: self.retry_after,
             outcome: self.outcome,
             stale: self.stale.clone(),
-            reason: self.statement.map(|error| error.code),
-            column: self
-                .statement
-                .and_then(|error| error.column.map(str::to_owned)),
-            line: self.statement.and_then(|error| error.line),
+            reason: statement.map(|error| error.code),
+            column: statement.and_then(|error| error.column.map(str::to_owned)),
+            line: statement.and_then(|error| error.line),
         }
     }
 }
