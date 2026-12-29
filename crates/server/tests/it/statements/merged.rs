@@ -1,10 +1,11 @@
 //! Purchases that a file shows are two though someone merged them (§5.1), those a person entered
 //! by hand, and a file that looks like another card's.
 
+use coffer_server::ledger::LedgerError;
 use coffer_server::sync::statements::Target;
 use jiff::civil::date;
 
-use super::{COFFEE, STORE, file, new_card, world};
+use super::{COFFEE, STORE, TAKE_APART, file, new_card, world};
 
 /// A café and a bakery of the same amount, in a file each.
 const CAFE: &str = "2026-11-28,2026-11-29,CAFE,,Bought,12.00,Ada";
@@ -40,7 +41,10 @@ async fn a_file_that_lists_both_says_a_merge_was_wrong() {
 
     // One import lists both: they can't be merged again.
     let refused = ledger.merge(&world.alice, cafe, parted, false).await;
-    assert!(refused.is_err());
+    assert!(
+        matches!(refused, Err(LedgerError::Invalid(why)) if !why.contains(TAKE_APART)),
+        "both show what the file lists: nothing to take apart"
+    );
     assert_eq!(world.spent(account).await, 2400);
 }
 

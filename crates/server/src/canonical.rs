@@ -168,7 +168,8 @@ pub(crate) async fn drop_stale_candidates(
         if !is_stale && has_a_bank {
             let other = tx.get_transaction(other).await?;
             let (one, other) = (&current.sources, &other.sources);
-            is_stale = reported_as_two(tx, one, other, ignored, Question::Asked).await?;
+            let apart = reported_as_two(tx, one, other, ignored, Question::Asked).await?;
+            is_stale = apart.is_some();
         }
         if is_stale {
             stale.push(pair);

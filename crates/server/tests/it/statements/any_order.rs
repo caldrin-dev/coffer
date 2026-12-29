@@ -42,7 +42,7 @@ use self::noted::{Noted, numbered};
 use self::questions::{asked_again, assert_asked, questions};
 use super::guards::{BANK_FEEDS, account, bank_account, conflict};
 use super::kept::{category, part};
-use super::{LAYOUT, STORE, World, counts, file, new_card, world};
+use super::{LAYOUT, STORE, TAKE_APART, World, counts, file, new_card, world};
 
 mod answering;
 mod bank;
@@ -55,7 +55,7 @@ mod undoing;
 
 const STEPS: usize = 36;
 
-/// What a merge of two that one file lists is refused with.
+/// What a merge of two that one file lists, as they both show now, is refused with.
 const REPORTED_APART: &str =
     "both transactions hold a posted record of the same connection: they are distinct purchases";
 
@@ -184,9 +184,16 @@ impl Story<'_> {
         other: &TransactionRecord,
     ) -> Refused {
         match err {
-            LedgerError::Invalid(REPORTED_APART) => {
+            LedgerError::Invalid(why) if *why == REPORTED_APART => {
+                let shown = self.noted.lists_both(true, one, other);
+                assert!(shown, "a merge is refused for a file that isn't there");
+                Refused::Apart
+            }
+            LedgerError::Invalid(why) if why.contains(TAKE_APART) => {
                 let proven = self.listed_apart(one, other);
                 assert!(proven, "a merge is refused for a file that isn't there");
+                let shown = self.noted.lists_both(true, one, other);
+                assert!(!shown, "nothing of the two is a line of before");
                 Refused::Apart
             }
             LedgerError::Conflict(ProblemCode::MergeConflict, _) => Refused::Worked,
