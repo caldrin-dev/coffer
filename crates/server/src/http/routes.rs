@@ -5,7 +5,7 @@
 //! `ApiRouter::op` for the API. A clippy lint refuses axum's own route functions everywhere
 //! else in this crate (`clippy.toml`), so no route goes without one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -86,11 +86,22 @@ impl Class {
 /// The largest body of a route that sets no limit of its own: axum's.
 const DEFAULT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
+/// The method whose handler answers `method`: a `HEAD` is its `GET`'s.
+fn as_routed(method: &Method) -> &Method {
+    if method == Method::HEAD {
+        &Method::GET
+    } else {
+        method
+    }
+}
+
 /// The classes of the routes of a router.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Classes {
     paths: HashMap<String, Vec<(Method, Class)>>,
     body_limits: HashMap<String, usize>,
+    /// The routes whose requests need a place to work on a statement.
+    on_statements: HashSet<(String, Method)>,
     /// Those of the API's operations again, by `operationId`, which is how a tool finds its own.
     operations: HashMap<String, Class>,
 }
@@ -115,14 +126,28 @@ impl Classes {
         self.operations.insert(operation.to_owned(), class);
     }
 
+    /// Has the route `path` take a body of up to `limit` bytes, whatever its router's limit.
+    pub(crate) fn limit_body(&mut self, path: &str, limit: usize) {
+        self.body_limits.insert(path.to_owned(), limit);
+    }
+
+    /// Has a request for `method` on the route `path` take a place to work on a statement.
+    pub(crate) fn work_on_statements(&mut self, path: &str, method: Method) {
+        self.on_statements.insert((path.to_owned(), method));
+    }
+
+    /// Whether a request for `method` on the route `path` needs a place to work on a statement.
+    pub(crate) fn is_on_statements(&self, method: &Method, path: Option<&str>) -> bool {
+        path.is_some_and(|path| {
+            let routed = (path.to_owned(), as_routed(method).clone());
+            self.on_statements.contains(&routed)
+        })
+    }
+
     /// The class of a request for `method` on the route `path`, if it matched one. `HEAD` has
     /// its `GET`'s, and what no route takes is [`Class::Open`].
     pub(crate) fn of(&self, method: &Method, path: Option<&str>) -> Class {
-        let method = if method == Method::HEAD {
-            &Method::GET
-        } else {
-            method
-        };
+        let method = as_routed(method);
         path.and_then(|path| self.paths.get(path))
             .and_then(|routed| routed.iter().find(|(routed, _)| routed == method))
             .map_or(Class::Open, |(_, class)| *class)
@@ -154,6 +179,7 @@ impl Classes {
             self.paths.entry(path).or_default().extend(routed);
         }
         self.body_limits.extend(other.body_limits);
+        self.on_statements.extend(other.on_statements);
         self.operations.extend(other.operations);
     }
 }
@@ -246,11 +272,12 @@ impl Routes {
         self
     }
 
-    /// Limits the body of the routes added so far.
+    /// Limits the body of the routes added so far, but of those that have a limit of their own.
     pub(crate) fn body_limit(mut self, limit: usize) -> Self {
         self.router = self.router.layer(DefaultBodyLimit::max(limit));
         for path in self.classes.paths.keys() {
-            self.classes.body_limits.insert(path.clone(), limit);
+            let limits = &mut self.classes.body_limits;
+            limits.entry(path.clone()).or_insert(limit);
         }
         self
     }

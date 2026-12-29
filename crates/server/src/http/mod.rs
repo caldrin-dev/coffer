@@ -43,6 +43,7 @@ use crate::fx::FxService;
 use crate::ledger::Ledger;
 use crate::places::Places;
 use crate::sync::engine::SyncService;
+use crate::sync::statements::StatementImports;
 
 /// Shared state of every handler.
 #[derive(Clone)]
@@ -58,6 +59,8 @@ pub struct AppState {
     pub access: Arc<AccessResolver>,
     /// Connections, sync runs and provider accounts.
     pub sync: Arc<SyncService>,
+    /// Card statements. One for the server's life: it lets one import or undo run at a time.
+    pub statements: Arc<StatementImports>,
     /// Exchange rates and the daily table's days.
     pub fx: Arc<FxService>,
     /// Hashes requests made with an `Idempotency-Key`.

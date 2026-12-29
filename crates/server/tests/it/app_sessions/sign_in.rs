@@ -3,6 +3,7 @@
 
 mod bounds;
 mod endings;
+mod statements;
 mod unsaid;
 mod write_line;
 
@@ -509,6 +510,18 @@ async fn the_account_page_shows_and_ends_only_the_members_own_apps() {
     assert_eq!(current(&server, &theirs).await.0, StatusCode::OK);
 }
 
+/// `path` of the document with well-formed values that name nothing there is.
+fn on_something_made_up(path: &str) -> String {
+    let parts = path.split('/').map(|part| match part {
+        part if !part.starts_with('{') => part.to_owned(),
+        "{on}" | "{due_on}" => "2026-10-01".to_owned(),
+        "{month}" => "2026-10".to_owned(),
+        "{currency}" => "EUR".to_owned(),
+        _ => AppSessionId::new().to_string(),
+    });
+    parts.collect::<Vec<_>>().join("/")
+}
+
 /// Every operation of the document, asked by the app and by a token its member gave everything:
 /// what the member may do is what the app may, but for what is about the credential itself.
 #[tokio::test]
@@ -541,16 +554,7 @@ async fn an_app_may_do_what_its_member_may_at_every_operation() {
             .unwrap();
         let mut different = BTreeSet::new();
         for (path, methods) in document["paths"].as_object().unwrap() {
-            let uri: String = path
-                .split('/')
-                .map(|part| match part {
-                    part if !part.starts_with('{') => part.to_owned(),
-                    "{date}" | "{day}" => "2026-10-01".to_owned(),
-                    "{currency}" => "EUR".to_owned(),
-                    _ => AppSessionId::new().to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join("/");
+            let uri = on_something_made_up(path);
             for (method, operation) in methods.as_object().unwrap() {
                 let operation = operation["operationId"].as_str().unwrap();
                 if operation == "endAppSession" {
@@ -569,7 +573,17 @@ async fn an_app_may_do_what_its_member_may_at_every_operation() {
                 }
             }
         }
-        let expected = BTreeSet::from([("getAppSession", 200, 404), ("getMe", 403, 200)]);
+        let expected = BTreeSet::from([
+            ("getAppSession", 200, 404),
+            ("getMe", 403, 200),
+            // A statement is a person's to share, and no agent reads of one.
+            ("getStatementImport", 404, 403),
+            ("importStatement", 400, 403),
+            ("listStatementImports", 200, 403),
+            ("previewStatementImport", 400, 403),
+            ("previewUndoStatementImport", 404, 403),
+            ("undoStatementImport", 400, 403),
+        ]);
         assert_eq!(different, expected, "{name}");
     }
 }

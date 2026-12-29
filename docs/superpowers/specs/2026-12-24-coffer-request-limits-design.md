@@ -33,6 +33,7 @@ doesn't slow that person's phone. "Work" is the task that does what was asked.
 |---|---|---|---|---|
 | Connection | 256 in all | Before accepting | The connection's stream | When the stream is dropped |
 | Entry | 32 per credential | Once the credential is checked. **Never waited for:** none free is a refusal | The request, then the work | When the work ends |
+| Statement place | 1 per member, whatever they are signed in with, and 2 in all | Once the member may import, **before the body is read**. Waits, 10 s at most | The work | When the work ends |
 | Write turn | 1 per credential | After the body. Waits | The work | When the work ends |
 | Report share | The server's report places less one, at least 1, per credential | After the write turn. Waits | The work | When the work ends |
 | Running place | 8 per credential | After those two. Waits | The work | When the work ends |
@@ -61,6 +62,10 @@ answered a second at most after its token ended.
 Why 25: a write behind a sync may wait 15 s for the lock, and the credential's next write waits for that one's turn. It
 must not be refused before the first has had its 15 s and done its work. If the lock is held longer than that, the
 first write itself fails, as it does today.
+
+**The statement place comes before the body,** so its wait can't be under a deadline that begins after it. It has 10 s of
+its own, never more than the 25, and what it took is taken off them: a request still waits 25 s in all. The body's own
+20 s begin when coffer first asks for the body, so the wait for this place uses none of them.
 
 **The write line is not under this deadline.** It keeps the 15 s and the error a wait for the lock has now. SQLite's own
 15 s stay behind it for other processes, such as `coffer rebuild-net-worth`: only then can the two add up to 30.
@@ -187,12 +192,16 @@ still arrives in a POST.
 | **Held read** | `/changes` alone: what a Read takes whenever it reads, and nothing while it waits for a change, not even an entry |
 | **Open** | Not even an entry |
 
+`importStatement`, `previewStatementImport`, `undoStatementImport` and `previewUndoStatementImport` also take a statement
+place, before their body and everything in the table. That is said where the route is added
+(`ApiRouter::op_on_statement`, `op_with_statement`), as the size of a body is.
+
 A **GET is Read and anything else Write**, but for these:
 
 | Class | API operations | Pages |
 |---|---|---|
-| Report | `getAgentActivity` (it counts the audit log's entries of up to 92 days), `getBuckets`, `getCashProjection`, `getComing`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `listBillNames` (it counts the words of a year's payments), `listBills` (it compares the open bills with the payments since), `listBuyers` (it groups every purchase that names a buyer), `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
-| Write with a report | `createCover`: it works out the month's buckets under the write lock. `answerBills` and `undoBillAnswer`: they work out the bills under it. `setBuyer`: it looks for the name among those of every purchase that names a buyer, under it | none |
+| Report | `getAgentActivity` (it counts the audit log's entries of up to 92 days), `getBuckets`, `getCashProjection`, `getComing`, `getForecast`, `whatIfForecast` (a POST), `getFreeMoney`, `getFuture`, `getNeedsALook`, `getNetWorth`, `getPlanVsActual`, `getSpending`, `getSpendingComparison`, `listBillNames` (it counts the words of a year's payments), `listBills` (it compares the open bills with the payments since), `listBuyers` (it groups every purchase that names a buyer), `previewStatementImport` (a POST) and `getStatementImport` (they compare a file with up to 20,000 entries of the card, or 25,000), `previewUndoStatementImport` (it works out which purchases would go), `dryRunRule` | GET `/`, `/forecast`, `/net-worth`, `/plan`, `/rules/{id}` |
+| Write with a report | `createCover`: it works out the month's buckets under the write lock. `answerBills` and `undoBillAnswer`: they work out the bills under it. `setBuyer`: it looks for the name among those of every purchase that names a buyer, under it. `importStatement` and `undoStatementImport`: they work out under it what the file adds, or what goes | none |
 | Long | `applyRule`, `undoRule` | POST `/rules/{id}/apply`, `/rules/{id}/undo` |
 | Provider, with a place | `createSimpleFinConnection`, `reconnectSimpleFin`, `removeConnection` | POST `/connections/simplefin`, `/connections/{id}/simplefin/reconnect`, `/connections/{id}/remove`, Plaid's exchange and `/connections/{id}/plaid/reconnected` |
 | Provider, without | none | GET `/connections/plaid/new`, `/connections/{id}/plaid/reconnect`: they ask Plaid for a link token, under Plaid's budget |

@@ -5,6 +5,9 @@
 use std::collections::BTreeSet;
 
 use coffer_domain::agent_activity::named;
+use coffer_domain::ids::StatementOperationId;
+use coffer_server::statement::APPLE_CARD;
+use coffer_server::sync::statements::{ImportRequest, Target};
 use coffer_server::testkit::SoftAuthenticator;
 use coffer_server::testkit::phone::app_code;
 use jiff::SignedDuration;
@@ -113,6 +116,60 @@ async fn on_real_things(world: &World, full: &str, code: &str) -> Vec<Write> {
     ]
 }
 
+/// An Apple Card file with one purchase, and what importing it into a new card would do.
+async fn statement(world: &World, wording: &str, into: &Target) -> (String, String) {
+    let header =
+        "Transaction Date,Clearing Date,Description,Merchant,Type,Amount (USD),Purchased By";
+    let text = format!("{header}\n01/02/2027,01/03/2027,{wording},,Purchase,4.51,\n");
+    let statements = world.server.app_state().statements;
+    let preview = statements.preview(&world.alice, &APPLE_CARD, text.as_bytes(), Some(into));
+    let plan = preview.await.unwrap().plan;
+    (text, plan)
+}
+
+/// The operations on statements: one to import, and one that was imported.
+async fn on_statements(world: &World) -> Vec<Write> {
+    let new = |name: &str| Target::New { name: name.into() };
+    let into = new("Kiosk card");
+    let (text, plan) = statement(world, "KIOSK", &into).await;
+    let request = ImportRequest {
+        operation: StatementOperationId::new(),
+        plan: &plan,
+        content: text.as_bytes(),
+        into,
+    };
+    let statements = world.server.app_state().statements;
+    let done = statements.import(&world.alice, &APPLE_CARD, &request).await;
+    let import = done.unwrap().receipt.id;
+    let undo = statements.undo_preview(&world.alice, import).await.unwrap();
+    let (text, plan) = statement(world, "BAKERY", &new("Card")).await;
+    let row = |operation, path: String, body| Write {
+        operation,
+        needs: Needs::Person,
+        method: Method::POST,
+        uri: format!("/api/v1/statement-imports{path}"),
+        body: Some(body),
+    };
+    vec![
+        row(
+            "previewStatementImport",
+            "/preview".to_owned(),
+            json!({"content": &text}),
+        ),
+        row(
+            "importStatement",
+            String::new(),
+            json!({"operation": StatementOperationId::new(), "plan": plan, "content": &text,
+                   "into": {"new_account": {"name": "Card"}}}),
+        ),
+        row(
+            "undoStatementImport",
+            format!("/{import}/undo"),
+            json!({"plan": undo.plan}),
+        ),
+    ]
+}
+
 /// Every write there is, each on something it can change.
 pub(super) async fn real_writes(
     world: &World,
@@ -124,7 +181,9 @@ pub(super) async fn real_writes(
     let account = world.account("Shopping").await;
     world.transaction(account, 4, "A store").await;
     let code = app_code(&world.server, auth, "alice").await;
-    for real in on_real_things(world, full, &code).await {
+    let mut real = on_real_things(world, full, &code).await;
+    real.extend(on_statements(world).await);
+    for real in real {
         let made_up = rows.iter_mut().find(|row| row.operation == real.operation);
         *made_up.unwrap() = real;
     }
@@ -158,7 +217,8 @@ async fn every_write_moves_the_state() {
         };
         let answer = ask(&world, row.method, &row.uri, by, &[], row.body.as_ref()).await;
         let moved = state_of(&world, &phone).await != before;
-        let stores = row.needs != Needs::PersistsNothing;
+        let only_asks = row.operation == "previewStatementImport";
+        let stores = row.needs != Needs::PersistsNothing && !only_asks;
         if !answer.status.is_success() {
             wrong.push(format!(
                 "{}: {} {}",
@@ -192,6 +252,9 @@ async fn every_write_moves_the_state() {
 
 /// Where each `GET` of the document is asked, on what the household holds.
 async fn reads(world: &World, full: &str) -> Vec<(String, String)> {
+    let statements = world.server.app_state().statements;
+    let imports = statements.list(&world.alice, &PageRequest::default()).await;
+    let import = imports.unwrap().items[0].id.to_string();
     let first = async |uri: &str| {
         let list = ask(world, Method::GET, uri, full, &[], None).await.json();
         let items = list.as_array().or_else(|| list["items"].as_array());
@@ -240,6 +303,7 @@ async fn reads(world: &World, full: &str) -> Vec<(String, String)> {
         for (name, id) in [
             ("{account_id}", first("/api/v1/accounts").await),
             ("{connection_id}", connection.clone()),
+            ("{import_id}", import.clone()),
             ("{item_id}", first("/api/v1/plan-items").await),
             ("{provider_account_id}", provider_account.clone()),
             ("{rule_id}", first("/api/v1/rules").await),

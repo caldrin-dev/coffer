@@ -839,11 +839,19 @@
   kept nor logged: its lines are, as a bank's records are. Only a member imports or previews one, signed in in a
   browser or in the phone app (`Action::ImportStatements`), never an agent token, and it needs write access to every account. How many entries of the
   account an import or a preview compares it with is bounded too, since an import holds the write lock. The answer to a file or
-  an operation that is known already has no such bound: it is worked out once the write lock is given up, so it holds up
-  nobody's change, and may take seconds after many files of the same days. A merge of two statement purchases reads, under the write lock,
+  an operation that is known already is worked out once the write lock is given up, and compared with 25,000 entries at
+  most: past that it doesn't say what the file leaves out. A merge of two statement purchases reads, under the write lock,
   only the imports whose lines stood for the records they hold, and those of what they are asked about with; what all
   imports may list bounds that. Each import is audited, and so is a
-  known file sent again. The file doesn't prove which card it is from: a person confirms the card. No route offers this yet.
+  known file sent again. The file doesn't prove which card it is from: a person confirms the card. The operations are under
+  `/api/v1/statement-imports`. An agent's token is refused on each of them, those that read too, before its body is read, and no MCP
+  tool calls them. The two that take a file read a body of up to 3 MiB and 64 KiB, and only from who may import. An import, an undo
+  and their previews each take a place before their body is read and before any other place (`places/statements.rs`): one of a
+  member, however many sign-ins they have, and two in all. So two such bodies at most are in memory, about 6 MiB of them, whatever
+  a stolen or looping sign-in sends, and a request that waits for its place keeps no report or write from anybody. It waits 10 seconds
+  at most, then it is refused and nothing was done. Whoever waited is looked up again, so a sign-in ended or a member
+  disabled meanwhile gets nothing. An import or undo that waits for another member's to finish does hold its place
+  for a report, for 10 seconds at most, as a write that waits for the lock does.
   **What a preview and a receipt tell** is counts, the ids of purchases of that card (those merged that may be two, those listed only as
   they were, and up to 5,000 that the file doesn't list) and, in a preview, the names of the other cards that hold its lines.
   The refusal of a file that is in another account already names that account. All go only to who may import, who reads every account anyway. No log line holds any of it but the ids of the import and the

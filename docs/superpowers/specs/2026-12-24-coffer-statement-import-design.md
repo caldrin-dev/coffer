@@ -17,27 +17,36 @@ The same file again adds nothing, and an import can be undone.
 
 ### 2.1 Layout
 
-**The two tables below wait for one real export from the owner.** The columns are
-[reported by others](https://github.com/dflippojr/financial-planner/issues/14), not checked. Column names, the date form
-and the type table are one value, the *layout*, handed to a reader that knows no Apple name, so that another bank's CSV
+**Checked on 2026-12-29 against one real export of two months.** Column names, the date form and the type table are one
+value, the *layout* (`statement/apple_card.rs`), handed to a reader that knows no Apple name, so that another bank's CSV
 can be a second layout later (cof-c25r).
 
-| Column | Use | To confirm |
+| Column | Use | In the export |
 |---|---|---|
-| `Transaction Date` | The day it was made | Form (month first?), whose time zone |
-| `Clearing Date` | The day it posted. Empty: not final, so the line is counted and not stored | Whether it is ever empty |
-| `Description`, `Merchant` | Description, payee | |
-| `Type` | Only checks the sign | The full list of words |
-| `Amount (USD)` | Amount, and the currency from the header | Sign, separators, zero |
-| `Purchased By` | Part of the line's print (§3), and the record's `buyer` (§10) | Whether it is always there |
+| `Transaction Date` | The day it was made | `MM/DD/YYYY`. Nothing says whose time zone |
+| `Clearing Date` | The day it posted. Empty: not final, so the line is counted and not stored | Never empty there |
+| `Description`, `Merchant` | Description, payee | The merchant is Apple's guess and can name another business |
+| `Type` | Only checks the sign | The table below |
+| `Amount (USD)` | Amount, and the currency from the header | Two decimals, `-` before money in, no thousands separator |
+| `Purchased By` | Part of the line's print (§3), and the record's `buyer` (§10) | A full name on every line, payments too |
 | `Category` | Ignored: rules and people file purchases | |
 
 | Type | Sign in the file | In coffer |
 |---|---|---|
-| *from the export* | *from the export* | *money out or money in* |
+| `Purchase` | positive | money out |
+| `Installment`, a month's part of purchases paid in installments | positive | money out |
+| `Debit`, cash back taken back | positive | money out |
+| `Other`, a charge Apple gives no better word | positive | money out |
+| `Payment` | negative | money in |
+| `Credit`, a refund | negative | money in |
+
+**A file lists what was billed.** The full price of a purchase paid in installments isn't beside its parts (the owner,
+2026-12-29), so every line counts as it comes and nothing counts twice. Several lines can be the same in every column:
+they are as many purchases (§3).
 
 **Nobody guesses a row of the second table.** A type that isn't in it, or another sign than the table's, refuses the whole
-file: a word Apple adds later costs one refused file, never a purchase counted as income.
+file: a word Apple adds later costs one refused file, never a purchase counted as income. The export had no interest, so
+its word is still unknown.
 
 ### 2.2 The reader
 
@@ -353,8 +362,8 @@ All are checked under the write lock, in the import and in `bind_in`. Triggers h
 for the imported purchase of a bank that is gone, which only the import checks. `is_linked` (`store/accounts.rs`) gets one
 condition, `provider <> 'statement'`, so purchases can still be entered by hand. No bank's answer changes.
 
-**One import runs at a time.** Another waits up to 10 seconds, then gets a 503 `busy`. The file is read before the write
-lock. Then, in one `Store::begin_for(actor)`:
+**One import runs at a time.** Another waits up to 10 seconds, never past its request's one deadline (the request limits design, §3.2), then gets a 503 `busy`. The file is read before the write
+lock, without the rule on days too late: what is there already is answered whatever the household's day is by then. Then, in one `Store::begin_for(actor)`:
 
 1. Check the rights again.
 2. **This operation id is known:** answer its receipt, also when that import was undone or the account closed since. With
@@ -363,7 +372,7 @@ lock. Then, in one `Store::begin_for(actor)`:
    account: note the operation id, audit `statement.import_known` and answer that receipt. In another, or for a new one: 409, "This file is already in
    <name>. Undo that import first." The receipt of a known file or operation is read once the write lock is given up: later
    files may have added any number of purchases on its days.
-   Then the file is read again if the household's day is no longer the one it was read on: a date may not be permitted now.
+   Only then, since the file is new, is it read by the household's day under the lock: a date after tomorrow is refused.
 4. Compare the preview's `plan`, **one digest, made in one place, of the preview itself and what the result depends on**:
    the preview is part of it whole, so nothing it shows can be left out. Beside it go every line of the file by its print, each new
    line with all of it that is stored, merchant included, the record it becomes, the purchases it is listed with, one entered
@@ -415,16 +424,32 @@ token meets it, `everything` included. No MCP tool.
 
 A preview can also name a new account (`"into"` as in the import): `null` means the preselected one. A name that can't be an account's is refused there, not only at the import.
 
-Besides the two below, `GET /api/v1/statement-imports` and `GET .../{id}` give receipts, and `GET .../{id}/undo-preview` and
+Besides the two below, `GET /api/v1/statement-imports` lists what was stored of each import, a page at a time, the
+latest first, and `GET .../{id}` gives a receipt, worked out when it is read; `GET .../{id}/undo-preview` and
 `POST .../{id}/undo` do §6 (an import already undone answers its receipt). **`to_check` in a preview** is how many lines would be added beside a purchase
 they may be, of an earlier statement or entered by hand. **In a receipt** it is how many of the purchases the import lists,
 those already there too, are flagged when it is read: those its lines stand for (§5), so never an equal one it doesn't list. The phone makes `operation` at the tap, and keeps it with the file until it has a receipt or
 a refusal.
 
+**As built.**
+
+- `http/places.rs` checks who may import on every route under `/api/v1/statement-imports`, once the credential is known
+  and before the body is read. It goes by the route the router matched, never by the address as sent, so no other spelling
+  gets past it, and a route added there later is refused to agents without anyone declaring it. The service checks again
+  in each operation.
+- The list, the receipt and the undo's preview depend only on what is stored, so they carry the household's state to the app.
+- An import, an undo and the preview of either take a place before their body is read: one for a member, and two in all.
+  Others wait 10 seconds, holding nothing else, then get a 503 `busy`, `not_started`. The limit is the member's, not the
+  session's: two phones share it. Whoever waited is looked up again.
+- A receipt read later is compared with at most 25,000 entries around the import's days: the 20,000 an import may meet and
+  the 5,000 it may add. Past that `not_listed` is `null`. Every list of purchases has at most 5,000.
+- A refused file is a 422 with `reason`, `column` (the layout's name) and `line`.
+
 ```json
-POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "account": null }
+POST /api/v1/statement-imports/preview    { "content": "Transaction Date,…", "into": null }
 200 { "plan": "…", "from": "2026-11-01", "until": "2026-11-30", "currency": "USD", "listed": 42, "already_there": 38,
-      "to_add": 2, "to_check": 1, "merged_but_two": [], "listed_as_before": [], "not_listed": { "count": 0, "purchases": [] }, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false }
+      "to_add": 2, "to_check": 1, "merged_but_two": [], "listed_as_before": [], "not_listed": { "count": 0, "purchases": [] }, "not_final": 2, "suggested": { "account": "<id>", "name": "Apple Card" }, "looks_like_another": false,
+      "elsewhere": [] }
 POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "content": "…",
                                     "into": { "account": "<id>" } }        or  { "new_account": { "name": "Apple Card" } }
 201 { "id": "<id>", "account": "<id>", "listed": 42, "new": 2, "already_there": 38, "not_final": 2,
@@ -434,7 +459,7 @@ POST /api/v1/statement-imports    { "operation": "<uuid>", "plan": "…", "conte
 
 ## 10. For the owner
 
-**Needed: one real export,** as CSV, of a month with a payment and, if possible, a refund. Only its layout is kept.
+**The real export came on 2026-12-29.** Only its layout is kept (§2.1).
 
 **The buyer's name is kept as a field of its own, `buyer`,** on the record and the purchase, not in the memo. Somebody says
 once which member it is, and past and later purchases show them, unless a person was set by hand:
@@ -446,8 +471,8 @@ purchase one that someone worked on (§6). Every agent that can read the card's 
 | | What | Accepted when |
 |---|---|---|
 | 1 | The reader and the print (§2.2, §3), pure functions, with a made-up layout in the tests. **Can start now** | Each row of §2.2 is a test, and no error holds a value. Generated garbage neither panics nor takes more than linear time. Equal prints for lines that differ in merchant, type or category, others for each field of the print |
-| | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left |
+| | *From the owner's export:* Apple's layout, the two tables of §2.1 | A made-up file of the real form reads exactly. Nothing "to confirm" is left. **Done** |
 | 2 | The tables, the `buyer` field, provider `statement`, preview and import (§5, §7) | Each row of §5, §7 and, without undos, §3 is a test. A failure at each write leaves nothing. 5,000 lines of one print, and 5,000 that resemble others, into an account with 20,000 purchases, stay in the test's time limit, equal or not, with the time under the write lock written in the PR. No bank test changes |
 | 3 | Undo, its preview, deleting a kept purchase (§6) | Each row of §3 and §6 is a test. Generated orders of import, undo, merge, un-merge and deletion keep the three statements of §3. A stale plan is refused |
-| 4 | The API (§9), once the app's sign-in has shipped | **How many previews run at once is bounded**, in all and for one member, with a test: each reads up to 20,000 entries. The API's text on merging says what §5 does. An agent token with `everything` gets a 403 from each operation, reads included, before its body is read |
+| 4 | The API (§9), once the app's sign-in has shipped | **How many previews run at once is bounded**, in all and for one member, with a test: each reads up to 20,000 entries. The API's text on merging says what §5 does. An agent token with `everything` gets a 403 from each operation, reads included, before its body is read. **Built** |
 | 5 | The share extension (the app's repository) | On a real phone: share, one tap, receipt; again, all there; the network cut after sending, "Try again" shows the first receipt |

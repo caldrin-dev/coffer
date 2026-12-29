@@ -7,7 +7,8 @@ use jiff::civil::{Date, date};
 use proptest::prelude::*;
 
 use super::{
-    Code, DateForm, DateOrder, Flow, Layout, Line, ReadError, Sign, Statement, TypeRow, read,
+    APPLE_CARD, Code, DateForm, DateOrder, Flow, Layout, Line, ReadError, Sign, Statement, TypeRow,
+    read,
 };
 
 const LAYOUT: Layout = Layout {
@@ -109,6 +110,38 @@ fn reads_a_file_in_any_column_order_with_a_byte_order_mark() {
     assert_eq!(second.amount, usd(300));
     assert_eq!(second.amount_raw, "-3");
     assert_eq!((&second.merchant, &second.buyer), (&None, &None));
+}
+
+/// Made up, in the form of a real export.
+#[test]
+fn reads_apple_cards_export() {
+    let text = "\
+Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By
+12/03/2026,12/04/2026,\"ACH DEPOSIT, ACCOUNT ENDING IN 0000\",\"Ach Deposit\",\"Payment\",\"Payment\",\"-1200.00\",\"Ada Example\"
+12/02/2026,12/03/2026,\"ACME STORE (RETURN)\",\"Acme\",\"Credit\",\"Credit\",\"-10.39\",\"Ada Example\"
+11/30/2026,11/30/2026,\"MONTHLY INSTALLMENTS (3 OF 12)\",\"Monthly Installments (3 Of 12)\",\"Installment\",\"Installment\",\"50.00\",\"Ada Example\"
+11/14/2026,11/29/2026,\"ACME ONLINE\",\"Acme Online\",\"Other\",\"Other\",\"800.00\",\"Ada Example\"
+11/24/2026,11/24/2026,\"DAILY CASH ADJUSTMENT\",\"Daily Cash Adjustment\",\"Debit\",\"Debit\",\"0.21\",\"Ada Example\"
+11/20/2026,11/21/2026,\"CAFE\",\"Cafe\",\"Restaurants\",\"Purchase\",\"6.30\",\"Bea Example\"
+11/20/2026,11/21/2026,\"CAFE\",\"Cafe\",\"Restaurants\",\"Purchase\",\"6.30\",\"Bea Example\"
+";
+    let statement = read(text.as_bytes(), &APPLE_CARD, TODAY).unwrap();
+    assert_eq!(
+        (statement.currency.as_str(), statement.not_final),
+        ("USD", 0)
+    );
+    let amounts: Vec<i64> = statement
+        .lines
+        .iter()
+        .map(|line| line.amount.minor_units)
+        .collect();
+    assert_eq!(amounts, [120_000, 1_039, -5_000, -80_000, -21, -630, -630]);
+    let charge = &statement.lines[3];
+    assert_eq!(charge.made_on, date(2026, 11, 14));
+    assert_eq!(charge.cleared_on, date(2026, 11, 29));
+    assert_eq!(charge.description, "ACME ONLINE");
+    assert_eq!(charge.merchant.as_deref(), Some("Acme Online"));
+    assert_eq!(statement.lines[6].buyer.as_deref(), Some("Bea Example"));
 }
 
 #[test]

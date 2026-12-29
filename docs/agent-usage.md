@@ -2019,7 +2019,9 @@ is missing: it must be a whole number from -9223372036854775808 to 9223372036854
 echoes what you sent, an unknown name included. A problem may carry a `Retry-After` header (seconds) and the
 same number as `retry_after` in its body, absent when there is no wait: wait
 that long before retrying. It is only timing, and never says that nothing was done.
-Request bodies are limited to 256 KiB.
+Request bodies are limited to 256 KiB. Only the file of a card statement may be larger, and only a
+person may send one: every operation under `/api/v1/statement-imports` answers any agent token with a
+403, the ones that read too. So you never meet the code `statement_refused`.
 
 ### Which revision was stale?
 

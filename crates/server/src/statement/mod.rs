@@ -2,16 +2,18 @@
 //! each line's [`Print`], which says whether a line is already there. Pure: no
 //! store, no clock.
 //!
-//! No bank's layout is here, Apple's included: it waits for a real export.
+//! [`APPLE_CARD`] is the one layout there is. The reader knows no name of it.
 //!
 //! A statement's content is private. [`Statement`] and [`Line`] show none of
 //! it through `Debug`, and [`ReadError`] holds only names from the layout and
 //! a line number.
 
+mod apple_card;
 mod layout;
 mod print;
 mod read;
 
+pub use apple_card::APPLE_CARD;
 pub use layout::{DateForm, DateOrder, Flow, Layout, Sign, TypeRow};
 pub use print::Print;
 pub use read::{Code, ReadError, read};

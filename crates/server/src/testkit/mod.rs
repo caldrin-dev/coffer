@@ -100,6 +100,27 @@ pub const TEST_START: i64 = 1_800_000_000;
 /// of its own, in whatever work opened it.
 pub const ONE_CONNECTION: &str = "COFFER_TEST_ONE_CONNECTION";
 
+/// The database at `path`, with the sessions tests sign in with. In a directory of the server's
+/// own (`fresh`) there is none yet. One given may hold one, and is opened as `serve` opens it.
+async fn open_store(path: &Path, fresh: bool, one_connection: bool) -> Store {
+    let mut store = if fresh {
+        Store::open_fresh_for_tests(path).await
+    } else {
+        Store::open(path).await
+    }
+    .expect("open store");
+    if one_connection {
+        store = Store::open_with_one_connection_for_tests(path)
+            .await
+            .expect("open store over one connection");
+    }
+    store
+        .plant_sessions_for_tests()
+        .await
+        .expect("plant sessions");
+    store
+}
+
 /// A server's state in a temporary directory, with a clock that only moves
 /// when told to.
 pub struct TestServer {
@@ -131,6 +152,8 @@ pub struct TestServer {
     pub sync: Arc<SyncService>,
     /// One for the server's life, as in production: another is what a restart makes.
     household_state: Arc<crate::household_state::HouseholdState>,
+    /// One for the server's life too: every router made of this server shares its limits.
+    statements: Arc<crate::sync::statements::StatementImports>,
     /// The places requests run in, the same for every router made of this server.
     pub places: Arc<Places>,
     registry: ProviderRegistry,
@@ -330,25 +353,9 @@ impl TestServer {
         ]);
         vars.extend(extra.iter().map(|&(name, value)| (name, value.to_owned())));
         let config = Config::from_env(|name| vars.get(name).cloned()).expect("test config");
-        let path = config.database_path();
-        // A directory of the server's own holds no database yet. One given may, and is opened
-        // as `serve` opens it.
-        let mut store = if dir.is_some() {
-            Store::open_fresh_for_tests(&path).await
-        } else {
-            Store::open(&path).await
-        }
-        .expect("open store");
         let asked = |&(name, _): &(&str, &str)| name == ONE_CONNECTION;
-        if std::env::var_os(ONE_CONNECTION).is_some() || extra.iter().any(asked) {
-            store = Store::open_with_one_connection_for_tests(&path)
-                .await
-                .expect("open store over one connection");
-        }
-        store
-            .plant_sessions_for_tests()
-            .await
-            .expect("plant sessions");
+        let one_connection = std::env::var_os(ONE_CONNECTION).is_some() || extra.iter().any(asked);
+        let store = open_store(&config.database_path(), dir.is_some(), one_connection).await;
         let key = Arc::new(ServerKey::load_or_create(&config.secret_key_file).expect("server key"));
         let manual = Arc::new(clock);
         let clock: Arc<dyn Clock> = if real_time {
@@ -401,6 +408,12 @@ impl TestServer {
                 clock.clone(),
                 config.default_timezone.clone(),
             )),
+            statements: Arc::new(crate::sync::statements::StatementImports::new(
+                store.clone(),
+                clock.clone(),
+                Arc::clone(&access),
+                config.default_timezone.clone(),
+            )),
             clock: manual,
             services_clock: clock,
             store,
@@ -434,6 +447,7 @@ impl TestServer {
             ledger: Arc::clone(&self.ledger),
             access: Arc::clone(&self.access),
             sync: Arc::clone(&self.sync),
+            statements: Arc::clone(&self.statements),
             fx: Arc::new(FxService::new(
                 self.store.clone(),
                 Arc::clone(&self.services_clock),

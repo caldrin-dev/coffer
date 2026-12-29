@@ -18,13 +18,15 @@ use coffer_domain::identity::{Actor, Via};
 use http_body::{Frame, SizeHint};
 use tokio::time::Instant;
 
+use super::api::takes_statements;
 use super::extract::{CheckedSession, CheckedToken, session_actor, state_before, token_actor};
 use super::late_body::Lateness;
 use super::pages::{PageError, in_api};
 use super::problem::{Outcome, Problem, ProblemCode};
 use super::routes::{Class, Classes};
 use super::{AppState, busy};
-use crate::places::{Entry, Held, Places, Refusal, credential_of, holding};
+use crate::places::{Entry, Held, Places, Refusal, StatementPlace, credential_of, holding};
+use crate::sync::statements::ImportError;
 
 /// The `Retry-After` of a credential with too many requests: most take less.
 const TOO_MANY_RETRY_SECONDS: u32 = 1;
@@ -50,7 +52,11 @@ pub(super) async fn take(
     let path = request.extensions().get::<MatchedPath>();
     let path = path.map(MatchedPath::as_str);
     let class = classes.of(request.method(), path);
-    let body_limit = classes.body_limit(path);
+    let route = Route {
+        class,
+        body_limit: classes.body_limit(path),
+        on_statements: classes.is_on_statements(request.method(), path),
+    };
     if matches!(class, Class::Open | Class::PerTool | Class::HeldRead) {
         return next.run(request).await;
     }
@@ -73,7 +79,7 @@ pub(super) async fn take(
         }
         Ok(actor) => {
             let _counted = busy::begun(&state, actor, class);
-            match placed(&state, *actor, class, request, body_limit).await {
+            match placed(&state, *actor, route, request).await {
                 Ok((actor, held, mut request)) => {
                     hand_on(&mut request, by_token, Ok(actor));
                     holding(held, next.run(request)).await
@@ -86,18 +92,68 @@ pub(super) async fn take(
     with_actor(answer, by_token, checked)
 }
 
+/// What a request's route says it takes.
+struct Route {
+    class: Class,
+    body_limit: usize,
+    /// It needs a place to work on a statement.
+    on_statements: bool,
+}
+
 /// The request with its body read, whose it is and what it holds.
 async fn placed(
     state: &AppState,
     actor: Actor,
-    class: Class,
+    route: Route,
     request: Request,
-    body_limit: usize,
 ) -> Result<(Actor, Held, Request), Problem> {
     let entry = enter(&state.places, &actor)?;
-    let (actor, request) = received(state, &entry, actor, request, body_limit).await?;
-    let (actor, held) = hold(state, entry, actor, class).await?;
-    Ok((actor, held, request))
+    let path = request.extensions().get::<MatchedPath>();
+    if path.is_some_and(|path| takes_statements(path.as_str())) {
+        // A private file, and a large body: only who may send one has it read.
+        state.statements.may_import(&actor).await?;
+    }
+    let (actor, statement) = if route.on_statements {
+        let (actor, place) = statement_place(state, &entry, actor).await?;
+        (actor, Some(place))
+    } else {
+        (actor, None)
+    };
+    let (actor, request) = received(state, &entry, actor, request, route.body_limit).await?;
+    let (actor, held) = hold(state, entry, actor, route.class).await?;
+    Ok((actor, held.and(statement), request))
+}
+
+/// Waits for the place of `actor`'s member to work on a statement, and answers it with `actor` as
+/// it is by then. Before the body is read, so that no more files are in memory than are worked
+/// on, and before any other place, so that who waits here keeps none from the others.
+async fn statement_place(
+    state: &AppState,
+    entry: &Entry,
+    actor: Actor,
+) -> Result<(Actor, StatementPlace), Problem> {
+    let (place, waited) = and_waited(entry.statement_place(actor.member)).await;
+    let place = place.map_err(|_| Problem::from(ImportError::Busy))?;
+    Ok((after(state, actor, waited).await?, place))
+}
+
+/// What `taking` a place gives, and whether it had to be waited for.
+async fn and_waited<F: Future>(taking: F) -> (F::Output, bool) {
+    let mut taking = pin!(taking);
+    tokio::select! {
+        biased;
+        taken = &mut taking => (taken, false),
+        () = std::future::ready(()) => (taking.await, true),
+    }
+}
+
+/// `actor` as it is once it has a place, which it `waited` for or not.
+async fn after(state: &AppState, actor: Actor, waited: bool) -> Result<Actor, Problem> {
+    if waited {
+        as_it_is_now(state, &actor).await
+    } else {
+        Ok(actor)
+    }
 }
 
 /// The request with its body read, and `actor` as it is by then: one ended while a body took
@@ -172,12 +228,7 @@ pub(super) async fn hold(
     actor: Actor,
     class: Class,
 ) -> Result<(Actor, Held), Problem> {
-    let mut holding = pin!(entry.hold(class.needs()));
-    let (held, waited) = tokio::select! {
-        biased;
-        held = &mut holding => (held, false),
-        () = std::future::ready(()) => (holding.await, true),
-    };
+    let (held, waited) = and_waited(entry.hold(class.needs())).await;
     let held = held.map_err(|_| {
         Problem::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -192,12 +243,7 @@ pub(super) async fn hold(
         .with_retry_after(NO_PLACE_RETRY_SECONDS)
         .with_outcome(Outcome::NotStarted)
     })?;
-    let actor = if waited {
-        as_it_is_now(state, &actor).await?
-    } else {
-        actor
-    };
-    Ok((actor, held))
+    Ok((after(state, actor, waited).await?, held))
 }
 
 /// Gives the handler's extractor what the check found, so that nobody checks again.
