@@ -121,7 +121,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `statements.rs`, card statements (with `statements/around.rs`, what is there around a file's lines, and `statements/records.rs`, which purchase shows each record, which record each line of an import stood for, and what that proves of two purchases, and `statements/undo.rs`, which records only one import lists and where another's line goes when its record does): the connection an account takes them through (provider `statement`, which
   `Store`'s reads of connections and provider accounts leave out), what each import lists and the operations asked for.
 - `coffer-server` (`crates/server`): `config` and `secrets`; `places` (the places requests run in, so many for each
-  credential and so many reports for all; `http/places.rs` takes them by the route's class, before the handler, and work
+  credential, so many reports for all and, in `places/statements.rs`, so many requests on card statements, which wait before their body is read; `http/places.rs` takes them by the route's class, before the handler, and work
   that starts a task takes them along); `listener` (how many connections are
   open and when one ends: silent, a head too slow or too long, or the server stopping, with the `Limits` tests shorten); `household_time`
   (the household's zone and day, read from its settings at each asking); `household_state` (the opaque state the phone app's answers are
@@ -249,7 +249,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `coffer_domain::matching::place` puts a whole fetch's new records, the one place the
   rules of spec §8.4 live);
   `statements/`, the import of a card statement a person shares, once however often it is shared, which `http/api/statement_imports.rs`
-  offers to people and never to an agent's token: `http/places.rs` refuses whoever may not import before the body is read, and each operation of the service checks again (`reading.rs` lists imports, gives a receipt and holds the places previews run in, `mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
+  offers to people and never to an agent's token: `http/places.rs` refuses whoever may not import before the body is read, and each operation of the service checks again (`reading.rs` lists imports and gives a receipt, `mod.rs` previews and imports in one transaction, `types.rs` what it takes and answers,
   `worked.rs` works out what a file would do, which purchases on its days it doesn't list, and the plan, a digest of the preview and all the result depends on,
   `standing.rs`, the one place that chooses which record each line of a file stands for, merged purchases' included, once, for the import to store: receipts, merges and the list of possible duplicates read that and never choose again, `resembling.rs` which purchases a new line is listed with as a possible duplicate, `apply/statements.rs` adds the lines and asks about those,
   `may_be_one.rs`, the one rule by which an undo and an un-merge ask again (`asking_again.rs`),

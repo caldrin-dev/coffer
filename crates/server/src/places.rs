@@ -20,8 +20,14 @@ use coffer_store::Credential;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout_at};
 
-/// How long a request waits in all, from when its body has arrived. A write behind a sync may
-/// wait 15 s for the lock, and the credential's next write waits for that one.
+mod statements;
+
+pub use self::statements::StatementPlace;
+use self::statements::Statements;
+
+/// How long a request waits in all, from when its body has arrived, less what it waited for a
+/// [`StatementPlace`] before that. A write behind a sync may wait 15 s for the lock, and the
+/// credential's next write waits for that one.
 pub const WAIT: Duration = Duration::from_secs(25);
 
 /// How many places there are. Normal use needs 7 of a credential's running places at most
@@ -105,6 +111,7 @@ pub struct Refused {
 pub struct Places {
     limits: Limits,
     reports: Arc<Semaphore>,
+    statements: Statements,
     /// Those of the credentials with a request running or waiting, and no others.
     shares: Mutex<HashMap<Credential, Entered>>,
     refused: Mutex<HashMap<(Credential, Refusal), u64>>,
@@ -141,6 +148,7 @@ impl Places {
         Self {
             limits,
             reports: Arc::new(Semaphore::new(limits.reports)),
+            statements: Statements::default(),
             shares: Mutex::default(),
             refused: Mutex::default(),
         }
@@ -183,6 +191,7 @@ impl Places {
             places: Arc::clone(self),
             credential,
             share,
+            waited: OnceLock::new(),
             deadline: OnceLock::new(),
         }))
     }
@@ -234,6 +243,18 @@ impl Places {
     pub fn free_reports(&self) -> usize {
         self.reports.available_permits()
     }
+
+    /// How many more requests could work on statements now.
+    #[cfg(feature = "testkit")]
+    pub fn free_statement_places(&self) -> usize {
+        self.statements.free()
+    }
+
+    /// How many requests have `member`'s place to work on statements or wait for it.
+    #[cfg(feature = "testkit")]
+    pub fn asking_for_statements(&self, member: coffer_domain::ids::MemberId) -> usize {
+        self.statements.asking(member)
+    }
 }
 
 /// A request let in, until it and the work it started are over.
@@ -242,7 +263,9 @@ pub struct Entry {
     places: Arc<Places>,
     credential: Credential,
     share: Arc<Share>,
-    /// Until when the request may wait, for places of every kind. Set once.
+    /// How long it waited for a [`StatementPlace`], before its body. Set once, if it asked.
+    waited: OnceLock<Duration>,
+    /// Until when the request may wait, for places of every other kind. Set once.
     deadline: OnceLock<Instant>,
 }
 
@@ -253,7 +276,10 @@ impl Entry {
     }
 
     fn deadline(&self) -> Instant {
-        let from_now = || Instant::now() + self.places.limits.wait;
+        let from_now = || {
+            let waited = self.waited.get().copied().unwrap_or_default();
+            Instant::now() + self.places.limits.wait.saturating_sub(waited)
+        };
         *self.deadline.get_or_init(from_now)
     }
 
@@ -273,6 +299,7 @@ impl Entry {
                 share: taken(needs.report, &share.reports).await?,
                 running: taken(needs.running, &share.running).await?,
                 report: taken(needs.report, &self.places.reports).await?,
+                statement: None,
                 deadline,
                 entry: Arc::clone(&self),
             })
@@ -328,8 +355,19 @@ pub struct Held {
     running: Option<OwnedSemaphorePermit>,
     share: Option<OwnedSemaphorePermit>,
     turn: Option<OwnedSemaphorePermit>,
+    statement: Option<StatementPlace>,
     deadline: Instant,
     entry: Arc<Entry>,
+}
+
+impl Held {
+    /// This, and `place`, which the request took before.
+    pub(crate) fn and(self, place: Option<StatementPlace>) -> Self {
+        Self {
+            statement: place,
+            ..self
+        }
+    }
 }
 
 tokio::task_local! {

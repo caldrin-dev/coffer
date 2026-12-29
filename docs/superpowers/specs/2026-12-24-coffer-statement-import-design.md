@@ -361,8 +361,8 @@ All are checked under the write lock, in the import and in `bind_in`. Triggers h
 for the imported purchase of a bank that is gone, which only the import checks. `is_linked` (`store/accounts.rs`) gets one
 condition, `provider <> 'statement'`, so purchases can still be entered by hand. No bank's answer changes.
 
-**One import runs at a time.** Another waits up to 10 seconds, then gets a 503 `busy`. The file is read before the write
-lock. Then, in one `Store::begin_for(actor)`:
+**One import runs at a time.** Another waits up to 10 seconds, never past its request's one deadline (the request limits design, §3.2), then gets a 503 `busy`. The file is read before the write
+lock, without the rule on days too late: what is there already is answered whatever the household's day is by then. Then, in one `Store::begin_for(actor)`:
 
 1. Check the rights again.
 2. **This operation id is known:** answer its receipt, also when that import was undone or the account closed since. With
@@ -371,7 +371,7 @@ lock. Then, in one `Store::begin_for(actor)`:
    account: note the operation id, audit `statement.import_known` and answer that receipt. In another, or for a new one: 409, "This file is already in
    <name>. Undo that import first." The receipt of a known file or operation is read once the write lock is given up: later
    files may have added any number of purchases on its days.
-   Then the file is read again if the household's day is no longer the one it was read on: a date may not be permitted now.
+   Only then, since the file is new, is it read by the household's day under the lock: a date after tomorrow is refused.
 4. Compare the preview's `plan`, **one digest, made in one place, of the preview itself and what the result depends on**:
    the preview is part of it whole, so nothing it shows can be left out. Beside it go every line of the file by its print, each new
    line with all of it that is stored, merchant included, the record it becomes, the purchases it is listed with, one entered
@@ -437,8 +437,9 @@ a refusal.
   gets past it, and a route added there later is refused to agents without anyone declaring it. The service checks again
   in each operation.
 - The list, the receipt and the undo's preview depend only on what is stored, so they carry the household's state to the app.
-- One preview of a member, of an import or of an undo, is worked out at a time, and two in all. Others wait 10 seconds,
-  then get a 503 `busy`, `not_started`. The limit is the member's, not the session's: two phones share it.
+- An import, an undo and the preview of either take a place before their body is read: one for a member, and two in all.
+  Others wait 10 seconds, holding nothing else, then get a 503 `busy`, `not_started`. The limit is the member's, not the
+  session's: two phones share it. Whoever waited is looked up again.
 - A receipt read later is compared with at most 25,000 entries around the import's days: the 20,000 an import may meet and
   the 5,000 it may add. Past that `not_listed` is `null`. Every list of purchases has at most 5,000.
 - A refused file is a 422 with `reason`, `column` (the layout's name) and `line`.

@@ -36,10 +36,8 @@ mod undoing;
 
 pub(crate) use self::asking_again::{may_have_been_asked, once_parted};
 pub(crate) use self::may_be_one::{Pair, pair};
-pub use self::reading::PreviewPlace;
 pub(crate) use self::resembling::MOST_CHECKED;
 
-use self::reading::Previews;
 use self::resembling::around;
 use self::standing::{Standing, by_print, records_for};
 pub use self::types::{
@@ -56,7 +54,8 @@ use crate::household_time::HouseholdTime;
 use crate::ledger::accounts::{NewAccountInput, ValidNewAccount};
 use crate::ledger::buyers::unknown_buyers;
 use crate::ledger::{Ledger, LedgerError};
-use crate::statement::{Layout, Statement, read};
+use crate::places;
+use crate::statement::{Layout, read};
 
 mod resembling;
 mod standing;
@@ -263,7 +262,6 @@ pub struct StatementImports {
     time: HouseholdTime,
     /// One import runs at a time: each may hold the write lock for seconds.
     running: Mutex<()>,
-    previews: Previews,
     wait: Duration,
     most_listed: u64,
     most_around: u32,
@@ -291,7 +289,6 @@ impl StatementImports {
             clock,
             access,
             running: Mutex::new(()),
-            previews: Previews::default(),
             wait: WAIT,
             most_listed: MOST_LISTED,
             most_around: MOST_AROUND,
@@ -332,22 +329,15 @@ impl StatementImports {
         Ok(access)
     }
 
-    /// Waits for the import or the undo that runs.
+    /// Waits for the import or the undo that runs, never past the request's one deadline.
     async fn turn(&self) -> Result<MutexGuard<'_, ()>, ImportError> {
-        tokio::time::timeout(self.wait, self.running.lock())
-            .await
-            .map_err(|_| ImportError::Busy)
-    }
-
-    /// The statement, and the household's day it was read on.
-    async fn read(
-        &self,
-        layout: &Layout,
-        content: &[u8],
-    ) -> Result<(Statement, Date), ImportError> {
-        let today = self.time.today().await?;
-        let statement = read(content, layout, today).map_err(ImportError::Refused)?;
-        Ok((statement, today))
+        let longest = tokio::time::Instant::now() + self.wait;
+        let deadline = places::deadline().map_or(longest, |until| until.min(longest));
+        let turn = places::before(deadline, self.running.lock()).await;
+        if turn.is_none() {
+            places::no_place();
+        }
+        turn.ok_or(ImportError::Busy)
     }
 
     /// What importing `content` into `into` would do; without one, into the account of the
@@ -368,7 +358,8 @@ impl StatementImports {
         into: Option<&Target>,
     ) -> Result<Preview, ImportError> {
         self.authorize(actor).await?;
-        let (statement, _) = self.read(layout, content).await?;
+        let today = self.time.today().await?;
+        let statement = read(content, layout, today).map_err(ImportError::Refused)?;
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
         let mut tx = self.store.begin_read().await?;
@@ -407,7 +398,9 @@ impl StatementImports {
         request: &ImportRequest<'_>,
     ) -> Result<Imported, ImportError> {
         self.authorize(actor).await?;
-        let (statement, read_on) = self.read(layout, request.content).await?;
+        // Whatever its days are: a file that is there already may name one that is too late
+        // since the household's zone was moved back.
+        let statement = read(request.content, layout, Date::MAX).map_err(ImportError::Refused)?;
         let listing = Listing::of(&statement)?;
         let currency = statement.currency;
         let turn = self.turn().await?;
@@ -428,11 +421,9 @@ impl StatementImports {
             drop(turn);
             return self.answer_known(import.id).await;
         }
-        // The household's day, and so the last day a file may have, may be another by now.
+        // A new file, so now its days count.
         let today = self.time.today_seen_by(&mut tx).await?;
-        if today != read_on {
-            read(request.content, layout, today).map_err(ImportError::Refused)?;
-        }
+        read(request.content, layout, today).map_err(ImportError::Refused)?;
         if let Some(account) = &target {
             ensure_takes_statements(&mut tx, account).await?;
         }

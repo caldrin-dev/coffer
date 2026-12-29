@@ -2,6 +2,8 @@
 //! answer is lost, nothing of it is repeated or logged, no agent gets as far as sending one, and
 //! so many are worked on at once.
 
+mod places;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -120,6 +122,51 @@ async fn a_lost_answer_is_asked_for_again_and_an_undo_stands() {
         (status, &conflict["code"]),
         (StatusCode::CONFLICT, &json!("conflict"))
     );
+}
+
+/// A file may name tomorrow, and moving the zone back can make that a day too late. What is there
+/// already is answered all the same, and nothing new gets in.
+#[tokio::test]
+async fn a_known_file_is_answered_though_its_last_day_is_too_late_by_now() {
+    let (server, _, mut auth) = with_admin().await;
+    let phone = app(&server, &mut auth, "alice").await;
+    let zone = async |name: &str| {
+        let asked = Some(json!({"timezone": name}));
+        let settings = "/api/v1/household/settings";
+        let (status, set) = call(&server, Method::PATCH, settings, Some(&phone), asked).await;
+        assert_eq!(status, StatusCode::OK, "{set}");
+    };
+    // It is 8:00 on January 15 in UTC, and still the 14th in Pago Pago.
+    zone("UTC").await;
+    let tomorrows = "01/15/2027,01/16/2027,LAMP,Lamps,Purchase,30.00,Ada Example";
+    let body = importing(&server, &phone, &file(&[SOFA, tomorrows])).await;
+    let another = importing(&server, &phone, &file(&[COFFEE, tomorrows])).await;
+    let phone_ = Some(phone.as_str());
+    let send = async |body: &Value| {
+        let body = Some(body.clone());
+        call(&server, Method::POST, IMPORTS, phone_, body).await
+    };
+    let (status, first) = send(&body).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    zone("Pacific/Pago_Pago").await;
+
+    let (status, again) = send(&body).await;
+    assert_eq!((status, &again), (StatusCode::OK, &first));
+    // The same file shared again, as another operation.
+    let mut shared = body.clone();
+    shared["operation"] = json!(StatementOperationId::new());
+    shared["into"] = json!({"account": first["account"]});
+    let (status, again) = send(&shared).await;
+    assert_eq!((status, &again), (StatusCode::OK, &first));
+
+    let (status, refused) = send(&another).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        (&refused["reason"], &refused["column"], &refused["line"]),
+        (&json!("bad_date"), &json!("Clearing Date"), &json!(3))
+    );
+    let (_, there) = call(&server, Method::GET, "/api/v1/transactions", phone_, None).await;
+    assert_eq!(there["items"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -332,67 +379,8 @@ async fn only_a_file_may_make_a_body_large() {
     assert_eq!(large, BTreeSet::from(files.map(|id| (id, true, true))));
 }
 
-#[tokio::test]
-async fn so_many_previews_run_at_once_in_all_and_for_a_member() {
-    let (server, _, mut auth) = with_admin().await;
-    let (mut bobs, bob) = with_bob(&server).await;
-    let alices = [
-        app(&server, &mut auth, "alice").await,
-        app(&server, &mut auth, "alice").await,
-    ];
-    let bobs = app(&server, &mut bobs, "bob").await;
-    let state = state_with(&server, |one| {
-        one.with_limits(Duration::from_millis(100), 500_000)
-    });
-    let statements = Arc::clone(&state.statements);
-    let app = router(state);
-    let preview = async |token: &str| {
-        let body = Body::from(json!({"content": file(&[COFFEE])}).to_string());
-        let (status, answer) = ask(&app, PREVIEW, token, body).await;
-        if status != StatusCode::OK {
-            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
-            assert_eq!(
-                (&answer["code"], &answer["outcome"]),
-                (&json!("busy"), &json!("not_started"))
-            );
-            assert!(answer["retry_after"].is_number());
-        }
-        status == StatusCode::OK
-    };
-
-    // One of alice's runs: neither of her phones gets another, and bob does.
-    let hers = statements.previewing(alice(&server).await).await.unwrap();
-    let ran = [
-        preview(&alices[0]).await,
-        preview(&alices[1]).await,
-        preview(&bobs).await,
-    ];
-    assert_eq!(ran, [false, false, true]);
-    // The preview of an undo needs a place too.
-    let unknown = format!("{IMPORTS}/{}/undo-preview", StatementImportId::new());
-    let undo_preview = async |token: &str| {
-        let request =
-            Request::get(&unknown).header(header::AUTHORIZATION, format!("Bearer {token}"));
-        let request = request.body(Body::empty()).unwrap();
-        app.clone().oneshot(request).await.unwrap().status()
-    };
-    assert_eq!(
-        undo_preview(&alices[0]).await,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-    assert_eq!(undo_preview(&bobs).await, StatusCode::NOT_FOUND);
-    // With bob's too, all places are taken: a third member gets none.
-    let his = statements.previewing(bob).await.unwrap();
-    let third = coffer_domain::ids::MemberId::new();
-    assert!(statements.previewing(third).await.is_err());
-    drop(hers);
-    assert!(statements.previewing(third).await.is_ok());
-    assert!(preview(&alices[1]).await);
-    drop(his);
-    assert!(preview(&bobs).await);
-}
-
-/// The server has one service for all its requests: one for each would let both write.
+/// Two members' imports: one member's wait for each other before that. The server has one service
+/// for all its requests: one for each would let both write.
 #[tokio::test]
 async fn one_import_runs_at_a_time_whoever_sends_it() {
     let (server, _, mut auth) = with_admin().await;
@@ -402,7 +390,8 @@ async fn one_import_runs_at_a_time_whoever_sends_it() {
         "tests see what is served"
     );
     let one = app(&server, &mut auth, "alice").await;
-    let two = app(&server, &mut auth, "alice").await;
+    let (mut bobs, _) = with_bob(&server).await;
+    let two = app(&server, &mut bobs, "bob").await;
     let bodies = [
         importing(&server, &one, &file(&[SOFA])).await,
         importing(&server, &two, &file(&[COFFEE])).await,
@@ -433,16 +422,18 @@ async fn a_receipt_read_later_is_compared_with_so_many_entries_and_no_more() {
     let (server, _, mut auth) = with_admin().await;
     let phone = app(&server, &mut auth, "alice").await;
     let body = importing(&server, &phone, &file(&[SOFA, COFFEE])).await;
-    for (most, status, is_told) in [(1, 201, true), (1, 200, false), (2, 200, true)] {
+    let nothing_left_out = json!({"count": 0, "purchases": []});
+    for (most, status, told) in [
+        (1, 201, &nothing_left_out),
+        (1, 200, &Value::Null),
+        (2, 200, &nothing_left_out),
+    ] {
         let app = router(state_with(&server, |one| one.with_most_in_receipt(most)));
         let sent = Body::from(body.to_string());
         let (found, receipt) = ask(&app, IMPORTS, &phone, sent).await;
         assert_eq!(found.as_u16(), status, "{receipt}");
-        assert_eq!(
-            receipt["not_listed"].is_object(),
-            is_told,
-            "{most} {status}"
-        );
+        // There, and `null` once it isn't told: never left out.
+        assert_eq!(receipt.get("not_listed"), Some(told), "{most} {status}");
         assert_eq!(receipt["new"], 2);
     }
 }

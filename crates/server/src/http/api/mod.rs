@@ -129,15 +129,15 @@ fn with_statements(router: ApiRouter) -> ApiRouter {
 
     router
         .op(Read, routes!(statement_imports::list))
-        .op_with_body(
+        .op_with_statement(
             ReportingWrite,
             routes!(statement_imports::import),
             BODY_LIMIT,
         )
-        .op_with_body(Report, routes!(statement_imports::preview), BODY_LIMIT)
+        .op_with_statement(Report, routes!(statement_imports::preview), BODY_LIMIT)
         .op(Report, routes!(statement_imports::get))
-        .op(Report, routes!(statement_imports::undo_preview))
-        .op(ReportingWrite, routes!(statement_imports::undo))
+        .op_on_statement(Report, routes!(statement_imports::undo_preview))
+        .op_on_statement(ReportingWrite, routes!(statement_imports::undo))
 }
 
 /// Every API operation, routed and documented.

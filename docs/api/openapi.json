@@ -33424,7 +33424,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/StatementTarget",
-                "description": "Where it would go. Left out or `null`, coffer proposes: the account of the latest import,\nor before any a new one named \"Apple Card\"."
+                "description": "Where it would go. Left out or `null`, coffer proposes: the account of the latest import\nthat wasn't undone; if all were undone, of the latest of them; before any import, a new one\nnamed \"Apple Card\"."
               },
               {
                 "type": "null"

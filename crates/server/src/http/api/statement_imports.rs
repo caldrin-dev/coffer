@@ -82,8 +82,9 @@ pub struct StatementPreviewRequest {
     /// The whole text of the file Wallet exports as CSV, unchanged: at most 1 MiB, 5,000 lines and
     /// 32 columns, over 400 days at most.
     pub content: String,
-    /// Where it would go. Left out or `null`, coffer proposes: the account of the latest import,
-    /// or before any a new one named "Apple Card".
+    /// Where it would go. Left out or `null`, coffer proposes: the account of the latest import
+    /// that wasn't undone; if all were undone, of the latest of them; before any import, a new one
+    /// named "Apple Card".
     pub into: Option<StatementTarget>,
 }
 
@@ -539,10 +540,9 @@ pub(super) async fn preview(
     ApiActor(actor): ApiActor,
     TypedJson(body): TypedJson<StatementPreviewRequest>,
 ) -> Result<Json<StatementPreview>, Problem> {
-    let statements = &state.statements;
-    let _place = statements.previewing(actor.member).await?;
     let into = body.into.map(Target::from);
     let content = body.content.as_bytes();
+    let statements = &state.statements;
     let preview = statements.preview(&actor, &APPLE_CARD, content, into.as_ref());
     Ok(Json(preview.await?.into()))
 }
@@ -699,10 +699,8 @@ pub(super) async fn undo_preview(
     ApiActor(actor): ApiActor,
     TypedPath(path): TypedPath<StatementImportPath>,
 ) -> Result<Json<StatementUndoPreview>, Problem> {
-    let statements = &state.statements;
-    let _place = statements.previewing(actor.member).await?;
-    let preview = statements.undo_preview(&actor, path.import_id).await?;
-    Ok(Json(preview.into()))
+    let preview = state.statements.undo_preview(&actor, path.import_id);
+    Ok(Json(preview.await?.into()))
 }
 
 /// Undoes an import.

@@ -52,10 +52,25 @@ impl ApiRouter {
         self.add(class, routes.layer(map_request(state_tags::untagged)))
     }
 
-    /// As [`Self::op`], for an operation whose body may have up to `limit` bytes instead of
-    /// [`BODY_LIMIT`].
+    /// As [`Self::op`], for an operation that works on a card statement: its requests take one
+    /// of the few places for that before anything else, their body included
+    /// (`places/statements.rs`).
     #[must_use]
-    pub(super) fn op_with_body(
+    pub(super) fn op_on_statement(
+        mut self,
+        class: Class,
+        routes: UtoipaMethodRouter<AppState>,
+    ) -> Self {
+        for (path, method, _) in operations(&routes.1) {
+            self.classes.work_on_statements(path, method);
+        }
+        self.op(class, routes)
+    }
+
+    /// As [`Self::op_on_statement`], for an operation whose body holds the file: it may have up
+    /// to `limit` bytes instead of [`BODY_LIMIT`].
+    #[must_use]
+    pub(super) fn op_with_statement(
         mut self,
         class: Class,
         routes: UtoipaMethodRouter<AppState>,
@@ -65,7 +80,7 @@ impl ApiRouter {
             self.classes.limit_body(path, limit);
         }
         // Inside the limit of the whole router, so it is the one that holds.
-        self.op(class, routes.layer(DefaultBodyLimit::max(limit)))
+        self.op_on_statement(class, routes.layer(DefaultBodyLimit::max(limit)))
     }
 
     #[expect(
@@ -74,23 +89,9 @@ impl ApiRouter {
     )]
     fn add(mut self, class: Class, routes: UtoipaMethodRouter<AppState>) -> Self {
         let mut added = 0;
-        for (path, item) in &routes.1.paths {
-            let operations = [
-                (Method::GET, &item.get),
-                (Method::PUT, &item.put),
-                (Method::POST, &item.post),
-                (Method::PATCH, &item.patch),
-                (Method::DELETE, &item.delete),
-            ];
-            for (method, operation) in operations {
-                if let Some(id) = operation
-                    .as_ref()
-                    .and_then(|operation| operation.operation_id.as_deref())
-                {
-                    self.classes.add_operation(path, method, id, class);
-                    added += 1;
-                }
-            }
+        for (path, method, id) in operations(&routes.1) {
+            self.classes.add_operation(path, method, id, class);
+            added += 1;
         }
         debug_assert_eq!(added, 1, "one class is for one operation");
         self.router = self.router.routes(routes);
@@ -105,6 +106,24 @@ impl ApiRouter {
         let classed = Routes::classed(router, self.classes);
         (classed.body_limit(BODY_LIMIT), document)
     }
+}
+
+/// The operations of `paths`: the path, method and `operationId` of each.
+fn operations(paths: &Paths) -> impl Iterator<Item = (&str, Method, &str)> {
+    paths.paths.iter().flat_map(|(path, item)| {
+        [
+            (Method::GET, &item.get),
+            (Method::PUT, &item.put),
+            (Method::POST, &item.post),
+            (Method::PATCH, &item.patch),
+            (Method::DELETE, &item.delete),
+        ]
+        .into_iter()
+        .filter_map(move |(method, operation)| {
+            let id = operation.as_ref()?.operation_id.as_deref()?;
+            Some((path.as_str(), method, id))
+        })
+    })
 }
 
 /// Documents the tag that one layer gives every `GET` with a credential.
