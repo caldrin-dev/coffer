@@ -10,7 +10,7 @@ questions and help plan. Design: `docs/superpowers/specs/2026-10-30-coffer-desig
 
 Work in this repository is tracked with [beads](https://github.com/gastownhall/beads) (`bd`), prefix `cof-`, not GitHub issues. Pull requests name the bead they deliver. GitHub issues stay open for reports from outside: each is triaged into a bead, and the bead's description links the issue.
 
-- `bd prime` loads the workflow; `bd ready` lists work with no blockers.
+- `bd ready` lists work with no blockers.
 - Create a bead before starting work, claim it (`bd update <id> --claim`) and close it when the change merges.
 - No markdown TODO lists: tasks are beads.
 
