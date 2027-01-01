@@ -26,6 +26,8 @@ pub(crate) struct BillsOfItem {
     pub(crate) latest: Option<BillView>,
     /// Whether it has bills this month and all of them are paid.
     pub(crate) is_month_paid: bool,
+    /// Whether one that was due is still open, however long ago.
+    pub(crate) has_open: bool,
 }
 
 /// The bills of every item with some, on a day of the household.
@@ -36,14 +38,33 @@ pub(crate) struct BillsByItem {
 }
 
 impl BillsByItem {
-    /// Of one item, on `today` in UTC.
+    /// Of these items, on `today` in UTC.
     #[cfg(test)]
-    pub(crate) fn of_one(today: Date, of: BillsOfItem) -> Self {
+    pub(crate) fn of_these(today: Date, of: impl IntoIterator<Item = BillsOfItem>) -> Self {
         Self {
             today,
             zone: TimeZone::UTC,
-            items: BTreeMap::from([(of.item.item, of)]),
+            items: of.into_iter().map(|of| (of.item.item, of)).collect(),
         }
+    }
+
+    /// Of the items that are wanted, as `stored` and `ways` have them on a day of a month in
+    /// `zone`. An item that can't be read is left out.
+    pub(in crate::ledger) fn read(
+        (stored, ways): (&StoredBills, &Ways),
+        when: (Date, CalendarMonth),
+        zone: TimeZone,
+        is_wanted: impl Fn(PlannedItemId) -> bool,
+    ) -> Result<Self, LedgerError> {
+        let shown = Shown::new(stored, ways);
+        let items = shown.items.keys().copied();
+        let items = items.filter(|item| is_wanted(*item));
+        let items = items.map(|item| Ok((item, in_short(&shown, item, when)?)));
+        Ok(Self {
+            today: when.0,
+            items: items.collect::<Result<_, LedgerError>>()?,
+            zone,
+        })
     }
 
     pub(crate) fn of(&self, item: PlannedItemId) -> Option<&BillsOfItem> {
@@ -70,6 +91,7 @@ fn in_short(
         next: to_come.next().map(|bill| view(bill)),
         latest: past.last().map(|bill| view(bill)),
         is_month_paid,
+        has_open: past.iter().any(|bill| bill.state == BillState::Open),
     })
 }
 
@@ -93,14 +115,7 @@ impl Ledger {
         let ways = Ways::read(&mut tx).await?;
         let stored = StoredBills::read(&mut tx, today, month).await?;
         drop(tx);
-        let shown = Shown::new(&stored, &ways);
-        let items = shown.items.keys().copied();
-        let items = items.filter(|item| only.is_none_or(|only| only == *item));
-        let items = items.map(|item| Ok((item, in_short(&shown, item, (today, month))?)));
-        Ok(BillsByItem {
-            today,
-            items: items.collect::<Result<_, LedgerError>>()?,
-            zone,
-        })
+        let is_wanted = |item| only.is_none_or(|only| only == item);
+        BillsByItem::read((&stored, &ways), (today, month), zone, is_wanted)
     }
 }

@@ -102,6 +102,7 @@ const PAGES: &[(&str, &str)] = &[
          POST /accounts
          POST /accounts/{id}
          POST /accounts/{id}/balances
+         POST /accounts/{id}/bills
          POST /accounts/{id}/closing
          POST /admin/invites
          POST /admin/invites/{id}/revoke

@@ -1763,6 +1763,8 @@ transaction goes only by being merged into the one it duplicates (`unsettle_plan
 none creates, changes, runs or deletes a rule: a rule fills every empty transaction it matches, so
 an injected instruction could reach far through one. Everything else is the API's alone.
 
+When a card is replaced, a member can move all of its bills to another account at once, on the account's page. You can't: say it for each bill, from the day the new card pays it.
+
 ### What each writing tool takes
 
 Each is a whole call: replace what is in `<...>`. Fields are flat, with no `patch` as in the API's

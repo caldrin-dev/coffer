@@ -182,22 +182,50 @@ fn is_monthly(schedule: &PlanSchedule) -> bool {
     )
 }
 
-/// Whether nothing of `item` falls due from `today` on.
-fn is_over(item: &PlannedItemView, today: Date) -> bool {
-    match item.schedule {
+/// Whether nothing falls due by `schedule` from `today` on.
+fn is_past(schedule: &PlanSchedule, today: Date) -> bool {
+    match *schedule {
         PlanSchedule::Recurring { end_on, .. } => end_on.is_some_and(|end| end < today),
         PlanSchedule::OneOff { on } => on < today,
         PlanSchedule::Goal { .. } => false,
     }
 }
 
-/// What `items` come to a month, one sum for each currency. Paused ones and those that are over owe
-/// nothing. `None` unless each other one is monthly and has begun, as anything else would be an
-/// estimate.
+/// Whether nothing is left to do for a bill: its last day is past, its plan has no later one, and
+/// none of its bills is open.
+pub(super) fn is_over(item: &PlannedItemView, of: &BillsOfItem, today: Date) -> bool {
+    let goes_on = item.schedules.last();
+    let goes_on = goes_on.is_some_and(|last| !is_past(&last.schedule, today));
+    is_past(&item.schedule, today) && !goes_on && !of.has_open
+}
+
+/// The bills that are over, in a fold that says how many and which.
+pub(in crate::http::pages) fn bills_over(names: &[&str], rows: &Markup) -> Markup {
+    html! {
+        details.fold {
+            summary {
+                h2 { "Bills that are over" }
+                span.item-meta { (how_many(names.len())) ": " (listed(names)) }
+            }
+            (rows)
+        }
+    }
+}
+
+fn how_many(bills: usize) -> String {
+    match bills {
+        1 => "1 bill".to_owned(),
+        count => format!("{count} bills"),
+    }
+}
+
+/// What `items` come to a month, one sum for each currency. Paused ones and those of which the last
+/// day is past owe nothing. `None` unless each other one is monthly and has begun, as anything else
+/// would be an estimate.
 fn per_month(items: &[&PlannedItemView], today: Date) -> Option<Vec<Money>> {
     let mut sums: BTreeMap<&'static str, Money> = BTreeMap::new();
     let counted = items.iter().filter(|one| one.active);
-    for item in counted.filter(|one| !is_over(one, today)) {
+    for item in counted.filter(|one| !is_past(&one.schedule, today)) {
         let PlanSchedule::Recurring { anchor_on, .. } = item.schedule else {
             return None;
         };
@@ -218,11 +246,7 @@ fn per_month(items: &[&PlannedItemView], today: Date) -> Option<Vec<Money>> {
 
 /// "3 bills, 1 paused, 96.00 EUR a month: Gym, Phone and Water".
 fn summary(items: &[&PlannedItemView], today: Date) -> String {
-    let count = match items.len() {
-        1 => "1 bill".to_owned(),
-        count => format!("{count} bills"),
-    };
-    let mut parts = vec![count];
+    let mut parts = vec![how_many(items.len())];
     let paused = items.iter().filter(|item| !item.active).count();
     if paused > 0 {
         parts.push(format!("{paused} paused"));
@@ -308,6 +332,10 @@ impl Listed<'_> {
 
     pub(super) fn draw(&self) -> Markup {
         let (bills, others): (Vec<_>, Vec<_>) = self.items.iter().partition(|item| is_bill(item));
+        let (over, bills): (Vec<_>, Vec<_>) = bills.into_iter().partition(|item| {
+            let of = self.bills.and_then(|read| Some((read, read.of(item.id)?)));
+            of.is_some_and(|(read, of)| is_over(item, of, read.today))
+        });
         let said = |item: &&PlannedItemView| {
             let of = self.bills_of(item);
             of.and_then(|of| autopay_now(&of.item.how_paid))
@@ -340,6 +368,10 @@ impl Listed<'_> {
                         h2 { "Budgets and income" }
                         ul.items { @for item in &others { (other_row(item, self)) } }
                     }
+                }
+                @if !over.is_empty() {
+                    @let names: Vec<&str> = over.iter().map(|item| item.name.as_str()).collect();
+                    section.card id="bills-over" { (bills_over(&names, &self.rows(&over))) }
                 }
             }
         }

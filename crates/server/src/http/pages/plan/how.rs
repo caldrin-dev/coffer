@@ -51,7 +51,7 @@ pub(super) fn autopay_words(value: Option<bool>) -> &'static str {
 }
 
 /// What a word about the account or card says.
-pub(super) fn paid_from_words(value: Option<&PaidFromView>) -> String {
+pub(in crate::http::pages) fn paid_from_words(value: Option<&PaidFromView>) -> String {
     value.map_or_else(|| "Not known what pays it".to_owned(), card_words)
 }
 
@@ -104,7 +104,7 @@ pub(super) fn later(how: &HowPaid) -> Vec<Later> {
 }
 
 /// `names` as a sentence lists them, at most eight by name.
-pub(super) fn listed(names: &[&str]) -> String {
+pub(in crate::http::pages) fn listed(names: &[&str]) -> String {
     const MOST: usize = 8;
     let shown = names.iter().take(MOST).copied();
     let mut all: Vec<String> = shown.map(str::to_owned).collect();

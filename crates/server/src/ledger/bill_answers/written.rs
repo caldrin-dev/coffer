@@ -1,6 +1,7 @@
 //! What a request wrote, for its audit entry.
 
 use coffer_domain::audit::AuditChanges;
+use coffer_domain::bills::BillFact;
 use coffer_store::SaidBy;
 
 use super::how_paid::WayWritten;
@@ -26,7 +27,8 @@ pub(super) struct Written {
     pub(super) answers_after: Vec<String>,
     /// The bills that were owed what banks took off their payments, and now cost what those paid.
     pub(super) corrections: Vec<String>,
-    /// How the item is paid, at most one of each fact.
+    /// How the item is paid: at most one of each fact, but for a move, which can say what pays it
+    /// from several days.
     pub(super) ways: Vec<WayWritten>,
 }
 
@@ -61,12 +63,20 @@ impl Written {
         if !self.corrections.is_empty() {
             changes = changes.unset("bill_bank_corrections", self.corrections.join(","));
         }
-        for WayWritten { before, after } in &self.ways {
-            let (field, now) = (audit_field(after.way.fact()), audit_text(after));
+        for fact in [BillFact::Autopay, BillFact::PaidFrom] {
+            let of = self.ways.iter().filter(|one| one.after.way.fact() == fact);
+            let (before, after): (Vec<_>, Vec<_>) = of.map(|one| (&one.before, &one.after)).unzip();
+            let now = match after[..] {
+                [] => continue,
+                [one] => audit_text(one),
+                _ => audit_list(&after.into_iter().cloned().collect::<Vec<_>>()),
+            };
+            let before: Vec<_> = before.into_iter().flatten().cloned().collect();
+            let field = audit_field(fact);
             changes = if before.is_empty() {
                 changes.set(field, now)
             } else {
-                changes.change(field, audit_list(before), now)
+                changes.change(field, audit_list(&before), now)
             };
         }
         for (field, some) in [("bill_links", self.linked), ("bill_refusals", self.refused)] {

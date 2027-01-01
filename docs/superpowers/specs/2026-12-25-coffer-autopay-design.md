@@ -297,10 +297,14 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
   "The last 3 were paid from Blue card", what waits, and who said what. When saving takes away what an agent said for later, it says so first.
 - **The field "Account it is expected on"** (`account_field`, `pages/plan/form.rs`) is shown for a bill only if it has a hint, with the words "Only who can see this account sees this bill".
 - **The plan's list** puts what is left to do first: "You pay these", "Nobody said how these are paid", then "On autopay", folded, with how many, their sum a month
-  when all are monthly, and their names, and last "Budgets and income". The word that holds today decides the group. A change that waits for a bill on autopay is said outside the fold.
+  when all are monthly, and their names, then "Budgets and income", and last, folded, "Bills that are over": those whose last day is past, with none open. The word that holds today decides the group. A change that waits for a bill on autopay is said outside the fold.
   A row has the name, the amount, what pays it, the next date and the bucket. An item's page has the rest, and holds Pause and Delete.
-- **An account's page** lists the bills it pays, by the filter of §7.1. One button, for members only, moves them all to another account from a day, in one transaction: each says the new account from that day, or from the day
-  the old one was to begin if that is later. The page that closes an account shows the list before.
+- **An account's page** lists the bills it pays, by the filter of §7.1, those that are over in a fold. One button, for members only, moves them all to another account from a day, all or none, in one transaction
+  (`Ledger::move_bills`): each says the new account from that day, if the old one pays then, and from the day of each later word that names the old one. Words of other accounts stay, but for agents' later ones,
+  which a member's takes away by §3.1: the page names them first. Left as they are, and named with why: a one-off of an earlier day or that is paid or skipped, a bill without a date from that day on, what is a budget or
+  income in the month of that day, and what something else pays by then. A paused bill moves. The form has a digest of what it showed, so a list that changed since, like a bill that can't be read, moves nothing.
+  A closed account keeps the list and the form. The card that closes an account names what is still paid from it, and closing stays allowed.
+  There is no API operation or tool for the move: an agent says it bill by bill, as in §7.2.
 
 ### 7.6 The agent guide and an eval
 

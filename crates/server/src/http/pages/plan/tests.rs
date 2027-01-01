@@ -140,8 +140,9 @@ fn paid_by_hand(item: PlannedItemId) -> BillsByItem {
         next: None,
         latest: None,
         is_month_paid: false,
+        has_open: true,
     };
-    BillsByItem::of_one(date(2026, 11, 15), of)
+    BillsByItem::of_these(date(2026, 11, 15), [of])
 }
 
 #[test]

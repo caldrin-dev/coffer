@@ -11,6 +11,7 @@ use coffer_store::PageRequest;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use super::bills::{Bills, Returned};
 use super::fields::{answer_label, beneficiaries, kind_label, whose_words};
 use super::{
     LIST, Notice, account_path, answer, forecast_words, notice_line, page_error, source_words,
@@ -50,6 +51,28 @@ pub(super) async fn render_account(
     id: AccountId,
     after: Option<String>,
     notice: Option<Notice>,
+) -> Result<axum::response::Response, PageError> {
+    draw(state, session, id, (after, notice, None)).await
+}
+
+/// The page of the account `id` with the form that moves its bills as it came back.
+pub(super) async fn render_moving(
+    state: &AppState,
+    session: &PageSession,
+    id: AccountId,
+    returned: Returned,
+) -> Result<axum::response::Response, PageError> {
+    let status = returned.why.status;
+    let mut page = draw(state, session, id, (None, None, Some(returned))).await?;
+    *page.status_mut() = status;
+    Ok(page)
+}
+
+async fn draw(
+    state: &AppState,
+    session: &PageSession,
+    id: AccountId,
+    (after, notice, returned): (Option<String>, Option<Notice>, Option<Returned>),
 ) -> Result<axum::response::Response, PageError> {
     let actor = session.actor();
     let view = state
@@ -94,18 +117,20 @@ pub(super) async fn render_account(
     } else {
         None
     };
+    let bills = Bills::load(state, session, id, returned).await?;
     let viewer = viewer(state, session).await;
     let look = session.look(state).await;
     let content = html! {
         p { a href=(LIST) { "All accounts" } }
         h1 { (view.name) }
         (notice_line(notice.as_ref()))
+        (bills.cards(&view, &viewer.csrf))
         (facts(&view))
         (history(&view, &balances, paged))
         @if let Some((today, accounts)) = &forms {
             (super::balance::card(&view, &viewer.csrf, *today))
             (super::edit::card(&view, &viewer.csrf))
-            (super::edit::closing_card(&view, &viewer.csrf))
+            (super::edit::closing_card(&view, &bills.before_closing(), &viewer.csrf))
             (beneficiaries(accounts))
         }
     };

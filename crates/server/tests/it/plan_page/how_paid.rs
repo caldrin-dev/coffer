@@ -1,6 +1,8 @@
 //! Which bills somebody pays and which are on autopay: the plan's groups, and "How it is paid" on a
 //! bill's page with the form that corrects it, read back through the API. Today is 15 November 2026.
 
+mod moves;
+
 use axum::http::{Method, StatusCode, header};
 use coffer_server::testkit::browser::{Browser, Reply};
 use serde_json::{Value, json};

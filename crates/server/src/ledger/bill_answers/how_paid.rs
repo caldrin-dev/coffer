@@ -4,7 +4,7 @@
 //! matched again.
 
 use coffer_domain::bills::{BillWay, BillWord, PaidFrom, PaidFromLabel, Weighed, weigh};
-use coffer_domain::ids::AccountId;
+use coffer_domain::ids::{AccountId, PlannedItemId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending};
 use coffer_store::{BillWayRecord, PlannedItemRecord, StoreTx};
 use jiff::civil::Date;
@@ -109,6 +109,25 @@ pub(super) struct WayWritten {
     pub(super) after: BillWayRecord,
 }
 
+/// The first and the last day that somebody can say something from, in `this_month`.
+pub(super) fn reach(this_month: CalendarMonth) -> (Date, Date) {
+    let first = this_month.first_day().saturating_sub(Span::new().months(1));
+    let after = this_month.next().next().first_day();
+    (first, after.saturating_sub(Span::new().days(1)))
+}
+
+pub(super) fn in_reach(day: Date, this_month: CalendarMonth) -> bool {
+    let (first, last) = reach(this_month);
+    (first..=last).contains(&day)
+}
+
+/// Whether `item`, which is no goal, is a bill in `month`.
+pub(super) fn is_bill_in(item: &PlannedItemRecord, month: CalendarMonth) -> bool {
+    let values = item.values_in(month);
+    let is_budget = values.spending == Some(PlanSpending::Budget);
+    !is_budget && values.direction == PlanDirection::Outflow
+}
+
 /// The day that words sent with `from` hold from, `None` for a one-off, once `item` is seen to be a
 /// bill then.
 fn day_of(
@@ -121,17 +140,10 @@ fn day_of(
         Some(_) if is_one_off => return Err(LedgerError::Invalid(ONE_BILL)),
         None if is_one_off => (None, this_month),
         None => (Some(this_month.first_day()), this_month),
-        Some(day) => {
-            let first = this_month.first_day().saturating_sub(Span::new().months(1));
-            if day < first || day >= this_month.next().next().first_day() {
-                return Err(LedgerError::Invalid(TOO_FAR));
-            }
-            (Some(day), month_of(day)?)
-        }
+        Some(day) if !in_reach(day, this_month) => return Err(LedgerError::Invalid(TOO_FAR)),
+        Some(day) => (Some(day), month_of(day)?),
     };
-    let values = item.values_in(month);
-    let is_budget = values.spending == Some(PlanSpending::Budget);
-    if is_budget || values.direction != PlanDirection::Outflow {
+    if !is_bill_in(item, month) {
         return Err(LedgerError::Invalid(NO_BILL_THEN));
     }
     Ok(day)
@@ -170,10 +182,27 @@ pub(super) async fn write(
     if texts.any(|text| ways.is_name_of_open(text)) {
         return Err(LedgerError::Invalid(IS_AN_ACCOUNT));
     }
-    if ways.is_unreadable(item.id) {
+    say(tx, said, from, (item.id, ways), speaker, now).await
+}
+
+/// Writes what is `said` of `item` from a day on, `None` for a one-off, once everything of it was
+/// checked, and gives what it wrote.
+///
+/// # Errors
+///
+/// As [`write`], but for what it checks.
+pub(super) async fn say(
+    tx: &mut StoreTx,
+    said: Vec<BillWay>,
+    from: Option<Date>,
+    (item, ways): (PlannedItemId, &Ways),
+    speaker: Speaker,
+    now: Timestamp,
+) -> Result<Vec<WayWritten>, LedgerError> {
+    if ways.is_unreadable(item) {
         return Err(conflict(UNREADABLE));
     }
-    let had = ways.of(item.id);
+    let had = ways.of(item);
     let words: Vec<BillWord> = had.iter().map(BillWayRecord::word).collect();
     let by = speaker.said_by();
     let mut written = Vec::new();
@@ -196,7 +225,7 @@ pub(super) async fn write(
         written.push(WayWritten {
             before: had.iter().filter(is_gone).cloned().collect(),
             after: BillWayRecord {
-                item: item.id,
+                item,
                 way,
                 from,
                 by,

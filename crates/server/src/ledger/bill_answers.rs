@@ -12,6 +12,7 @@
 mod answers;
 mod how_paid;
 mod links;
+mod moving;
 mod of_item;
 mod outcome;
 mod payments;
@@ -42,6 +43,10 @@ use crate::http::problem::ProblemCode;
 use how_paid::WayWritten;
 pub use how_paid::{HowPaidInput, PaidFromInput};
 pub(crate) use how_paid::{IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN, TOO_FAR};
+pub use moving::MoveBills;
+pub(crate) use moving::{
+    AccountBills, LIST_CHANGED, NONE_MOVES, SAME_ACCOUNT, Stays, UNREADABLE_BILL,
+};
 use of_item::OfItem;
 use outcome::closes_none_for_less;
 use writer::Writer;

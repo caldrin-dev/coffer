@@ -157,14 +157,14 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   categories page (groups and categories created, changed and archived, its handlers in
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed in `plan/list.rs`, the bills somebody has to pay first and those on autopay in a
   fold, with `BillRow`, the row of a bill for any page, and `plan/how.rs`, how a bill is paid in words; an item's own page, in `plan/edit.rs`, where
-  `plan/how_paid.rs` says how a bill is paid and sends what a person corrects to `Ledger::answer_bills`; items added,
+  `plan/how_paid.rs` says how a bill is paid and sends what a person corrects to `Ledger::answer_bills`, and `plan/paid_here.rs`, an account's bills as rows for its own page; items added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
   `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
   `plan/names.rs` the form "Who your bills pay", the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and
-  record a balance (`fields.rs` holds the words and fields every account form uses, Connections'
+  record a balance, and in `accounts/bills.rs` the bills it pays, the form that moves them all and what closing it says of them (`fields.rs` holds the words and fields every account form uses, Connections'
   too), whose `transactions/` is the transactions list and
   its review queue (`list.rs`, `filters.rs`, under how many wait to be checked) and one transaction's
   page (`detail.rs`), with the forms that review, file, split (`splits.rs`) and edit one or mark
@@ -182,7 +182,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `buyers` (says which member a bank's name for a buyer is and whose an account is, and alone whose word stands there: a member's
   over an agent's, and one for the household in every account; its `listed.rs` lists the names, with their opaque ids; the API
   and three tools call it, no page yet),
-  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `how_paid.rs` how the item is paid, which has nothing matched again, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item; its `ways.rs` how each is paid, its `by_item.rs` each item's bills in short, read once for the pages), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
+  `bill_names` (whom each bill pays: the one place that says whose word on a name or a mark stands), `bill_answers` (what a person or an agent says of a bill, and taking it back; its `of_item.rs` what is said once of the whole item, that it ended, is paid where coffer can't see or costs now what a payment paid, `writer.rs` holds what a request found and writes, `payments.rs` and `answers.rs` what it says of each, `how_paid.rs` how the item is paid, which has nothing matched again, `moving.rs` the bills an account pays and moving them all to another one, which only a person may (`Action::MoveBills`) and only a page offers, `links.rs` what each payment pays, and `outcome.rs` holds the bills against the request before the commit), `bills` (what became of each bill, a page at a time, with the revision of its item; its `ways.rs` how each is paid, its `by_item.rs` each item's bills in short, read once for the pages), `members` (`Ledger::list_members`, the one read of every member, which the API, its MCP tool and
   every page naming members go through; managing them stays in `auth`), `plan_items` (its `changing.rs` the one way a plan changes, by a patch or by what is said of bills, its
   `pauses.rs` writes the pause a change of `active` begins or ends),
   `settlements` (one month of a planned item marked paid or skipped), `covers` (an overspend of

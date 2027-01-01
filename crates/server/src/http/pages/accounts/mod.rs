@@ -4,9 +4,11 @@
 //! balance for a day ([`balance`]). Every read and write goes through the ledger's account service
 //! with the session's actor, as `/api/v1/accounts` does, so access, the rule of whose money an
 //! account is and the audit stay there. A refusal shows fixed words, never what was sent. No
-//! script handles anything here.
+//! script handles anything here. An account's page also lists the bills it pays and moves them to
+//! another one ([`bills`]).
 
 mod balance;
+mod bills;
 mod create;
 mod detail;
 mod edit;
@@ -43,6 +45,7 @@ pub fn routes() -> Routes {
             "/accounts/{id}",
             get(Class::Read, detail::account_page).post(Class::Write, edit::edit),
         )
+        .route("/accounts/{id}/bills", post(Class::Write, bills::move_all))
         .route("/accounts/{id}/closing", post(Class::Write, edit::closing))
         .route(
             "/accounts/{id}/balances",
