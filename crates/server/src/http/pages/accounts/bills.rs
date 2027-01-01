@@ -265,8 +265,12 @@ impl Paid {
     fn taken_away(&self) -> Vec<String> {
         let words = self.listed_to_come().into_iter().flat_map(|one| {
             one.goes.iter().map(|(on, value)| {
+                let (name, on) = (&one.name, day(*on));
+                if value.is_none() {
+                    return format!("from {on}, it isn't known what pays {name}");
+                }
                 let card = paid_from_words(value.as_ref());
-                format!("{}: {card} from {}", one.name, day(*on))
+                format!("from {on}, {name} is paid from {card}")
             })
         });
         words.collect()
@@ -329,8 +333,8 @@ impl Paid {
                         }
                         @if !goes.is_empty() {
                             p.notice {
-                                "If you choose an earlier day than its own, this goes too: "
-                                (goes.join("; ")) ", which an agent said."
+                                "An agent said: " (goes.join("; ")) ". Moving the bills from an "
+                                "earlier day takes that away."
                             }
                         }
                         button.btn.btn-primary type="submit" { "Move " (these) }

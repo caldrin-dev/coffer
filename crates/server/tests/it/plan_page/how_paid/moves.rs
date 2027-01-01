@@ -190,7 +190,8 @@ async fn an_agents_later_word_is_announced_and_goes() {
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
     assert!(form.contains(
-        "this goes too: Phone: Harbour card, not in coffer from 1 December 2026, which an agent said."
+        "An agent said: from 1 December 2026, Phone is paid from Harbour card, not in coffer. Moving \
+         the bills from an earlier day takes that away."
     ));
     assert!(form.contains("Phone isn't paid from Blue card any more by then."));
     let green = cards.green.clone();
