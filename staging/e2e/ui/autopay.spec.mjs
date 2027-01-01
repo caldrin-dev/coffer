@@ -196,25 +196,49 @@ test("a card's bills move to another account from a day to come", async ({
   await expectMoved(api, day);
 });
 
-test('a card whose bills moved today lists none', async ({ page, server, api, authenticator }) => {
-  await signInSeeded(page, server, authenticator, 'sam');
-  await putOnCard(page, server, MUSIC);
-  await putOnCard(page, server, CAR_LOAN);
+test.describe('a move that takes dates nobody saw paid', () => {
+  // The browser says on the console that the page came back with a refusal.
+  test.use({ expectedConsole: ['status of 409'] });
 
-  await openAccount(page, server, CARD);
-  const { to, from, send } = moveForm(page);
-  await to.selectOption({ label: ACCOUNT });
-  await from.fill(server.day);
-  await send.click();
+  test('names them first, then leaves the card without bills', async ({
+    page,
+    server,
+    api,
+    authenticator,
+  }) => {
+    await signInSeeded(page, server, authenticator, 'sam');
+    await putOnCard(page, server, MUSIC);
+    await putOnCard(page, server, CAR_LOAN);
+    const before = await paidFrom(api);
 
-  await expect(page.getByRole('heading', { name: ACCOUNT, level: 1 })).toBeVisible();
-  const paid = under(page, 'Bills it pays');
-  await expect(linkTo(paid, MUSIC)).toBeVisible();
-  await expect(linkTo(paid, CAR_LOAN)).toBeVisible();
-  await openAccount(page, server, CARD);
-  await expect(paid).toHaveCount(0);
-  await expect(moveForm(page).card).toHaveCount(0);
-  await expectMoved(api, server.day);
+    await openAccount(page, server, CARD);
+    const { card, to, from, send } = moveForm(page);
+    // Both bills are due today, and the form was drawn for next month.
+    await expect(from).toHaveValue(firstOfMonth(addMonths(server.day, 1)));
+    await expect(card).not.toContainText('No payment was seen yet');
+    await to.selectOption({ label: ACCOUNT });
+    await from.fill(server.day);
+    await send.click();
+
+    await expect(card).toContainText('Not moved yet.');
+    const unseen = card.getByText('No payment was seen yet for');
+    await expect(unseen).toContainText(MUSIC);
+    await expect(unseen).toContainText(CAR_LOAN);
+    await expect(to.locator('option:checked')).toHaveText(ACCOUNT);
+    await expect(from).toHaveValue(server.day);
+    expect(await paidFrom(api)).toEqual(before);
+    await send.click();
+
+    await expect(page.getByRole('heading', { name: ACCOUNT, level: 1 })).toBeVisible();
+    const paid = under(page, 'Bills it pays');
+    await expect(linkTo(paid, MUSIC)).toBeVisible();
+    await expect(linkTo(paid, CAR_LOAN)).toBeVisible();
+    await openAccount(page, server, CARD);
+    await expect(linkTo(page, MUSIC)).toHaveCount(0);
+    await expect(linkTo(page, CAR_LOAN)).toHaveCount(0);
+    await expect(moveForm(page).card).toHaveCount(0);
+    await expectMoved(api, server.day);
+  });
 });
 
 test.describe('a move refused', () => {
