@@ -550,25 +550,40 @@ async fn a_refused_move_writes_nothing_and_comes_back_as_typed() {
     let (blue, green) = (cards.blue.clone(), cards.green.clone());
     let opened = cards.blue_page().await;
     let before = cards.answers().await;
-    let out_of_reach = "Choose a day from the first of last month to the last of next month.";
-    for (to, from, why) in [
-        ("", NEXT_MONTH, "Choose the account that will pay them."),
-        (&green, "", "Choose the day from which it pays them."),
-        (&old, NEXT_MONTH, "That account is closed."),
+    let out_of_reach = "That day is too early or too late.";
+    let already = "They are paid from this account already.";
+    let (account, day) = ("move-to", "move-from");
+    for (to, from, field, why) in [
         (
-            &blue,
+            "",
             NEXT_MONTH,
-            "They are paid from this account already.",
+            account,
+            "Choose the account that will pay them.",
         ),
-        (&green, "2026-09-30", out_of_reach),
-        (&green, "2027-01-01", out_of_reach),
-        (&green, "2026-12-15", "No bill moves from that day."),
+        (&green, "", day, "Choose the day from which it pays them."),
+        (&old, NEXT_MONTH, account, "That account is closed."),
+        (&blue, NEXT_MONTH, account, already),
+        (&green, "2026-09-30", day, out_of_reach),
+        (&green, "2027-01-01", day, out_of_reach),
+        (&green, "2026-12-15", day, "No bill moves from that day."),
     ] {
         let reply = cards.moves(&opened, to, from).await;
 
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
-        assert!(words(&reply.body, "move-bills").contains(why), "{why}");
         let form = section(&reply.body, "move-bills");
+        let (_, said) = form
+            .split_once(&format!("id=\"{field}-refused\">"))
+            .expect(why);
+        assert!(text_of(said).starts_with(&format!("Not moved. {why}")));
+        assert_eq!(form.matches("aria-invalid=\"true\"").count(), 1, "{why}");
+        let (_, tag) = form.split_once(&format!("id=\"{field}\"")).unwrap();
+        let (tag, _) = tag.split_once('>').unwrap();
+        assert!(tag.contains("aria-invalid=\"true\""), "{why}");
+        let described = format!("aria-describedby=\"{field}-refused");
+        assert!(tag.contains(&described), "{why}");
+        // The names are those of a day that can be chosen, and say of which.
+        let of_another_day = text_of(&form).contains("From 1 December 2026, this moves: Rent.");
+        assert_eq!(of_another_day, from.is_empty() || why == out_of_reach);
         assert_eq!(value_of(&form, "from"), from, "{why}");
         if to == green {
             assert_eq!(chosen(&form, "to"), green, "{why}");
@@ -588,6 +603,68 @@ async fn a_refused_move_writes_nothing_and_comes_back_as_typed() {
     let said = ["Blue card from 2026-11-01 by an agent"];
     assert_eq!(cards.said(&rent).await, said);
     assert_eq!(cards.answers().await, before);
+}
+
+/// The names that the form says to move are those of the bills that did, and no other bill changed.
+#[tokio::test]
+async fn the_bills_said_to_move_do_and_those_said_to_stay_do_not() {
+    let mut cards = Cards::new().await;
+    let once = |on| [("type", "one_off"), ("on", on)];
+    let (blue, green) = (cards.blue.clone(), cards.green.clone());
+    let mut bills = Vec::new();
+    for (name, fields) in [
+        ("Rent", vec![]),
+        ("Gate", once(SOON).to_vec()),
+        ("Roof", once("2026-12-03").to_vec()),
+        ("Paper", vec![("end_on", SOON)]),
+        ("Phone", vec![]),
+        ("Club", vec![]),
+        ("Water", vec![]),
+    ] {
+        bills.push((name, cards.bill(name, &fields, true).await));
+    }
+    let id_of = |name| &bills.iter().find(|(one, _)| *one == name).unwrap().1;
+    let leaves = [("paid_from", green.as_str()), ("from", NEXT_MONTH)];
+    cards.plan.saves(id_of("Phone"), &leaves).await;
+    let budget = json!({"spending": "budget", "effective_from": "next_month"});
+    cards.plans(id_of("Club"), budget).await;
+    let harbour = json!({"paid_from": {"other": "Harbour card"}, "from": "2026-12-10"});
+    cards.plan.agent_says(id_of("Water"), harbour).await;
+    let garden = cards.plan.adds("Garden", &[]).await;
+    let pays_it = json!({"paid_from": {"account": green}});
+    cards.plan.agent_says(&garden, pays_it).await;
+    bills.push(("Garden", garden));
+    let mut before = Vec::new();
+    for (_, id) in &bills {
+        before.push(cards.said(id).await);
+    }
+    let opened = cards.page(&blue).await;
+    let form = section(&opened, "move-bills");
+    let (_, moving) = form.split_once("These move: <strong>").unwrap();
+    let (moving, rest) = moving.split_once(".</strong>").unwrap();
+    let moving = moving.replace(" and ", ", ");
+    let mut moving: Vec<&str> = moving.split(", ").collect();
+    let (_, staying) = rest.split_once("<ul>").unwrap();
+    let (staying, _) = staying.split_once("</ul>").unwrap();
+    let staying = staying.split("<li>").skip(1);
+    let mut staying: Vec<&str> = staying.filter_map(|line| line.split(' ').next()).collect();
+
+    let reply = cards.moves(&opened, &green, NEXT_MONTH).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let (mut moved, mut stayed) = (Vec::new(), Vec::new());
+    for ((name, id), before) in bills.iter().zip(before) {
+        let changed = cards.said(id).await != before;
+        if changed { &mut moved } else { &mut stayed }.push(*name);
+    }
+    for names in [&mut moving, &mut staying, &mut moved, &mut stayed] {
+        names.sort_unstable();
+    }
+    assert_eq!(moving, ["Rent", "Roof", "Water"]);
+    assert_eq!(moving, moved);
+    assert_eq!(staying, ["Club", "Gate", "Paper", "Phone"]);
+    stayed.retain(|name| *name != "Garden");
+    assert_eq!(staying, stayed, "Garden is another card's");
 }
 
 #[tokio::test]

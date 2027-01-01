@@ -396,6 +396,14 @@ impl Paid {
         };
         let (no_account, no_day) = (why(Field::To), why(Field::From));
         let (moving, staying) = (self.moving(), self.staying(view));
+        // Beside a day that can't be chosen stand the bills of the one the form starts with.
+        let is_of_another_day = from != self.of.day.to_string();
+        let moves = match (is_of_another_day, moving.len()) {
+            (true, 1) => "this moves",
+            (true, _) => "these move",
+            (false, 1) => "This moves",
+            (false, _) => "These move",
+        };
         // From the day typed nothing may move, and the form then asks for another.
         let these = match moving.len() {
             0 => "its bills".to_owned(),
@@ -435,8 +443,8 @@ impl Paid {
                 }
                 @if !moving.is_empty() {
                     p {
-                        @if moving.len() == 1 { "This moves: " } @else { "These move: " }
-                        strong { (joined(&moving)) "." }
+                        @if is_of_another_day { "From " (day(self.of.day)) ", " }
+                        (moves) ": " strong { (joined(&moving)) "." }
                     }
                 }
                 @if !staying.is_empty() {
@@ -510,11 +518,7 @@ fn to_put_right(err: &LedgerError) -> Option<(Option<Field>, Notice)> {
                     Field::To,
                     "Not moved. That account is closed. Choose an open one.",
                 ),
-                TOO_FAR => (
-                    Field::From,
-                    "Not moved. Choose a day from the first of last month to the last of next \
-                     month.",
-                ),
+                TOO_FAR => (Field::From, "Not moved. That day is too early or too late."),
                 NONE_MOVES => (
                     Field::From,
                     "Not moved. No bill moves from that day. Choose another day.",

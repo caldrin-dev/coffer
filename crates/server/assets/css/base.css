@@ -39,7 +39,7 @@ code { font: 500 .9em/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
 .item-head .item-title { min-width: 0; }
 .item-head .item-title a { display: inline-block; min-height: 2.75rem; padding: .625rem 0; margin: -.625rem 0; color: var(--text); text-decoration-color: var(--muted); }
-.cancel-change { margin: -.5rem 0 1rem; }
+.cancel-change { margin: -.25rem 0 1.5rem; }
 .cancel-change .fine { margin: .375rem 0 0; }
 .field .notice { margin: 0; }
 .fold > summary h3 { display: inline; }

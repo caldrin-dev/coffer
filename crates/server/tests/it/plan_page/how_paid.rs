@@ -341,7 +341,7 @@ async fn what_is_refused_comes_back_with_what_was_typed() {
         (
             vec![("autopay", "no"), ("from", "2026-09-30")],
             "paid-since",
-            "choose a day from the first of last month to the last of next month.",
+            "that day is too early or too late.",
         ),
         (
             vec![("autopay", "no"), ("from", "2026-12-05")],

@@ -269,10 +269,9 @@ pub(super) fn digest(how: &HowPaid) -> Result<String, LedgerError> {
 /// What the person is told whose words the ledger refused, when they can put it right.
 fn to_put_right(err: &LedgerError, is_one_off: bool) -> Option<Refused> {
     let (field, why) = match err {
-        LedgerError::Invalid(TOO_FAR) => (
-            Field::From,
-            "Not saved: choose a day from the first of last month to the last of next month.",
-        ),
+        LedgerError::Invalid(TOO_FAR) => {
+            (Field::From, "Not saved: that day is too early or too late.")
+        }
         LedgerError::Invalid(NO_BILL_THEN) => (
             Field::From,
             "Not saved: the plan has no bill in the month of that day, since it is a budget or \
