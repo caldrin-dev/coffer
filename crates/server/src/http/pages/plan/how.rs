@@ -1,11 +1,12 @@
 //! How a bill is paid, in words (autopay design §7.5): whether it is on autopay and what pays it,
 //! each by itself. What nobody knows is said as not known, and never as no.
 
+use coffer_domain::bills::BillFact;
 use coffer_domain::plan::{PlanDirection, PlanSchedule, PlanSpending};
 use jiff::civil::Date;
 
 use crate::http::pages::amounts::day;
-use crate::ledger::bills::{HowPaid, PaidFromView, PaidFromWord};
+use crate::ledger::bills::{AutopayWord, HowPaid, PaidFromView, PaidFromWord};
 use crate::ledger::plan_items::PlannedItemView;
 
 /// Whether `item` is a bill this month: money going out that repeats or happens once and isn't a
@@ -65,7 +66,8 @@ pub(super) fn paid_from_words(value: Option<&PaidFromView>) -> String {
 
 /// A word that waits for its day.
 pub(super) struct Later {
-    on: Date,
+    pub(super) fact: BillFact,
+    pub(super) on: Date,
     pub(super) words: String,
     /// What will pay, as a sentence names it, if the word names it.
     card: Option<String>,
@@ -111,11 +113,16 @@ pub(super) fn card_changes(how: &HowPaid) -> Vec<&PaidFromWord> {
     changes(card_now(how), waiting, |word| word.value.as_ref())
 }
 
+/// The later words that change whether the bill is on autopay, soonest first.
+pub(super) fn autopay_changes(how: &HowPaid) -> Vec<&AutopayWord> {
+    changes(autopay_now(how), &how.autopay.waiting, |word| word.value)
+}
+
 /// Every word that waits to change something, soonest first.
 pub(super) fn later(how: &HowPaid) -> Vec<Later> {
-    let autopay = changes(autopay_now(how), &how.autopay.waiting, |word| word.value);
-    let autopay = autopay.into_iter().filter_map(|word| {
+    let autopay = autopay_changes(how).into_iter().filter_map(|word| {
         Some(Later {
+            fact: BillFact::Autopay,
             on: word.from?,
             words: autopay_words(word.value).to_owned(),
             card: None,
@@ -124,6 +131,7 @@ pub(super) fn later(how: &HowPaid) -> Vec<Later> {
     });
     let paid_from = card_changes(how).into_iter().filter_map(|word| {
         Some(Later {
+            fact: BillFact::PaidFrom,
             on: word.from?,
             words: paid_from_words(word.value.as_ref()),
             card: word.value.as_ref().map(card_in_sentence),
@@ -149,7 +157,7 @@ pub(in crate::http::pages) fn listed(names: &[&str]) -> String {
 }
 
 /// All of `words`, as a sentence lists them.
-pub(super) fn joined(words: &[String]) -> String {
+pub(in crate::http::pages) fn joined(words: &[String]) -> String {
     match words.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         Some((last, _)) => last.clone(),

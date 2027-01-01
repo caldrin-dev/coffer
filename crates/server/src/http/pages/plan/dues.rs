@@ -192,9 +192,11 @@ impl<'a> Dues<'a> {
         (!early.is_empty()).then(|| format!("{}: may not show yet", days(&early, None)))
     }
 
-    /// "Then 1 December 2026", after what is open, or "Due 1 December 2026".
-    pub(super) fn next(&self, on: Date) -> String {
-        let word = if self.open.is_empty() { "Due" } else { "Then" };
+    /// "Then 1 December 2026", after what is open or `after_paid`, one paid before its day, or "Due 1
+    /// December 2026".
+    pub(super) fn next(&self, on: Date, after_paid: bool) -> String {
+        let is_first = self.open.is_empty() && !after_paid;
+        let word = if is_first { "Due" } else { "Then" };
         format!("{word} {}", day(on))
     }
 
@@ -211,7 +213,7 @@ impl<'a> Dues<'a> {
 
 /// `dates`, soonest first, as a sentence lists them: the last three and how many came before. A
 /// year is said once for the dates it holds for, and not at all when it is `known`.
-fn days(dates: &[Date], known: Option<i16>) -> String {
+pub(super) fn days(dates: &[Date], known: Option<i16>) -> String {
     const MOST: usize = 3;
     let earlier = dates.len().saturating_sub(MOST);
     let shown = dates.get(earlier..).unwrap_or_default();

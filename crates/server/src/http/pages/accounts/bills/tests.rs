@@ -1,6 +1,7 @@
 //! What someone who may read the bills but not change the plan sees of them, and someone who may not
 //! read them. Every signed-in member may do both today, so the router can't show these.
 
+use coffer_domain::accounts::AccountKind;
 use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::money::Currency;
@@ -10,6 +11,7 @@ use secrecy::ExposeSecret as _;
 
 use super::*;
 use crate::auth::{Check, NewToken};
+use crate::http::pages::plan::Hangs;
 use crate::ledger::accounts::NewAccountInput;
 use crate::ledger::bills::BillsByItem;
 use crate::testkit::{TestServer, session_of, unlimited_areas};
@@ -21,10 +23,16 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
         name: "Rent".to_owned(),
         row: html! { li { "Rent" } },
         is_over: false,
+        is_closed_ahead: false,
         autopay: Some(true),
         autopay_stays: true,
         late: Late::default(),
-        goes: None,
+        card_changes: Vec::new(),
+        hangs: Hangs {
+            for_good: true,
+            lines: Vec::new(),
+            is_any: true,
+        },
     };
     Paid {
         of: AccountBills {
@@ -41,6 +49,7 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
         returned: Some(Returned {
             to: String::new(),
             from: String::new(),
+            field: Some(Field::To),
             why: Notice::new(StatusCode::UNPROCESSABLE_ENTITY, NOT_CHOSEN),
         }),
     }
@@ -51,7 +60,7 @@ fn a_viewer_sees_the_bills_but_no_form_to_move_them() {
     let viewer = rent(None);
 
     assert!(!viewer.has_form());
-    let list = viewer.list().into_string();
+    let list = viewer.list(false).into_string();
     assert!(list.contains("<li>Rent</li>"));
     assert!(list.contains("Nothing here is for you to pay: it is on autopay."));
     let closing = viewer.before_closing().into_string();
@@ -117,7 +126,12 @@ async fn a_viewer_who_may_not_read_the_forecast_gets_neither_card() {
         };
         let why = Notice::new(StatusCode::UNPROCESSABLE_ENTITY, NOT_CHOSEN);
         let (to, from) = (String::new(), String::new());
-        let returned = Returned { to, from, why };
+        let returned = Returned {
+            to,
+            from,
+            field: None,
+            why,
+        };
         Bills::load(&state, &session, card.id, Some(returned))
             .await
             .unwrap()

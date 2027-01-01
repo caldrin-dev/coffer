@@ -15,10 +15,11 @@ use coffer_domain::plan::PlanItemType;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use super::answer::AnswerCard;
 use super::change::Shown;
 use super::form::{self, Choices, ItemForm};
 use super::how::is_bill;
-use super::how_paid::{Returned, answer_card, form_card};
+use super::how_paid::{Returned, form_card};
 use super::list::in_words;
 use super::{
     Loaded, Names, PAGE, back_to, bills_read, csrf_if_writer, frame, refused, this_month, waiting,
@@ -87,7 +88,7 @@ pub(super) async fn item_page(
     state: &AppState,
     session: &PageSession,
     id: PlannedItemId,
-    returned: Option<Returned>,
+    returned: Option<CameBack>,
 ) -> Result<Markup, PageError> {
     let actor = session.actor();
     let item = state.ledger.get_planned_item(&actor, id).await;
@@ -122,25 +123,46 @@ pub(super) struct ItemPage<'a> {
     pub(super) members: &'a BTreeMap<MemberId, String>,
     pub(super) names: &'a Names<'a>,
     pub(super) choices: &'a Choices<'a>,
-    pub(super) returned: Option<&'a Returned>,
+    pub(super) returned: Option<&'a CameBack>,
+}
+
+/// What a form about how a bill is paid came back with.
+pub(super) enum CameBack {
+    /// The form that changes it, with what was typed.
+    Form(Returned),
+    /// Why a change that waits wasn't cancelled.
+    Cancel(&'static str),
 }
 
 impl ItemPage<'_> {
     /// With the forms only for who may change the plan, whose anti-forgery token is `csrf`.
     pub(super) fn content(&self, csrf: Option<&str>) -> Result<Markup, PageError> {
         let (item, names) = (self.item, self.names);
+        let (form, not_cancelled) = match self.returned {
+            Some(CameBack::Form(form)) => (Some(form), None),
+            Some(CameBack::Cancel(why)) => (None, Some(*why)),
+            None => (None, None),
+        };
         let of = self.bills.and_then(|read| Some((read, read.of(item.id)?)));
         Ok(html! {
             h1 { (item.name) }
             (in_words(item, names))
             @if let Some((read, of)) = of {
-                (answer_card(of, read, names, self.members))
+                (AnswerCard {
+                    item,
+                    of,
+                    read,
+                    names,
+                    members: self.members,
+                    csrf,
+                    not_cancelled,
+                }.draw().map_err(refused)?)
                 @if let Some(csrf) = csrf {
                     (form_card(
                         item,
                         (&of.item.how_paid, read.today),
                         self.choices.accounts,
-                        self.returned,
+                        form,
                         csrf,
                     ).map_err(refused)?)
                 }

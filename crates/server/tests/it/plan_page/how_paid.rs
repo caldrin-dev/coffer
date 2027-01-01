@@ -1,6 +1,7 @@
 //! Which bills somebody pays and which are on autopay: the plan's groups, and "How it is paid" on a
 //! bill's page with the form that corrects it, read back through the API. Today is 15 November 2026.
 
+mod cancel;
 mod due;
 mod moves;
 
@@ -8,7 +9,7 @@ use axum::http::{Method, StatusCode, header};
 use coffer_server::testkit::browser::{Browser, Reply};
 use serde_json::{Value, json};
 
-use super::{PAGE, admin, item, monthly_bill, post, with_all};
+use super::{PAGE, admin, audited, item, monthly_bill, post, with_all};
 use crate::forecast::{World, world};
 use crate::pages::forecast::text_of;
 
@@ -310,44 +311,67 @@ async fn what_is_refused_comes_back_with_what_was_typed() {
     let becomes = json!({"spending": "budget", "effective_from": "next_month"});
     let uri = format!("/api/v1/plan-items/{rent}");
     plan.world.admin_send(Method::PATCH, &uri, &becomes).await;
-    let number = "4111 1111 1111 1111";
     let other = |label| vec![("paid_from", "other"), ("other", label)];
-    for (changes, why) in [
-        (other(number), "Write at most the last 4 digits of a card"),
-        (other("checking"), "An open account in coffer has that name"),
+    for (changes, field, why) in [
+        (
+            other("checking"),
+            "other-card",
+            "an open account in coffer has that name",
+        ),
         (
             other(" "),
-            "Write the name of the card, in 1 to 40 characters.",
+            "other-card",
+            "write the name of the card, in 1 to 40 characters.",
         ),
-        (other("Blue\u{202e}card"), "a character that can't be seen"),
+        (
+            other("Blue\u{202e}card"),
+            "other-card",
+            "the name of the card holds a character that can't be seen",
+        ),
         (
             vec![("other", "Blue card")],
-            "You wrote the name of a card, but",
+            "paid-from",
+            "you wrote the name of a card, but",
         ),
-        (vec![("paid_from", &*old)], "That account is closed."),
+        (
+            vec![("paid_from", &*old)],
+            "paid-from",
+            "that account is closed.",
+        ),
         (
             vec![("autopay", "no"), ("from", "2026-09-30")],
-            "Choose a day from the first of last month to the last of next month.",
+            "paid-since",
+            "choose a day from the first of last month to the last of next month.",
         ),
         (
             vec![("autopay", "no"), ("from", "2026-12-05")],
-            "The plan has no bill in the month of that day",
+            "paid-since",
+            "the plan has no bill in the month of that day",
         ),
         (
             vec![("autopay", "no"), ("from", "")],
-            "Choose the day it holds from.",
+            "paid-since",
+            "choose the day it holds from.",
         ),
-        (
-            vec![],
-            "Nothing was saved: that is what coffer has already.",
-        ),
+        (vec![], "", "that is what coffer has already."),
     ] {
         let opened = plan.open(&rent).await;
         let reply = plan.sends(&rent, &opened, &changes).await;
 
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
         let form = section(&reply.body, "correct");
-        assert!(text_of(&form).contains(why), "{why}");
+        let refused = format!("Not saved: {why}");
+        assert!(text_of(&form).contains(&refused), "{why}");
+        let invalid = form.matches("aria-invalid=\"true\"").count();
+        assert_eq!(invalid, usize::from(!field.is_empty()), "{why}");
+        if !field.is_empty() {
+            let (_, said) = form
+                .split_once(&format!("id=\"{field}-refused\">"))
+                .unwrap();
+            assert!(text_of(said).starts_with("Not saved: "), "{why}");
+            let described = format!("aria-describedby=\"{field}-refused");
+            assert!(form.contains(&described), "{why}");
+        }
         for (name, value) in &changes {
             let kept = match *name {
                 "autopay" => chosen(&form, name),
@@ -363,6 +387,93 @@ async fn what_is_refused_comes_back_with_what_was_typed() {
     }
 }
 
+/// Whatever else is wrong with the form, the page doesn't say the number again.
+#[tokio::test]
+async fn a_whole_card_number_is_never_sent_back() {
+    let mut plan = Plan::new().await;
+    let rent = plan.adds("Rent", &[]).await;
+    let why = "Not saved: that looks like a whole card number.";
+    for number in [
+        "4111 1111 1111 1111",
+        "Blue 41111111",
+        "4111 1111 1111 1111, the blue card of the whole family",
+    ] {
+        for more in [
+            ("paid_from", "other"),
+            ("paid_from", "unknown"),
+            ("from", ""),
+        ] {
+            let opened = plan.open(&rent).await;
+            let changes = [("paid_from", "other"), ("other", number), more];
+            let reply = plan.sends(&rent, &opened, &changes).await;
+
+            assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+            let form = section(&reply.body, "correct");
+            assert!(text_of(&form).contains(why), "{number}, {more:?}");
+            assert_eq!(value_of(&form, "other"), "");
+            assert!(!reply.body.contains("1111"), "{number}, {more:?}");
+        }
+    }
+    let now = plan.how(&rent).await["paid_from"]["now"].clone();
+    assert_eq!(now, Value::Null);
+}
+
+/// The page only knows what was said since the word that holds today began: of an earlier day the
+/// ledger says whether anything changes.
+#[tokio::test]
+async fn a_day_of_before_the_word_that_holds_is_left_to_the_ledger() {
+    let mut plan = Plan::new().await;
+    let rent = plan.adds("Rent", &[]).await;
+    let blue = json!({"paid_from": {"other": "Blue card"}});
+    plan.agent_says(&rent, blue).await;
+    let unknown = [("paid_from", "unknown"), ("other", "")];
+    let since = [unknown[0], unknown[1], ("from", "2026-11-10")];
+    plan.saves(&rent, &since).await;
+    let page = words(&plan.open(&rent).await.body, "how-paid");
+    assert!(page.contains("coffer doesn't see payments from Blue card."));
+
+    plan.saves(&rent, &[("from", THIS_MONTH)]).await;
+
+    let page = words(&plan.open(&rent).await.body, "how-paid");
+    assert!(page.contains("1 November 2026: no payment seen yet"));
+    let green = [
+        ("paid_from", "other"),
+        ("other", "Green card"),
+        ("from", NEXT_MONTH),
+    ];
+    plan.saves(&rent, &green).await;
+    let before = audited(&plan.world).await.len();
+    let opened = plan.open(&rent).await;
+
+    let again = plan.sends(&rent, &opened, &green).await;
+
+    assert_eq!(again.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let why = "Not saved: that is what coffer has already.";
+    assert!(words(&again.body, "correct").contains(why));
+    assert_eq!(audited(&plan.world).await.len(), before);
+}
+
+/// A card can be taken back to not known, be it an account or one outside coffer, of which the form
+/// still has the name.
+#[tokio::test]
+async fn what_it_is_paid_from_can_be_taken_back() {
+    let mut plan = Plan::new().await;
+    let checking = plan.world.funded("Checking", 100_000).await.to_string();
+    let rent = plan.adds("Rent", &[]).await;
+    for (card, label) in [(&*checking, ""), ("other", "Harbour card")] {
+        let said = [("paid_from", card), ("other", label)];
+        plan.saves(&rent, &said).await;
+        let opened = plan.open(&rent).await;
+        assert_eq!(value_of(&section(&opened.body, "correct"), "other"), label);
+
+        plan.saves(&rent, &[("paid_from", "unknown")]).await;
+
+        let now = plan.how(&rent).await["paid_from"]["now"].clone();
+        assert_eq!(now["value"], Value::Null, "{card}");
+        assert_eq!(now["from"], THIS_MONTH, "somebody said so");
+    }
+}
+
 /// An agent's word for later goes when a member speaks for before it, which the form says first. A
 /// member's stays, and nothing is said of it. With the day alone moved, what waits is cancelled.
 #[tokio::test]
@@ -374,10 +485,10 @@ async fn an_agents_later_word_goes_only_after_a_warning() {
     let page = plan.open(&rent).await.body;
     let waits = "From 1 December 2026: Green card, not in coffer An agent said it";
     assert!(words(&page, "how-paid").contains(waits));
-    let warning = "If you save another answer to “Paid from” for an earlier day, this goes too: \
-                   Green card (not in coffer) from 1 December 2026, which an agent said.";
+    let warning = "Green card (not in coffer) is due to take over on 1 December 2026, an agent \
+                   said. Another card from an earlier day cancels that.";
     assert!(words(&page, "correct").contains(warning));
-    assert!(!words(&page, "correct").contains("another answer to “Who pays it”"));
+    assert!(!words(&page, "correct").contains("Another answer about autopay"));
 
     let blue = [("paid_from", "other"), ("other", "Blue card")];
     plan.saves(&rent, &blue).await;
@@ -390,7 +501,7 @@ async fn an_agents_later_word_goes_only_after_a_warning() {
     plan.saves(&rent, &red).await;
     let page = plan.open(&rent).await.body;
     assert!(words(&page, "how-paid").contains("From 1 December 2026: Red card"));
-    assert!(!page.contains("which an agent said"), "a member's stays");
+    assert!(!page.contains("due to take over"), "a member's stays");
     plan.saves(&rent, &[("from", NEXT_MONTH)]).await;
     let page = words(&plan.open(&rent).await.body, "how-paid");
     assert!(!page.contains("Red card"), "cancelled");

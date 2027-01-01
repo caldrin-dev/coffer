@@ -5,6 +5,8 @@
 //! may hold and the audit stay in one place; the page only leaves out the forms a viewer could not
 //! use.
 
+mod answer;
+mod cancel;
 mod change;
 mod delete;
 mod dues;
@@ -19,9 +21,11 @@ mod waiting;
 mod words;
 
 pub(super) use dues::Late;
-pub(super) use how::{card_in_sentence, listed};
+pub(super) use how::{card_in_sentence, joined, listed};
 pub(super) use list::bills_over;
-pub(super) use paid_here::{PaidBill, paid_bills};
+#[cfg(test)]
+pub(super) use paid_here::Hangs;
+pub(super) use paid_here::{PaidBill, card_or_account, paid_bills};
 
 use std::collections::HashMap;
 
@@ -64,6 +68,10 @@ pub fn routes() -> Routes {
         )
         .route("/plan/{id}/active", post(Class::Write, edit::set_active))
         .route("/plan/{id}/how-paid", post(Class::Write, how_paid::save))
+        .route(
+            "/plan/{id}/how-paid/cancel",
+            post(Class::Write, cancel::cancel),
+        )
         .route(
             "/plan/{id}/planned-later/drop",
             post(Class::Write, waiting::drop_waiting),

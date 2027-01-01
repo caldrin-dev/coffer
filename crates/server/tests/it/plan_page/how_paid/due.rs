@@ -185,8 +185,8 @@ async fn a_late_autopay_bill_is_said_outside_the_fold_from_five_days_on() {
     let rent = json!({"autopay": false, "paid_from": {"account": blue}});
     bill(&mut plan, "Rent", "2026-11-21", ("2026-11-01", rent)).await;
     let listed = words(&account_page(&mut plan, &blue).await, "bills-it-pays");
-    let late = "You pay Rent yourself. Of those on autopay, no payment was seen yet for Internet \
-                (10 November).";
+    let late = "Rent isn't on autopay: somebody has to pay it. Of those on autopay, no payment was \
+                seen yet for Internet (10 November).";
     assert!(
         listed.contains(late),
         "one to pay hides no late one: {listed}"
@@ -280,7 +280,7 @@ async fn a_later_word_that_changes_nothing_is_no_change() {
         ("from", NEXT_MONTH),
     ];
     plan.saves(&phone, &change).await;
-    let waits = "Phone goes to Green card on 1 December 2026.";
+    let waits = "goes to Green card on 1 December 2026.";
     assert!(autopay(&plan.list().await).1.contains(waits));
     let page = account_page(&mut plan, &blue).await;
     assert!(words(&page, "closing").contains(waits));
@@ -315,6 +315,28 @@ async fn a_later_word_that_changes_nothing_is_no_change() {
         words(&page, "closing").contains(waits),
         "the day it changed"
     );
+}
+
+/// Paid before its day, a bill has nothing left to do on it.
+#[tokio::test]
+async fn a_bill_paid_before_its_day_says_when_it_was_paid() {
+    let mut plan = Plan::new().await;
+    let by_hand = json!({"autopay": false});
+    let soon = "2026-11-20";
+    let rent = bill(&mut plan, "Rent", soon, ("2026-11-01", by_hand)).await;
+    let once = [("type", "one_off"), ("on", "2026-12-03")];
+    let boiler = plan.adds("Boiler", &once).await;
+    pays(&plan, &rent, (soon, "2026-11-14"), 123_456).await;
+    pays(&plan, &boiler, ("2026-12-03", "2026-11-13"), 123_456).await;
+
+    let body = plan.list().await;
+
+    let row = "Rent 1,234.56 USD Paid on 14 November 2026 · Then 20 December 2026";
+    assert!(words(&body, "yours-to-pay").contains(row));
+    let row = "Boiler 1,234.56 USD Paid on 13 November 2026 Must pay";
+    assert!(words(&body, "not-said").contains(row));
+    let page = words(&plan.open(&boiler).await.body, "how-paid");
+    assert!(page.contains("Paid on 13 November 2026"));
 }
 
 #[tokio::test]

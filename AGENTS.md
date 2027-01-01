@@ -157,7 +157,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   categories page (groups and categories created, changed and archived, its handlers in
   `categories/forms.rs`), whose `plan.rs` is the plan page (planned items listed in `plan/list.rs`, the bills somebody has to pay first and those on autopay in a
   fold, with `BillRow`, the row of a bill for any page, and `plan/how.rs`, how a bill is paid in words; an item's own page, in `plan/edit.rs`, where
-  `plan/how_paid.rs` says how a bill is paid and sends what a person corrects to `Ledger::answer_bills`, and `plan/paid_here.rs`, an account's bills as rows for its own page; items added,
+  `plan/answer.rs` says how a bill is paid, `plan/how_paid.rs` is the form that sends what a person changes of it to `Ledger::answer_bills`, `plan/cancel.rs` the button that cancels a change that waits by the same call, and `plan/paid_here.rs`, an account's bills as rows for its own page, with what hangs on the account for each before it is closed; items added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
   `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
   `plan/names.rs` the form "Who your bills pay", `plan/dues.rs` what a bill's open dates say and when one on autopay is late, the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page

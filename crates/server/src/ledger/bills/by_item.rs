@@ -22,6 +22,11 @@ pub(crate) struct BillsOfItem {
     pub(crate) item: BilledItemView,
     /// The first after today that nothing closed yet. Bills are known to the end of next month.
     pub(crate) next: Option<BillView>,
+    /// The dates of `next` and of every later one that nothing closed yet: to the end of next month,
+    /// the last day that a word may start on.
+    pub(crate) to_come: Vec<Date>,
+    /// The last of those after today and before `next`: each is paid or skipped ahead of its day.
+    pub(crate) ahead: Option<BillView>,
     /// The last that was due today or earlier.
     pub(crate) latest: Option<BillView>,
     /// Whether it has bills this month and all of them are paid.
@@ -84,12 +89,17 @@ fn in_short(
     let mut of_month = all.filter(|bill| days.contains(&bill.id.on)).peekable();
     let has_any = of_month.peek().is_some();
     let is_month_paid = has_any && of_month.all(|bill| bill.state == BillState::Paid);
-    let mut to_come = later.iter().filter(|bill| bill.state == BillState::ToCome);
+    let to_come = later.iter().filter(|bill| bill.state == BillState::ToCome);
+    let to_come: Vec<_> = to_come.collect();
+    let closed = [BillState::Paid, BillState::Skipped];
+    let ahead = later.iter().take_while(|bill| closed.contains(&bill.state));
     let open = past.iter().filter(|bill| bill.state == BillState::Open);
     let view = |bill| shown.ways.say(shown.bill(bill));
     Ok(BillsOfItem {
         item: shown.item(item)?,
-        next: to_come.next().map(|bill| view(bill)),
+        next: to_come.first().map(|bill| view(bill)),
+        to_come: to_come.iter().map(|bill| bill.id.on).collect(),
+        ahead: ahead.last().map(|bill| view(bill)),
         latest: past.last().map(|bill| view(bill)),
         is_month_paid,
         open: open.map(|bill| view(bill)).collect(),

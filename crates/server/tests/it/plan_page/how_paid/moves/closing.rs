@@ -1,0 +1,150 @@
+//! What the card that closes an account says of the bills it pays, and what a closed account's page
+//! says of those still set to it. Today is 15 November 2026.
+
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+use super::super::super::post;
+use super::super::{NEXT_MONTH, section, words};
+use super::{Cards, SOON};
+
+const TO_GREEN: &str = "goes to Green card on 1 December 2026";
+
+impl Cards {
+    /// Adds a bill of Blue card that goes to Green card on 1 December.
+    async fn leaving(&mut self, name: &str, fields: &[(&str, &str)]) -> String {
+        let id = self.bill(name, fields, true).await;
+        let green = self.green.clone();
+        let later = [("paid_from", green.as_str()), ("from", NEXT_MONTH)];
+        self.plan.saves(&id, &later).await;
+        id
+    }
+
+    async fn closing(&mut self) -> String {
+        words(&self.blue_page().await, "closing")
+    }
+
+    async fn closes_blue(&mut self) {
+        let path = format!("/accounts/{}/closing", self.blue);
+        let closed = post(&mut self.plan.browser, &path, &[("closed", "true")]).await;
+        assert_eq!(closed.status, StatusCode::SEE_OTHER, "closing is allowed");
+    }
+}
+
+#[tokio::test]
+async fn closing_an_account_says_what_is_still_paid_from_it() {
+    let mut cards = Cards::new().await;
+    cards.bill("Rent", &[], true).await;
+    let page = cards.blue_page().await;
+    assert!(words(&page, "closing").contains("Rent is still paid from it. Move it first"));
+    let closing = section(&page, "closing");
+    let link = closing.find("href=\"#move-bills\"").unwrap();
+    assert!(link < closing.find("<button").unwrap(), "before the button");
+
+    cards.closes_blue().await;
+
+    let page = cards.blue_page().await;
+    assert!(words(&page, "bills-it-pays").contains("Rent"));
+    assert!(!words(&page, "closing").contains("still paid from it"));
+    let green = cards.green.clone();
+    let reply = cards.moves(&page, &green, NEXT_MONTH).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "from a closed one too");
+}
+
+/// A bill that changes card next month may still take money from this one before that.
+#[tokio::test]
+async fn a_payment_before_the_change_day_is_said_before_closing() {
+    let mut cards = Cards::new().await;
+    cards.leaving("Internet", &[("anchor_on", SOON)]).await;
+    let weekly = [("unit", "weeks"), ("anchor_on", SOON)];
+    cards.leaving("Cleaner", &weekly).await;
+    cards.leaving("Phone", &[]).await;
+    let rent = cards.leaving("Rent", &[]).await;
+    cards.skips(&rent, "2026-11-01").await;
+
+    let closing = cards.closing().await;
+
+    let after = "Close the card after that payment, or move the bill sooner.";
+    for said in [
+        format!("Internet is still paid from it on 20 November 2026, then {TO_GREEN}. {after}"),
+        format!(
+            "Cleaner is still paid from it on 20 November and 27 November 2026, then {TO_GREEN}. \
+             Close the card after the last of these payments, or move the bill sooner."
+        ),
+        format!(
+            "Phone is still paid from it on 1 November 2026 (no payment seen yet), then {TO_GREEN}. \
+             {after}"
+        ),
+        format!("Rent {TO_GREEN}."),
+    ] {
+        assert!(closing.contains(&said), "{said}\n{closing}");
+    }
+    assert!(closing.contains("Move its bills to another account"));
+}
+
+/// What was paid before its day takes nothing from the card any more.
+#[tokio::test]
+async fn a_bill_paid_before_its_day_is_no_reason_to_wait() {
+    let mut cards = Cards::new().await;
+    let internet = cards.leaving("Internet", &[("anchor_on", SOON)]).await;
+    cards.skips(&internet, SOON).await;
+    let once = [("type", "one_off"), ("on", "2026-12-03")];
+    let tax = cards.bill("Tax", &once, true).await;
+    cards.skips(&tax, "2026-12-03").await;
+
+    let closing = cards.closing().await;
+
+    assert!(closing.contains(&format!("Internet {TO_GREEN}.")));
+    assert!(!closing.contains("still paid") && !closing.contains("Tax"));
+}
+
+#[tokio::test]
+async fn a_bill_that_only_comes_to_the_account_later_says_from_when() {
+    let mut cards = Cards::new().await;
+    let (blue, green) = (cards.blue.clone(), cards.green.clone());
+    let garden = cards.plan.adds("Garden", &[]).await;
+    for (card, from) in [
+        (&green, "2026-11-01"),
+        (&blue, NEXT_MONTH),
+        (&green, "2026-12-20"),
+    ] {
+        let said = [("paid_from", card.as_str()), ("from", from)];
+        cards.plan.saves(&garden, &said).await;
+        if from == NEXT_MONTH {
+            let closing = cards.closing().await;
+            assert!(closing.contains("Garden will be paid from it from 1 December 2026."));
+            assert!(!closing.contains("still paid"));
+        }
+    }
+
+    let closing = cards.closing().await;
+
+    let both = "Garden will be paid from it from 1 December 2026, then goes to Green card on 20 \
+                December 2026.";
+    assert!(closing.contains(both), "{closing}");
+}
+
+#[tokio::test]
+async fn a_closed_account_says_first_which_bills_are_still_set_to_it() {
+    let mut cards = Cards::new().await;
+    cards.bill("Rent", &[("anchor_on", SOON)], true).await;
+    let water = cards.bill("Water", &[("anchor_on", SOON)], true).await;
+    let gone = cards.leaving("Internet", &[("anchor_on", SOON)]).await;
+    cards.skips(&gone, SOON).await;
+    cards.closes_blue().await;
+
+    let page = cards.blue_page().await;
+
+    let first = "This account is closed, but 2 bills are still set to be paid from it. \
+                 <a href=\"#move-bills\">Move them to another account</a>";
+    let (top, _) = page.split_once("<section").unwrap();
+    assert!(top.contains(first), "{top}");
+    let listed = words(&page, "bills-it-pays");
+    assert!(listed.starts_with("Bills still set to this account"));
+    assert!(!listed.contains("Nothing here is for you to pay"));
+
+    let how: Value = json!({"paid_from": {"account": cards.green}});
+    cards.plan.agent_says(&water, how).await;
+    let page = cards.blue_page().await;
+    assert!(page.contains("but 1 bill is still set to be paid from it."));
+}

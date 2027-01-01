@@ -613,7 +613,10 @@ fn account_field(choices: &Choices<'_>, item: Option<&PlannedItemView>) -> Marku
     html! {
         label.field {
             "Account it is expected on, if any"
-            @if is_a_bill { span.fine { "Only who can see this account sees this bill." } }
+            span.fine {
+                "Only who can see this account sees " (if is_a_bill { "this bill" } else { "the item" })
+                "."
+            }
             select.input name="account_hint" {
                 option value="" selected[current.is_none()] { "No particular account" }
                 @for account in choices.accounts.iter().filter(|account| !account.closed || Some(account.id) == current) {

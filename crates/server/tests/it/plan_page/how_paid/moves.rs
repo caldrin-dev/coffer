@@ -2,6 +2,8 @@
 //! is replaced, and what still hangs on it before it is closed. Read back through the API. Today is
 //! 15 November 2026, and the form offers 1 December.
 
+mod closing;
+
 use axum::http::{Method, StatusCode, header};
 use coffer_server::ledger::LedgerError;
 use coffer_server::ledger::bill_answers::MoveBills;
@@ -140,7 +142,7 @@ async fn a_move_keeps_the_words_of_before_and_those_of_other_cards() {
     let phone = cards.bill("Phone", &[], true).await;
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
-    assert!(form.contains("Is this card being replaced? Tell the companies yourself"));
+    assert!(form.contains("These move: Rent and Phone."));
     assert!(form.contains("Bills before that day stay on Blue card."));
     assert_eq!(
         value_of(&section(&opened, "move-bills"), "from"),
@@ -390,18 +392,20 @@ async fn an_agents_later_word_is_announced_and_goes() {
     cards.plan.agent_says(&phone, harbour).await;
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
-    assert!(form.contains(
-        "An agent said: from 1 December 2026, Phone is paid from Harbour card (not in coffer). Moving \
-         the bills from an earlier day takes that away."
-    ));
+    let was = "Phone was going to Harbour card (not in coffer) on 1 December 2026, an agent said.";
+    let sooner = "If it moves before that day, the new account takes its place.";
+    assert!(form.contains(&format!("{was} {sooner}")));
     assert!(form.contains("Phone isn't paid from Blue card any more by then."));
-    let goes = "Phone goes to Harbour card (not in coffer) on 1 December 2026.";
+    let goes = "goes to Harbour card (not in coffer) on 1 December 2026.";
     assert!(words(&opened, "closing").contains(goes));
     assert!(words(&cards.plan.list().await, "on-autopay").contains(goes));
     let green = cards.green.clone();
 
     let form = cards.moves_once_seen(&opened, &green, SOON).await;
 
+    let now = "If it moves now, the new account takes its place.";
+    assert!(form.contains(&format!("{was} {now}")));
+    assert!(form.contains("These move: Rent and Phone."));
     assert!(form.contains("Move these 2 bills"));
     let said = [
         "Blue card from 2026-11-01 by an agent",
@@ -427,8 +431,7 @@ async fn what_goes_is_announced_for_a_bill_that_was_none_last_month() {
 
     let form = words(&cards.blue_page().await, "move-bills");
 
-    let goes =
-        "An agent said: from 1 December 2026, Club is paid from Harbour card (not in coffer).";
+    let goes = "Club was going to Harbour card (not in coffer) on 1 December 2026, an agent said.";
     assert!(form.contains(goes));
 }
 
@@ -667,33 +670,6 @@ async fn an_agents_token_moves_nothing() {
 }
 
 #[tokio::test]
-async fn closing_an_account_says_what_is_still_paid_from_it() {
-    let mut cards = Cards::new().await;
-    cards.bill("Rent", &[], true).await;
-    let phone = cards.bill("Phone", &[], true).await;
-    let (blue, green) = (cards.blue.clone(), cards.green.clone());
-    let later = [("paid_from", green.as_str()), ("from", NEXT_MONTH)];
-    cards.plan.saves(&phone, &later).await;
-    let page = cards.blue_page().await;
-    let closing = words(&page, "closing");
-    assert!(closing.contains("Rent is still paid from it. Move it first"));
-    assert!(closing.contains("Phone goes to Green card on 1 December 2026."));
-    let closing = section(&page, "closing");
-    let link = closing.find("href=\"#move-bills\"").unwrap();
-    assert!(link < closing.find("<button").unwrap(), "before the button");
-
-    let path = format!("/accounts/{blue}/closing");
-    let closed = post(&mut cards.plan.browser, &path, &[("closed", "true")]).await;
-
-    assert_eq!(closed.status, StatusCode::SEE_OTHER, "closing is allowed");
-    let page = cards.blue_page().await;
-    assert!(words(&page, "bills-it-pays").contains("Rent"));
-    assert!(!words(&page, "closing").contains("still paid from it"));
-    let reply = cards.moves(&page, &green, NEXT_MONTH).await;
-    assert_eq!(reply.status, StatusCode::SEE_OTHER, "from a closed one too");
-}
-
-#[tokio::test]
 async fn bills_that_are_over_are_folded_and_one_still_open_is_not() {
     let mut cards = Cards::new().await;
     let empty = words(&cards.blue_page().await, "closing");
@@ -727,7 +703,8 @@ async fn bills_that_are_over_are_folded_and_one_still_open_is_not() {
     assert!(places.is_sorted(), "last");
     let page = cards.blue_page().await;
     let listed = words(&page, "bills-it-pays");
-    assert!(listed.contains("You pay Fence yourself.") && !listed.contains("Nothing here"));
+    let by_hand = "Fence isn't on autopay: somebody has to pay it.";
+    assert!(listed.contains(by_hand) && !listed.contains("Nothing here"));
     assert!(listed.contains(fold));
     let green = cards.green.clone();
     let none = cards.page(&green).await;

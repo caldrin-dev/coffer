@@ -138,6 +138,8 @@ fn paid_by_hand(item: PlannedItemId) -> BillsByItem {
             last_paid_from: None,
         },
         next: None,
+        to_come: Vec::new(),
+        ahead: None,
         latest: None,
         is_month_paid: false,
         open: Vec::new(),

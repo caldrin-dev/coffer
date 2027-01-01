@@ -16,7 +16,7 @@ use super::how::{autopay_now, card_now, card_words, is_bill, later, listed};
 use super::words::{month, rhythm_words, schedule_words, tier_class, tier_word, type_word};
 use super::{GoalSoFar, Names, PAGE, linked_apart, waiting};
 use crate::http::pages::amounts::{day, magnitude, money};
-use crate::ledger::bills::{BillsByItem, BillsOfItem};
+use crate::ledger::bills::{BillView, BillsByItem, BillsOfItem};
 use crate::ledger::plan_items::PlannedItemView;
 
 /// What the list is drawn from.
@@ -85,11 +85,16 @@ impl BillRow<'_> {
             parts.push("Paused".to_owned());
         }
         let over = self.bills.filter(|(of, on)| is_over(self.item, of, *on));
+        let ahead = self.bills.filter(|_| over.is_none());
+        let ahead = ahead.and_then(|(of, today)| paid_ahead(schedule, of, today));
+        let is_ahead = ahead.is_some();
+        parts.extend(ahead);
         let next = self.bills.and_then(|(of, _)| of.next.as_ref());
         match (next.zip(dues), over) {
             (_, Some((of, _))) => parts.push(how_it_ended(schedule, of)),
+            (None, None) if is_ahead => {}
             (Some((next, dues)), None) => {
-                parts.push(dues.next(next.due_on));
+                parts.push(dues.next(next.due_on, is_ahead));
                 if !is_monthly(schedule) {
                     parts.extend(rhythm_words(schedule));
                 }
@@ -116,25 +121,47 @@ impl BillRow<'_> {
     }
 }
 
+/// The day that the last payment of a paid bill came.
+fn paid_on(bill: &BillView) -> Option<Date> {
+    let payments = bill.payments.iter().map(|one| one.posted_on);
+    payments.max().filter(|_| bill.state == BillState::Paid)
+}
+
+/// How a bill was closed: "Paid on 4 November 2026", or only that it was when nobody knows the day.
+fn closed_words(bill: &BillView) -> Option<String> {
+    match (paid_on(bill), bill.state) {
+        (Some(on), _) => Some(format!("Paid on {}", day(on))),
+        (None, BillState::Paid) => Some("Paid".to_owned()),
+        (None, BillState::Skipped) => Some("Skipped".to_owned()),
+        (None, _) => None,
+    }
+}
+
 /// How a bill that is over ended: the day its last payment came, its last day, or what was said.
 fn how_it_ended(schedule: &PlanSchedule, of: &BillsOfItem) -> String {
     let last = of.latest.as_ref();
-    let paid = last.filter(|last| last.state == BillState::Paid);
-    let paid_on = paid.and_then(|last| last.payments.iter().map(|one| one.posted_on).max());
-    match (paid_on, schedule) {
-        (Some(on), _) => format!("Paid on {}", day(on)),
-        (
-            None,
-            PlanSchedule::Recurring {
-                end_on: Some(end), ..
-            },
-        ) => format!("Ended on {}", day(*end)),
-        _ => match last.map(|last| last.state) {
-            Some(BillState::Paid) => "Paid".to_owned(),
-            Some(BillState::Skipped) => "Skipped".to_owned(),
-            _ => schedule_words(schedule),
-        },
+    match *schedule {
+        PlanSchedule::Recurring {
+            end_on: Some(end), ..
+        } if last.and_then(paid_on).is_none() => format!("Ended on {}", day(end)),
+        _ => last
+            .and_then(closed_words)
+            .unwrap_or_else(|| schedule_words(schedule)),
     }
+}
+
+/// Whether the only bill of a one-off is closed before its day.
+pub(super) fn is_closed_ahead(schedule: &PlanSchedule, of: &BillsOfItem) -> bool {
+    matches!(schedule, PlanSchedule::OneOff { .. }) && of.ahead.is_some()
+}
+
+/// How a one-off, or a bill of this month with none open before it, was closed before its day.
+pub(super) fn paid_ahead(schedule: &PlanSchedule, of: &BillsOfItem, today: Date) -> Option<String> {
+    let ahead = of.ahead.as_ref().filter(|_| of.open.is_empty())?;
+    let is_this_months = ahead.due_on.first_of_month() == today.first_of_month();
+    let is_said =
+        is_closed_ahead(schedule, of) || (is_this_months && ahead.state == BillState::Paid);
+    closed_words(ahead).filter(|_| is_said)
 }
 
 /// `text` with a capital first.
@@ -226,12 +253,13 @@ pub(super) fn is_over(item: &PlannedItemView, of: &BillsOfItem, today: Date) -> 
     is_past(&item.schedule, today) && !goes_on && of.open.is_empty()
 }
 
-/// The bills that are over, in a fold that says how many and which.
-pub(in crate::http::pages) fn bills_over(names: &[&str], rows: &Markup) -> Markup {
+/// The bills that are over, in a fold that says how many and which, `nested` in a section that has
+/// its own heading.
+pub(in crate::http::pages) fn bills_over(names: &[&str], rows: &Markup, nested: bool) -> Markup {
     html! {
         details.fold {
             summary {
-                h2 { "Bills that are over" }
+                @if nested { h3 { "Bills that are over" } } @else { h2 { "Bills that are over" } }
                 span.item-meta { (how_many(names.len())) ": " (listed(names)) }
             }
             (rows)
@@ -431,7 +459,7 @@ impl Listed<'_> {
                 }
                 @if !over.is_empty() {
                     @let names: Vec<&str> = over.iter().map(|item| item.name.as_str()).collect();
-                    section.card id="bills-over" { (bills_over(&names, &self.rows(&over))) }
+                    section.card id="bills-over" { (bills_over(&names, &self.rows(&over), false)) }
                 }
             }
         }

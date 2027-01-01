@@ -1,14 +1,13 @@
 //! The bills an account pays, on its page (autopay design §7.5), and the form that moves them all to
 //! another account when a card is replaced, through [`Ledger::move_bills`]. Whoever may not read the
 //! forecast sees neither, and whoever may not change the plan sees the list alone. What the ledger
-//! refuses comes back on the form, with what was typed.
+//! refuses comes back beside its field, with what was typed.
 //!
 //! [`Ledger::move_bills`]: crate::ledger::Ledger::move_bills
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::AccountId;
 use coffer_domain::plan::strict_date;
 use maud::{Markup, html};
@@ -18,8 +17,10 @@ use super::detail::render_moving;
 use super::{LIST, Notice, account_path, page_error};
 use crate::http::AppState;
 use crate::http::pages::amounts::day;
-use crate::http::pages::layout::csrf_field;
-use crate::http::pages::plan::{Late, PaidBill, bills_over, card_in_sentence, listed, paid_bills};
+use crate::http::pages::layout::{csrf_field, described_by, refusal};
+use crate::http::pages::plan::{
+    Late, PaidBill, bills_over, card_in_sentence, card_or_account, joined, listed, paid_bills,
+};
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
@@ -28,8 +29,8 @@ use crate::ledger::bill_answers::{
     SAME_ACCOUNT, Stays, TOO_FAR, UNREADABLE_BILL,
 };
 
-const NOT_CHOSEN: &str = "Choose the account that will pay them.";
-const NO_DAY: &str = "Choose the day from which it pays them.";
+const NOT_CHOSEN: &str = "Not moved. Choose the account that will pay them.";
+const NO_DAY: &str = "Not moved. Choose the day from which it pays them.";
 
 /// The form, as it was sent. Unknown fields are refused: a forged form fails whole.
 #[derive(Deserialize)]
@@ -49,10 +50,19 @@ pub(super) struct MoveForm {
     from: String,
 }
 
+/// A field that a refusal is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    To,
+    From,
+}
+
 /// A form that came back: what was typed, and why nothing was moved.
 pub(super) struct Returned {
     to: String,
     from: String,
+    /// The field to put right, if it is one.
+    field: Option<Field>,
     pub(super) why: Notice,
 }
 
@@ -111,7 +121,8 @@ impl Bills {
         })))
     }
 
-    /// The list and the form, each where there is something to show.
+    /// What a closed account still has to pay, then the list and the form, each where there is
+    /// something to show.
     pub(super) fn cards(&self, view: &AccountView, csrf: &str) -> Markup {
         html! {
             @match self {
@@ -123,7 +134,8 @@ impl Bills {
                     }
                 }
                 Self::Read(paid) => {
-                    (paid.list())
+                    @if view.closed { (paid.still_set()) }
+                    (paid.list(view.closed))
                     (paid.form(view, csrf))
                 }
             }
@@ -154,6 +166,11 @@ fn are(count: usize) -> &'static str {
     if count == 1 { "is" } else { "are" }
 }
 
+/// "it" or "them", of so many.
+fn them(count: usize) -> &'static str {
+    if count == 1 { "it" } else { "them" }
+}
+
 /// "this bill" or "these 2 bills".
 fn these(count: usize) -> String {
     if count == 1 {
@@ -171,13 +188,14 @@ fn names<'a>(bills: impl IntoIterator<Item = &'a PaidBill>) -> Vec<&'a str> {
 /// somebody has to pay, and of which nobody knows.
 fn to_do(bills: &[&PaidBill]) -> Option<String> {
     let of = |autopay| {
-        let bills = bills.iter().copied();
+        let bills = bills.iter().copied().filter(|one| !one.is_closed_ahead);
         names(bills.filter(|one| one.autopay == autopay))
     };
-    let (yours, unsaid) = (of(Some(false)), of(None));
+    let (by_hand, unsaid) = (of(Some(false)), of(None));
     let on_autopay = bills.iter().filter(|one| one.autopay == Some(true));
     let late = Late::clause(on_autopay.map(|one| &one.late));
-    if yours.is_empty() && unsaid.is_empty() {
+    let all_on_autopay = bills.iter().all(|one| one.autopay == Some(true));
+    if all_on_autopay {
         let (all, are) = match bills.len() {
             0 => return None,
             1 => ("it".to_owned(), "is"),
@@ -194,8 +212,12 @@ fn to_do(bills: &[&PaidBill]) -> Option<String> {
         return stay.then(|| format!("Nothing here is for you to pay: {all} {are} on autopay."));
     }
     let mut parts = Vec::new();
-    if !yours.is_empty() {
-        parts.push(format!("You pay {} yourself.", listed(&yours)));
+    if !by_hand.is_empty() {
+        let count = by_hand.len();
+        let (names, are, them) = (listed(&by_hand), are(count), them(count));
+        parts.push(format!(
+            "{names} {are}n't on autopay: somebody has to pay {them}."
+        ));
     }
     if let Some(late) = late {
         parts.push(format!("Of those on autopay, {late}."));
@@ -204,7 +226,7 @@ fn to_do(bills: &[&PaidBill]) -> Option<String> {
         let (names, are) = (listed(&unsaid), are(unsaid.len()));
         parts.push(format!("It isn't known whether {names} {are} on autopay."));
     }
-    Some(parts.join(" "))
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 impl Paid {
@@ -216,35 +238,70 @@ impl Paid {
         self.bills.iter().filter(|one| one.is_over).collect()
     }
 
-    /// How many bills move from the day that the form has.
-    fn moving(&self) -> usize {
-        let items = self.of.items.iter();
-        items.filter(|one| one.stays.is_none()).count()
+    /// How many bills still have a payment to come from the account.
+    fn hanging(&self) -> usize {
+        let bills = self.to_come().into_iter();
+        bills.filter(|one| one.hangs.is_any).count()
+    }
+
+    /// The names of the bills that move from the day that the form has, in the order of the list,
+    /// then of any that the list leaves out.
+    fn moving(&self) -> Vec<String> {
+        let moving = self.of.items.iter().filter(|one| one.stays.is_none());
+        let mut moving: Vec<&PaidHere> = moving.collect();
+        moving.sort_by_key(|one| {
+            let place = self.bills.iter().position(|bill| bill.item == one.item);
+            place.unwrap_or(self.bills.len())
+        });
+        moving.into_iter().map(|one| one.name.clone()).collect()
     }
 
     /// Those of the ledger's items that the page lists as bills to come: nobody expects one that is
     /// over to move.
-    fn listed_to_come(&self) -> Vec<&PaidHere> {
+    fn listed_to_come(&self) -> Vec<(&PaidHere, &PaidBill)> {
         let to_come = self.to_come();
-        let items = self.of.items.iter();
-        let items = items.filter(|one| to_come.iter().any(|bill| bill.item == one.item));
+        let items = self.of.items.iter().filter_map(|one| {
+            let bill = to_come.iter().find(|bill| bill.item == one.item)?;
+            Some((one, *bill))
+        });
         items.collect()
     }
 
     fn has_form(&self) -> bool {
-        let some_move = self.listed_to_come().iter().any(|one| one.can_move);
+        let some_move = self.listed_to_come().iter().any(|(one, _)| one.can_move);
         let can_move = some_move && !self.of.has_unreadable;
         self.accounts.is_some() && (can_move || self.returned.is_some())
     }
 
-    fn list(&self) -> Markup {
+    fn still_set(&self) -> Markup {
+        let count = self.hanging();
+        let bills = if count == 1 { "bill" } else { "bills" };
+        html! {
+            @if count > 0 {
+                p.notice {
+                    "This account is closed, but " (count) " " (bills) " " (are(count))
+                    " still set to be paid from it."
+                    @if self.has_form() {
+                        " " a href="#move-bills" { "Move " (them(count)) " to another account" }
+                    }
+                }
+            }
+        }
+    }
+
+    fn list(&self, closed: bool) -> Markup {
         let (bills, over) = (self.to_come(), self.over());
         let rows = |bills: &[&PaidBill]| html! { ul.items { @for one in bills { (one.row) } } };
+        // Autopay takes nothing from a closed account.
+        let to_do = to_do(&bills).filter(|_| !closed);
         html! {
             @if !self.bills.is_empty() || self.of.has_unreadable {
                 section.card id="bills-it-pays" {
-                    h2 { "Bills it pays" }
-                    @if let Some(words) = to_do(&bills) { p { (words) } }
+                    h2 {
+                        @if closed && self.hanging() > 0 { "Bills still set to this account" }
+                        @else { "Bills it pays" }
+                    }
+                    @if let Some(words) = to_do { p { (words) } }
                     @if self.of.has_unreadable {
                         p {
                             "Something stored of a bill it pays can't be read, so its bills can't be "
@@ -252,7 +309,9 @@ impl Paid {
                         }
                     }
                     @if !bills.is_empty() { (rows(&bills)) }
-                    @if !over.is_empty() { (bills_over(&names(over.iter().copied()), &rows(&over))) }
+                    @if !over.is_empty() {
+                        (bills_over(&names(over.iter().copied()), &rows(&over), true))
+                    }
                 }
             }
         }
@@ -261,7 +320,7 @@ impl Paid {
     /// What the day of the form leaves as it is, each with why.
     fn staying(&self, view: &AccountView) -> Vec<String> {
         let left = self.listed_to_come().into_iter();
-        let words = left.filter_map(|one| {
+        let words = left.filter_map(|(one, _)| {
             let name = &one.name;
             Some(match one.stays? {
                 Stays::Once(on) => format!("{name} is for {}, before that day.", day(on)),
@@ -279,18 +338,23 @@ impl Paid {
         words.collect()
     }
 
-    /// What agents said for later that goes when a member moves the bills from an earlier day.
+    /// What agents said for later, as far as it changes something, that goes when a member moves the
+    /// bills from an earlier day.
     fn taken_away(&self) -> Vec<String> {
-        let words = self.listed_to_come().into_iter().flat_map(|one| {
-            one.goes.iter().map(|(on, value)| {
+        let words = self.listed_to_come().into_iter().flat_map(|(one, bill)| {
+            let goes = one.goes.iter();
+            let goes = goes.filter(|(on, _)| bill.card_changes.contains(on));
+            goes.map(|(on, value)| {
+                let moves_now = one.stays.is_none() && self.of.day < *on;
+                let when = if moves_now { "now" } else { "before that day" };
                 let (name, on) = (&one.name, day(*on));
-                match value {
-                    None => format!("from {on}, it isn't known what pays {name}"),
-                    Some(card) => {
-                        let card = card_in_sentence(card);
-                        format!("from {on}, {name} is paid from {card}")
-                    }
-                }
+                let was = value.as_ref().map_or_else(
+                    || format!("From {on} it isn't known what pays {name}"),
+                    |card| format!("{name} was going to {} on {on}", card_in_sentence(card)),
+                );
+                format!(
+                    "{was}, an agent said. If it moves {when}, the new account takes its place."
+                )
             })
         });
         words.collect()
@@ -301,121 +365,167 @@ impl Paid {
             return html! {};
         };
         let typed = self.returned.as_ref();
+        html! {
+            section.card id="move-bills" {
+                h2 { "Move its bills to another account" }
+                p {
+                    "Tell the companies yourself: coffer only keeps note of what pays each bill. A "
+                    "new number on the same account changes nothing here. If the new "
+                    (card_or_account(view.kind)) " is another account, "
+                    a href=(LIST) { "add it to coffer first" } "."
+                }
+                @if let Some(typed) = typed.filter(|typed| typed.field.is_none()) {
+                    p.notice role="alert" { (typed.why.message) }
+                }
+                @if accounts.is_empty() {
+                    p { "No other account is open yet, so there is nowhere to move them." }
+                } @else {
+                    (self.fields(view, accounts, csrf))
+                }
+            }
+        }
+    }
+
+    fn fields(&self, view: &AccountView, accounts: &[AccountView], csrf: &str) -> Markup {
+        let typed = self.returned.as_ref();
         let to = typed.map_or("", |typed| typed.to.as_str());
         let from = typed.map_or_else(|| self.of.day.to_string(), |typed| typed.from.clone());
-        let (staying, goes) = (self.staying(view), self.taken_away());
+        let why = |field| {
+            let typed = typed.filter(|typed| typed.field == Some(field));
+            typed.map(|typed| typed.why.message.as_str())
+        };
+        let (no_account, no_day) = (why(Field::To), why(Field::From));
+        let (moving, staying) = (self.moving(), self.staying(view));
         // From the day typed nothing may move, and the form then asks for another.
-        let these = match self.moving() {
+        let these = match moving.len() {
             0 => "its bills".to_owned(),
             count => these(count),
         };
         let mut label = these.clone();
         label.get_mut(..1).map(str::make_ascii_uppercase);
-        let what = match view.kind {
-            AccountKind::CreditCard => "card",
-            _ => "account",
-        };
         html! {
-            section.card id="move-bills" {
-                h2 { "Is this " (what) " being replaced?" }
-                p { "Tell the companies yourself: coffer only keeps note of what pays each bill." }
-                @if let Some(typed) = typed {
-                    p.notice role="alert" { (typed.why.message) }
+            form method="post" action={ (account_path(view)) "/bills#move-bills" } {
+                (csrf_field(csrf))
+                input type="hidden" name="shown" value=(self.of.shown);
+                input type="hidden" name="moving" value=(self.of.moving);
+                div.field {
+                    label for="move-to" { (label) " will be paid from" }
+                    select.input id="move-to" name="to" required
+                        aria-invalid=[no_account.map(|_| "true")]
+                        aria-describedby=[described_by("move-to", no_account, None)] {
+                        option value="" selected[to.is_empty()] { "Choose an account" }
+                        @for account in accounts {
+                            @let id = account.id.to_string();
+                            option value=(id) selected[id == to] { (account.name) }
+                        }
+                    }
+                    (refusal("move-to", no_account))
                 }
-                @if accounts.is_empty() {
-                    p { "To move its bills, first " a href=(LIST) { "add the account that will pay them" } "." }
-                } @else {
-                    form method="post" action={ (account_path(view)) "/bills#move-bills" } {
-                        (csrf_field(csrf))
-                        input type="hidden" name="shown" value=(self.of.shown);
-                        input type="hidden" name="moving" value=(self.of.moving);
-                        label.field {
-                            (label) " will be paid from"
-                            select.input name="to" required {
-                                option value="" selected[to.is_empty()] { "Choose an account" }
-                                @for account in accounts {
-                                    @let id = account.id.to_string();
-                                    option value=(id) selected[id == to] { (account.name) }
-                                }
-                            }
-                        }
-                        div.field {
-                            label for="move-from" { "From which day" }
-                            input.input type="date" id="move-from" name="from" required
-                                min=(self.of.days.0) max=(self.of.days.1)
-                                aria-describedby="move-from-hint" value=(from);
-                            span.fine id="move-from-hint" {
-                                "Bills before that day stay on " (view.name) "."
-                            }
-                        }
-                        @if !staying.is_empty() {
-                            p { "From " (day(self.of.day)) " on, this stays as it is:" }
-                            ul { @for line in &staying { li { (line) } } }
-                        }
-                        @if !goes.is_empty() {
-                            p.notice {
-                                "An agent said: " (goes.join("; ")) ". Moving the bills from an "
-                                "earlier day takes that away."
-                            }
-                        }
-                        button.btn.btn-primary type="submit" { "Move " (these) }
+                div.field {
+                    label for="move-from" { "From which day" }
+                    input.input type="date" id="move-from" name="from" required
+                        min=(self.of.days.0) max=(self.of.days.1) value=(from)
+                        aria-invalid=[no_day.map(|_| "true")]
+                        aria-describedby=[described_by("move-from", no_day, Some("move-from-hint"))];
+                    (refusal("move-from", no_day))
+                    span.fine id="move-from-hint" {
+                        "Any day from " (day(self.of.days.0)) " to " (day(self.of.days.1))
+                        ". Bills before that day stay on " (view.name) "."
                     }
                 }
+                @if !moving.is_empty() {
+                    p {
+                        @if moving.len() == 1 { "This moves: " } @else { "These move: " }
+                        strong { (joined(&moving)) "." }
+                    }
+                }
+                @if !staying.is_empty() {
+                    p { "From " (day(self.of.day)) " on, this stays as it is:" }
+                    ul { @for line in &staying { li { (line) } } }
+                }
+                @for line in self.taken_away() { p.notice { (line) } }
+                @if moving.len() > 1 {
+                    p.fine {
+                        "To move only one of them, open it in the list above and change how it is "
+                        "paid there."
+                    }
+                }
+                button.btn.btn-primary type="submit" { "Move " (these) }
             }
         }
     }
 
     fn before_closing(&self) -> Markup {
         let bills = self.to_come();
-        let staying = names(bills.iter().copied().filter(|one| one.goes.is_none()));
-        let goes = bills.iter().filter_map(|one| one.goes.as_ref());
+        let staying = names(bills.iter().copied().filter(|one| one.hangs.for_good));
+        let has_link = staying.is_empty() && self.hanging() > 0 && self.has_form();
         html! {
             @if !staying.is_empty() {
                 p.status {
                     strong { (listed(&staying)) " " (are(staying.len())) " still paid from it." }
                     " "
                     @if self.has_form() {
-                        a href="#move-bills" { "Move " (if staying.len() == 1 { "it" } else { "them" }) " first" }
+                        a href="#move-bills" { "Move " (them(staying.len())) " first" }
                     } @else {
                         a href="#bills-it-pays" { "See the bills it pays" }
                     }
                 }
             }
-            @for line in goes { p.status { (line) } }
+            @for line in bills.iter().flat_map(|one| &one.hangs.lines) { p.status { (line) } }
+            @if has_link {
+                p.status { a href="#move-bills" { "Move its bills to another account" } }
+            }
         }
     }
 }
 
 /// What the person is told whose words the ledger refused, when they can put it right.
-fn to_put_right(err: &LedgerError) -> Option<Notice> {
-    let (status, why) = match err {
+fn to_put_right(err: &LedgerError) -> Option<(Option<Field>, Notice)> {
+    let (status, field, why) = match err {
         LedgerError::Conflict(_, LIST_CHANGED) => (
             StatusCode::CONFLICT,
-            "The bills this account pays changed after the page opened. Look at them again.",
+            None,
+            "Not moved this time. The bills this account pays changed after the page opened. Look \
+             at them again.",
         ),
         LedgerError::Conflict(_, OTHERS_MOVE) => (
             StatusCode::CONFLICT,
-            "From that day, other bills move than the page showed. Look at them again, then move \
-             them.",
+            None,
+            "Not moved yet. From that day, other bills move than the page showed. Look at them \
+             again, then move them.",
         ),
         LedgerError::Conflict(_, UNREADABLE_BILL) => (
             StatusCode::CONFLICT,
-            "Something stored of a bill this account pays can't be read, so nothing was moved. Tell \
-             whoever runs the server.",
+            None,
+            "Not moved. Something stored of a bill this account pays can't be read, so nothing was \
+             moved. Tell whoever runs the server.",
         ),
         LedgerError::Invalid(why) => {
-            let why = match *why {
-                SAME_ACCOUNT => "They are paid from this account already. Choose another one.",
-                NO_ACCOUNT => "That account is closed. Choose an open one.",
-                TOO_FAR => "Choose a day from the first of last month to the last of next month.",
-                NONE_MOVES => "No bill moves from that day. Choose another day.",
+            let (field, why) = match *why {
+                SAME_ACCOUNT => (
+                    Field::To,
+                    "Not moved. They are paid from this account already. Choose another one.",
+                ),
+                NO_ACCOUNT => (
+                    Field::To,
+                    "Not moved. That account is closed. Choose an open one.",
+                ),
+                TOO_FAR => (
+                    Field::From,
+                    "Not moved. Choose a day from the first of last month to the last of next \
+                     month.",
+                ),
+                NONE_MOVES => (
+                    Field::From,
+                    "Not moved. No bill moves from that day. Choose another day.",
+                ),
                 _ => return None,
             };
-            (StatusCode::UNPROCESSABLE_ENTITY, why)
+            (StatusCode::UNPROCESSABLE_ENTITY, Some(field), why)
         }
         _ => return None,
     };
-    Some(Notice::new(status, why))
+    Some((field, Notice::new(status, why)))
 }
 
 /// Moves the bills, and shows them on the page of the account that pays them from then on.
@@ -439,10 +549,13 @@ pub(super) async fn move_all(
                 .map_err(|_| PageError::invalid("not an account the form offers"))?,
         ),
     };
-    let invalid = |why| Notice::new(StatusCode::UNPROCESSABLE_ENTITY, why);
-    let why = match (to, strict_date::parse(&form.from)) {
-        (None, _) => invalid(NOT_CHOSEN),
-        (_, None) => invalid(NO_DAY),
+    let invalid = |field, why| {
+        let why = Notice::new(StatusCode::UNPROCESSABLE_ENTITY, why);
+        (Some(field), why)
+    };
+    let (field, why) = match (to, strict_date::parse(&form.from)) {
+        (None, _) => invalid(Field::To, NOT_CHOSEN),
+        (_, None) => invalid(Field::From, NO_DAY),
         (Some(to), Some(from)) => {
             let (shown, moving) = (form.shown, form.moving);
             let asked = MoveBills {
@@ -463,6 +576,7 @@ pub(super) async fn move_all(
     let returned = Returned {
         to: form.to,
         from: form.from,
+        field,
         why,
     };
     render_moving(&state, &session, id, returned).await

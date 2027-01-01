@@ -294,7 +294,9 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
 ### 7.5 Pages
 
 - **A bill's page in the plan** gets a form of its own, "How it is paid": autopay (yes, no, not known); paid from (the open accounts, "a card that isn't in coffer" with its text, not known); from which day, but for a one-off. It sends only the facts that were changed; with the day alone
-  changed, both as they stand, where something else holds then, so that a change that waits can be cancelled. Beside it
+  changed, each as it stands, unless the page knows that it holds then: of a day before the word that holds today it knows nothing, and the ledger decides. "Not saved: that is what coffer has already" is said when the ledger wrote nothing.
+  Each refusal stands beside its field. A name with more than 4 digits is refused before all else, and the page never sends it back.
+  Beside each change that waits is "Cancel this change": it says from that day what holds just before it, by the same call, and says first which later words of agents go with it. Beside it
   "The last 3 were paid from Blue card", what waits, and who said what. When saving takes away what an agent said for later, it says so first.
 - **The field "Account it is expected on"** (`account_field`, `pages/plan/form.rs`) is shown for a bill only if it has a hint, with the words "Only who can see this account sees this bill".
 - **The plan's list** puts what is left to do first: "You pay these", "Nobody said how these are paid", then "On autopay", folded, with how many, their sum a month
@@ -307,6 +309,7 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
   The account's page says "Both are on autopay, but no payment was seen yet for Phone (20 October)." in place of "Nothing here is for you to pay". A date of before anybody spoke goes by what holds today, and one that somebody had to pay is late at once.
   A date paid from a card outside coffer is in neither list (§3.2).
 - **A later word that says what holds just before it is no change,** as the one that cancels a change is: rows, the lines outside the fold, a bill's answer and the card that closes an account leave it out. "Who said what" keeps it.
+- **A bill paid before its day** says "Paid on 14 November 2026" in place of its date, then the next one if there is one: a one-off, or this month's bill.
 - **A bill that is over** says "Paid on 4 November 2026", the day its last bill was paid, else "Ended on" its last day, else that it was paid or skipped.
 - **An account's page** lists the bills it pays, by the filter of §7.1, those that are over in a fold. One button, for members only, moves them all to another account from a day, all or none, in one transaction
   (`Ledger::move_bills`): each says the new account from that day, if the old one pays then, and from the day of each later word that names the old one, as far as the item is a bill in the month of each. Words of other accounts stay, but for agents' later ones,
@@ -315,7 +318,9 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
   It has one too of which bills it said move. If others move from the day that was sent, nothing is written, and the form comes back drawn for that day, with what stays and why: sent again, it moves them.
   A refusal is said on the form, or above the page when no form is left, as when the same form is sent twice. In a sentence, a card outside coffer reads "Harbour card (not in coffer)".
   The form is there when some bill can move from a day it takes, last month's first to next month's last. It starts on the first of next month, or of this month when nothing moves from then.
-  A closed account keeps the list and the form. The card that closes an account names what is still paid from it, and closing stays allowed.
+  A closed account keeps the list and the form. Above the button the form names the bills that move. The page of a closed account says under its title how many bills are still set to it.
+  The card that closes an account names what is still paid from it, and closing stays allowed. A bill that goes elsewhere on a later day says which payments the account still has to make before it, open ones included: "Internet is still paid from it on 20 November 2026, then
+  goes to Green card on 1 December 2026. Close the card after that payment, or move the bill sooner." One that only comes later says from when.
   There is no API operation or tool for the move: an agent says it bill by bill, as in §7.2.
 
 ### 7.6 The agent guide and an eval
