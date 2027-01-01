@@ -20,7 +20,7 @@ mod paid_here;
 mod waiting;
 mod words;
 
-pub(super) use dues::Late;
+pub(super) use dues::{Late, days};
 pub(super) use how::{card_in_sentence, joined, listed};
 pub(super) use list::bills_over;
 #[cfg(test)]

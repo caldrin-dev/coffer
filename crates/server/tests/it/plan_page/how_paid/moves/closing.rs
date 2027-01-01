@@ -141,6 +141,58 @@ async fn a_bill_that_only_comes_to_the_account_later_says_from_when() {
     assert!(closing.contains(both), "{closing}");
 }
 
+/// Two sentences about the one bill would read as if it left for good and came anew.
+#[tokio::test]
+async fn a_bill_that_leaves_and_comes_back_is_said_once() {
+    let mut cards = Cards::new().await;
+    let blue = cards.blue.clone();
+    let back = [("paid_from", blue.as_str()), ("from", "2026-12-20")];
+    let club = cards
+        .leaving("Rowing club", &[("anchor_on", "2026-11-25")])
+        .await;
+    cards.plan.saves(&club, &back).await;
+
+    let closing = cards.closing().await;
+
+    let whole = format!(
+        "Rowing club is still paid from it on 25 November 2026, {TO_GREEN} and comes back to it on \
+         20 December 2026. Move it before you close the card."
+    );
+    assert!(closing.contains(&whole), "{closing}");
+    assert_eq!(closing.matches("Rowing club").count(), 1, "{closing}");
+
+    cards.skips(&club, "2026-11-25").await;
+    let nothing_due = format!(
+        "Rowing club {TO_GREEN} and comes back to it on 20 December 2026. Move it before you \
+         close the card."
+    );
+    let closing = cards.closing().await;
+    assert!(closing.contains(&nothing_due), "{closing}");
+}
+
+/// Moving it from a day to come does nothing for a date that passed.
+#[tokio::test]
+async fn a_past_bill_still_open_is_to_be_checked_and_not_moved() {
+    let mut cards = Cards::new().await;
+    let once = [("type", "one_off"), ("on", "2026-11-03")];
+    cards.bill("Chimney sweep", &once, false).await;
+    let unseen = "Chimney sweep: no payment seen yet for 3 November 2026, which was to be paid from \
+                  it. Check it before you close the card.";
+    let closing = cards.closing().await;
+    assert!(closing.contains(unseen), "{closing}");
+    assert!(!closing.contains("still paid from it") && !closing.contains("Move"));
+
+    cards.bill("Rent", &[], true).await;
+    cards.bill("Gym", &[("end_on", "2026-11-10")], true).await;
+    let closing = cards.closing().await;
+
+    assert!(closing.contains("Rent is still paid from it. Move it first"));
+    let both = "No payment seen yet for these, which were to be paid from it: Chimney sweep (3 \
+                November) and Gym (1 November). Check them before you close the card.";
+    assert!(closing.contains(both), "{closing}");
+    assert!(words(&cards.blue_page().await, "bills-it-pays").starts_with("Bills it pays"));
+}
+
 #[tokio::test]
 async fn a_closed_account_says_first_which_bills_are_still_set_to_it() {
     let mut cards = Cards::new().await;

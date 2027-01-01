@@ -13,7 +13,7 @@ use super::Names;
 use super::cancel;
 use super::dues::Dues;
 use super::how::{autopay_now, autopay_words, card_now, card_words, later, paid_from_words};
-use super::list::{month_paid, paid_ahead};
+use super::list::{is_over, month_paid, paid_ahead};
 use crate::http::pages::amounts::{day, magnitude};
 use crate::ledger::LedgerError;
 use crate::ledger::bill_names::BillSaidBy;
@@ -120,6 +120,7 @@ impl AnswerCard<'_> {
         let how = &of.item.how_paid;
         let dues = Dues::of(of, self.read.today);
         let ahead = paid_ahead(&self.item.schedule, of, self.read.today);
+        let is_said = ahead.is_some() && is_over(self.item, of, self.read.today);
         let sayers = Sayers {
             members: self.members,
             zone: &self.read.zone,
@@ -141,7 +142,8 @@ impl AnswerCard<'_> {
                     }
                 }
                 @for line in dues.out_of_sight() { p { (line) } }
-                @if let Some(paid) = month_paid(of, self.names) { p { (paid) } }
+                // One that is over said above when it was paid.
+                @if let Some(paid) = month_paid(of, self.names).filter(|_| !is_said) { p { (paid) } }
                 @if let Some(last) = &of.item.last_paid_from {
                     p { "The last " (last.bills) " were paid from " (last.account.name) "." }
                 }

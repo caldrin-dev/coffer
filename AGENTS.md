@@ -164,7 +164,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and
-  record a balance, and in `accounts/bills.rs` the bills it pays, the form that moves them all and what closing it says of them (`fields.rs` holds the words and fields every account form uses, Connections'
+  record a balance, and in `accounts/bills.rs` the bills it pays, the form that moves them all and, in `bills/closing.rs`, what closing it says of them (`fields.rs` holds the words and fields every account form uses, Connections'
   too), whose `transactions/` is the transactions list and
   its review queue (`list.rs`, `filters.rs`, under how many wait to be checked) and one transaction's
   page (`detail.rs`), with the forms that review, file, split (`splits.rs`) and edit one or mark

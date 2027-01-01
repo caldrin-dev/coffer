@@ -9,7 +9,7 @@ use jiff::civil::Date;
 
 use super::how::{card_now, joined};
 use crate::http::pages::amounts::{day, magnitude};
-use crate::ledger::bills::{BillsOfItem, PaidFromView};
+use crate::ledger::bills::{BillView, BillsOfItem, PaidFromView};
 
 /// A date that came and that nothing closed, of which a payment would show.
 struct Open {
@@ -150,9 +150,18 @@ fn payments(count: usize) -> &'static str {
 impl<'a> Dues<'a> {
     /// A date of before anybody spoke goes by what holds today, as [`BillsOfItem::open`] has it.
     pub(super) fn of(of: &'a BillsOfItem, today: Date) -> Self {
+        Self::of_those(of, today, |_| true)
+    }
+
+    /// Those alone that are `wanted`.
+    pub(super) fn of_those(
+        of: &'a BillsOfItem,
+        today: Date,
+        wanted: impl Fn(&BillView) -> bool,
+    ) -> Self {
         let now = card_now(&of.item.how_paid);
         let (mut open, mut unseen) = (Vec::new(), Vec::new());
-        for bill in &of.open {
+        for bill in of.open.iter().filter(|bill| wanted(bill)) {
             let card = bill.paid_from.as_ref();
             if let Some(PaidFromView::Other(label)) = card
                 && bill.payments.is_empty()
@@ -232,7 +241,7 @@ impl<'a> Dues<'a> {
 
 /// `dates`, soonest first, as a sentence lists them: the last three and how many came before. A
 /// year is said once for the dates it holds for, and not at all when it is `known`.
-pub(super) fn days(dates: &[Date], known: Option<i16>) -> String {
+pub(in crate::http::pages) fn days(dates: &[Date], known: Option<i16>) -> String {
     const MOST: usize = 3;
     let earlier = dates.len().saturating_sub(MOST);
     let shown = dates.get(earlier..).unwrap_or_default();

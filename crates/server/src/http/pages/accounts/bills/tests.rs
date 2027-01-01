@@ -23,16 +23,14 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
         name: "Rent".to_owned(),
         row: html! { li { "Rent" } },
         is_over: false,
-        is_bill: true,
         autopay: Some(true),
         autopay_stays: true,
         late: Late::default(),
         card_changes: Vec::new(),
         hangs: Hangs {
             for_good: true,
-            lines: Vec::new(),
             is_any: true,
-            before_change: None,
+            ..Hangs::default()
         },
     };
     Paid {
@@ -64,7 +62,8 @@ fn a_viewer_sees_the_bills_but_no_form_to_move_them() {
     let list = viewer.list(false).into_string();
     assert!(list.contains("<li>Rent</li>"));
     assert!(list.contains("Nothing here is for you to pay: it is on autopay."));
-    let closing = viewer.before_closing().into_string();
+    let card = AccountKind::CreditCard;
+    let closing = viewer.before_closing(card).into_string();
     assert!(closing.contains("Rent is still paid from it."));
     assert!(!closing.contains("#move-bills") && closing.contains("#bills-it-pays"));
 
@@ -72,7 +71,7 @@ fn a_viewer_sees_the_bills_but_no_form_to_move_them() {
     assert!(writer.has_form());
     assert!(
         writer
-            .before_closing()
+            .before_closing(card)
             .into_string()
             .contains("#move-bills")
     );
@@ -148,7 +147,8 @@ async fn a_viewer_who_may_not_read_the_forecast_gets_neither_card() {
 
 #[test]
 fn whoever_may_not_read_the_bills_is_told_nothing_and_a_failure_is_said() {
-    assert_eq!(Bills::Hidden.before_closing().into_string(), "");
-    let failed = Bills::Failed.before_closing().into_string();
+    let card = AccountKind::CreditCard;
+    assert_eq!(Bills::Hidden.before_closing(card).into_string(), "");
+    let failed = Bills::Failed.before_closing(card).into_string();
     assert!(failed.contains("can't be shown right now"));
 }

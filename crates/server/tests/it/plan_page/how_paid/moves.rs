@@ -177,7 +177,7 @@ async fn a_move_keeps_the_words_of_before_and_those_of_other_cards() {
     assert_ne!(autopay["said_by"]["agent"], Value::Null, "nobody spoke");
     assert_eq!(cards.answers().await, before + 2, "one entry for each");
     let listed = words(&cards.page(&green).await, "bills-it-pays");
-    assert!(listed.contains("Then 1 December 2026 · Blue card"));
+    assert!(listed.contains("Due 1 December 2026 · Blue card"));
     assert!(listed.contains("From 20 November 2026: Green card"));
 }
 

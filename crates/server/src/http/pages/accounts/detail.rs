@@ -133,7 +133,7 @@ async fn draw(
         @if let Some((today, accounts)) = &forms {
             (super::balance::card(&view, &viewer.csrf, *today))
             (super::edit::card(&view, &viewer.csrf))
-            (super::edit::closing_card(&view, &bills.before_closing(), &viewer.csrf))
+            (super::edit::closing_card(&view, &bills.before_closing(view.kind),&viewer.csrf))
             (beneficiaries(accounts))
         }
     };

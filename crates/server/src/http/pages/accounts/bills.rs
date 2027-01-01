@@ -5,9 +5,12 @@
 //!
 //! [`Ledger::move_bills`]: crate::ledger::Ledger::move_bills
 
+mod closing;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
+use coffer_domain::accounts::AccountKind;
 use coffer_domain::ids::AccountId;
 use coffer_domain::plan::strict_date;
 use maud::{Markup, html};
@@ -28,6 +31,7 @@ use crate::ledger::bill_answers::{
     AccountBills, LIST_CHANGED, MoveBills, NO_ACCOUNT, NONE_MOVES, OTHERS_MOVE, PaidHere,
     SAME_ACCOUNT, Stays, TOO_FAR, UNREADABLE_BILL,
 };
+use crate::ledger::bills::PaidFromView;
 
 const NOT_CHOSEN: &str = "Not moved. Choose the account that will pay them.";
 const NO_DAY: &str = "Not moved. Choose the day from which it pays them.";
@@ -148,14 +152,14 @@ impl Bills {
     }
 
     /// What is still to be paid from an open account, for the card that closes it.
-    pub(super) fn before_closing(&self) -> Markup {
+    pub(super) fn before_closing(&self, kind: AccountKind) -> Markup {
         html! {
             @match self {
                 Self::Hidden => {}
                 Self::Failed => {
                     p.status { "Which bills are still paid from it can't be shown right now." }
                 }
-                Self::Read(paid) => { (paid.before_closing()) }
+                Self::Read(paid) => { (paid.before_closing(kind)) }
             }
         }
     }
@@ -191,16 +195,20 @@ fn sentence(mut text: String) -> String {
 }
 
 /// What is left to do for `bills`: nothing, which bills somebody has to pay, which are late, however
-/// they are paid, and of which nobody knows. Of what is no bill any more only a late date is said.
-fn to_do(bills: &[&PaidBill]) -> Option<String> {
-    let late = Late::clause(bills.iter().map(|one| &one.late));
-    let bills: Vec<&PaidBill> = bills.iter().copied().filter(|one| one.is_bill).collect();
+/// they are paid, and of which nobody knows. Of what is there only for a payment that wasn't seen,
+/// only a late date is said.
+fn to_do(all: &[&PaidBill]) -> Option<String> {
+    let late = Late::clause(all.iter().map(|one| &one.late));
+    let bills = all.iter().copied().filter(|one| !one.hangs.is_only_unseen);
+    let bills: Vec<&PaidBill> = bills.collect();
     let of = |autopay| {
         let bills = bills.iter().copied();
         names(bills.filter(|one| one.autopay == autopay))
     };
     let (by_hand, unsaid) = (of(Some(false)), of(None));
-    if !bills.is_empty() && by_hand.is_empty() && unsaid.is_empty() {
+    // "All are on autopay" would take in those that something else pays by now.
+    let are_all_its_own = !bills.is_empty() && bills.len() == all.len();
+    if are_all_its_own && by_hand.is_empty() && unsaid.is_empty() {
         let (all, are) = match bills.len() {
             1 => ("it".to_owned(), "is"),
             2 => ("both".to_owned(), "are"),
@@ -296,11 +304,13 @@ impl Paid {
         let rows = |bills: &[&PaidBill]| html! { ul.items { @for one in bills { (one.row) } } };
         // Autopay takes nothing from a closed account.
         let to_do = to_do(&bills).filter(|_| !closed);
+        let are_only_unseen = !bills.is_empty() && bills.iter().all(|one| one.hangs.is_only_unseen);
         html! {
             @if !self.bills.is_empty() || self.of.has_unreadable {
                 section.card id="bills-it-pays" {
                     h2 {
                         @if closed && self.hanging() > 0 { "Bills still set to this account" }
+                        @else if are_only_unseen { "Payments not seen yet" }
                         @else { "Bills it pays" }
                     }
                     @if let Some(words) = to_do { p { (words) } }
@@ -361,6 +371,38 @@ impl Paid {
                 );
                 format!("{was}, an agent said. This move cancels that.")
             })
+        });
+        words.collect()
+    }
+
+    /// What is said for later of the bills that move and holds after the move too: other cards, as
+    /// far as it doesn't cancel them.
+    fn still_going(&self, view: &AccountView) -> Vec<String> {
+        let moving = self.listed_to_come().into_iter();
+        let moving = moving.filter(|(one, _)| one.stays.is_none());
+        let words = moving.flat_map(|(one, _)| {
+            let of = self.of.read.of(one.item);
+            let waiting = of.map_or(&[][..], |of| &of.item.how_paid.paid_from.waiting);
+            let mut before = None;
+            let kept = waiting.iter().filter_map(move |word| {
+                let (on, card) = (word.from?, word.value.as_ref());
+                if one.goes.iter().any(|(goes, _)| *goes == on) {
+                    return None;
+                }
+                let is_moved =
+                    matches!(card, Some(PaidFromView::Account(paid)) if paid.id == view.id);
+                let says = (!is_moved).then_some(card);
+                let is_change = says != before;
+                before = says;
+                let (name, on) = (&one.name, day(on));
+                says.filter(|_| is_change).map(|card| match card {
+                    Some(card) => {
+                        format!("{name} still goes to {} on {on}.", card_in_sentence(card))
+                    }
+                    None => format!("From {on} it still isn't known what pays {name}."),
+                })
+            });
+            kept.collect::<Vec<_>>()
         });
         words.collect()
     }
@@ -443,8 +485,8 @@ impl Paid {
                     (refusal("move-from", no_day))
                     span.fine id="move-from-hint" {
                         "Any day from " (day(self.of.days.0)) " to " (day(self.of.days.1))
-                        ". Bills before that day stay on " (view.name) ". If it no longer works, "
-                        "choose an earlier day."
+                        ". Bills before that day stay on " (view.name) "."
+                        @if !view.closed { " If it no longer works, choose an earlier day." }
                     }
                 }
                 @if !moving.is_empty() {
@@ -453,6 +495,7 @@ impl Paid {
                         (moves) ": " strong { (joined(&moving)) "." }
                     }
                 }
+                @for line in self.still_going(view) { p { (line) } }
                 @if !staying.is_empty() {
                     p { "From " (day(self.of.day)) " on, this stays as it is:" }
                     ul { @for line in &staying { li { (line) } } }
@@ -465,29 +508,6 @@ impl Paid {
                     }
                 }
                 button.btn.btn-primary type="submit" { "Move " (these) }
-            }
-        }
-    }
-
-    fn before_closing(&self) -> Markup {
-        let bills = self.to_come();
-        let staying = names(bills.iter().copied().filter(|one| one.hangs.for_good));
-        let has_link = staying.is_empty() && self.hanging() > 0 && self.has_form();
-        html! {
-            @if !staying.is_empty() {
-                p.status {
-                    strong { (listed(&staying)) " " (are(staying.len())) " still paid from it." }
-                    " "
-                    @if self.has_form() {
-                        a href="#move-bills" { "Move " (them(staying.len())) " first" }
-                    } @else {
-                        a href="#bills-it-pays" { "See the bills it pays" }
-                    }
-                }
-            }
-            @for line in bills.iter().flat_map(|one| &one.hangs.lines) { p.status { (line) } }
-            @if has_link {
-                p.status { a href="#move-bills" { "Move its bills to another account" } }
             }
         }
     }

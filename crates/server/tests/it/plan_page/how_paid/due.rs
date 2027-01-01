@@ -400,6 +400,8 @@ async fn a_bill_that_is_over_says_how_it_ended() {
     let gym = plan.adds("Gym", &[("end_on", "2026-11-10")]).await;
     answers(&plan, &ids[0], "2026-11-03", "skipped").await;
     pays(&plan, &ids[1], ("2026-11-03", "2026-11-04"), 123_456).await;
+    // Of one that somebody pays by hand a row says that its month is paid, while it goes on.
+    plan.agent_says(&ids[1], json!({"autopay": false})).await;
     answers(&plan, &ids[2], "2026-11-03", "paid_another_way").await;
     answers(&plan, &gym, "2026-11-01", "skipped").await;
 
@@ -414,6 +416,7 @@ async fn a_bill_that_is_over_says_how_it_ended() {
     ] {
         assert!(over.contains(row), "{row}\n{over}");
     }
+    assert!(!over.contains("is paid"), "said already: {over}");
     assert!(!over.contains("Shed"), "it is open");
     let shed = "Shed 1,234.56 USD 3 November 2026: no payment seen yet Must pay";
     assert!(words(&body, "not-said").contains(shed));

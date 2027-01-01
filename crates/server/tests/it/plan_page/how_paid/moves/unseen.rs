@@ -28,8 +28,9 @@ async fn a_bill_moved_from_today_keeps_its_open_date_on_the_old_card() {
     assert!(closing.contains(unseen), "{closing}");
     assert!(!closing.contains("still paid from it") && !closing.contains("Move"));
     let listed = words(&page, "bills-it-pays");
-    assert!(listed.contains("10 November 2026: no payment seen yet"));
-    assert!(listed.contains("Green card"), "what pays it now: {listed}");
+    assert!(listed.starts_with("Payments not seen yet"), "{listed}");
+    let row = "10 November 2026: no payment seen yet Now paid from Green card";
+    assert!(listed.contains(row), "what pays it now: {listed}");
     assert_eq!(section(&page, "move-bills"), "", "nothing is left to move");
     let uri = format!("/api/v1/bills?paid_from={}", cards.blue);
     let world = &cards.plan.world;
@@ -65,6 +66,50 @@ async fn a_date_of_before_the_change_stays_once_its_day_passed_until_it_is_paid(
     assert!(cards.closing().await.contains(in_part));
     cards.skips(&internet, SOON).await;
     assert_eq!(section(&cards.blue_page().await, "bills-it-pays"), "");
+}
+
+/// What came due since was the new card's to pay, so the old one's page says nothing of it.
+#[tokio::test]
+async fn the_old_card_keeps_only_the_dates_it_had_to_pay() {
+    let mut cards = Cards::new().await;
+    let rent = cards.bill("Rent", &[], false).await;
+    let fields = [("anchor_on", "2026-11-10")];
+    let internet = cards.bill("Internet", &fields, true).await;
+    let power = cards.bill("Power", &fields, true).await;
+    pays(&cards.plan, &power, ("2026-11-10", "2026-11-11"), 100_000).await;
+    let green = cards.green.clone();
+    for id in [&rent, &internet, &power] {
+        let leaves = [("paid_from", green.as_str()), ("from", TODAY)];
+        cards.plan.saves(id, &leaves).await;
+    }
+    // A page opened each day keeps the session from ending unused.
+    for day in 16..=30 {
+        sets_day(&cards.plan, &format!("2026-11-{day}"));
+        cards.blue_page().await;
+    }
+    sets_day(&cards.plan, "2026-12-02");
+
+    let page = cards.blue_page().await;
+
+    let listed = words(&page, "bills-it-pays");
+    let late = "Payments not seen yet No payment was seen yet for Rent (1 November) and Internet (10 \
+                November), and not all was paid yet of Power (10 November).";
+    assert!(listed.starts_with(late), "{listed}");
+    let row = "1 November 2026: no payment seen yet Now paid from Green card";
+    assert!(listed.contains(row), "{listed}");
+    assert!(!listed.contains("December"), "Green card's: {listed}");
+    let closing = words(&page, "closing");
+    let all = "No payment seen yet for these, which were to be paid from it: Rent (1 November) and \
+               Internet (10 November). Power (10 November) is not all paid. Check them before you \
+               close the card.";
+    assert!(closing.contains(all), "{closing}");
+
+    cards
+        .bill("Water", &[("anchor_on", "2026-12-20")], true)
+        .await;
+    let listed = words(&cards.blue_page().await, "bills-it-pays");
+    assert!(listed.starts_with("Bills it pays No payment was seen yet"));
+    assert!(listed.contains("Now paid from Green card"), "{listed}");
 }
 
 /// It is another card's by now: a move of the others leaves it alone, from whichever day.
