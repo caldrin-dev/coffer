@@ -9,21 +9,20 @@ use axum::response::{IntoResponse, Redirect, Response};
 use coffer_domain::bills::BillFact;
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::strict_date;
-use jiff::civil::Date;
 use maud::{Markup, html};
 use serde::Deserialize;
 
 use super::change::Refusal;
 use super::edit::{CameBack, item_id, item_page, may_write};
 use super::how::{Later, later};
-use super::how_paid::{Billed, digest, input_of, said};
+use super::how_paid::{Billed, digest};
 use super::{PAGE, refused};
 use crate::http::AppState;
 use crate::http::pages::amounts::day;
 use crate::http::pages::layout::csrf_field;
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::ledger::LedgerError;
-use crate::ledger::bill_answers::{HowPaidInput, IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN};
+use crate::ledger::bill_answers::{IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN, NO_CHANGE_WAITS};
 use crate::ledger::bills::HowPaid;
 
 const AUTOPAY: &str = "autopay";
@@ -79,43 +78,6 @@ pub(super) fn button(
     })
 }
 
-/// No word of that fact waits for that day.
-struct NoneWaits;
-
-/// The value of the word just before that of `on`, `None` being that it isn't known.
-fn before<W, V>(
-    (now, waiting): (Option<&W>, &[W]),
-    on: Date,
-    from: impl Fn(&W) -> Option<Date>,
-    value: impl Fn(&W) -> Option<V>,
-) -> Result<Option<V>, NoneWaits> {
-    let at = waiting.iter().position(|word| from(word) == Some(on));
-    let before = at.ok_or(NoneWaits)?.checked_sub(1);
-    let before = before.and_then(|at| waiting.get(at));
-    Ok(before.or(now).and_then(value))
-}
-
-/// What to say so that the change of `fact` on the day `on` doesn't come.
-fn asked_of(how: &HowPaid, fact: &str, on: Date) -> Result<HowPaidInput, NoneWaits> {
-    let mut asked = HowPaidInput {
-        from: Some(on),
-        ..HowPaidInput::default()
-    };
-    match fact {
-        AUTOPAY => {
-            let words = (how.autopay.now.as_ref(), &how.autopay.waiting[..]);
-            asked.autopay = said(before(words, on, |word| word.from, |word| word.value)?);
-        }
-        PAID_FROM => {
-            let words = (how.paid_from.now.as_ref(), &how.paid_from.waiting[..]);
-            let card = before(words, on, |word| word.from, |word| word.value.clone())?;
-            asked.paid_from = said(card.as_ref().map(input_of));
-        }
-        _ => return Err(NoneWaits),
-    }
-    Ok(asked)
-}
-
 /// What the person is told of a change that the ledger keeps, when they can still do something.
 fn to_put_right(err: &LedgerError) -> Option<&'static str> {
     Some(match err {
@@ -134,6 +96,7 @@ fn to_put_right(err: &LedgerError) -> Option<&'static str> {
     })
 }
 
+/// Cancels one, by [`Ledger::cancel_bill_change`](crate::ledger::Ledger::cancel_bill_change).
 pub(super) async fn cancel(
     State(state): State<AppState>,
     session: PageSession,
@@ -145,13 +108,17 @@ pub(super) async fn cancel(
     let actor = session.verify(&state, &form.csrf)?;
     let id = item_id(&id)?;
     let billed = Billed::as_shown(&state, &actor, id, &form.shown).await?;
-    let on = strict_date::parse(&form.from);
-    let asked = on.ok_or(NoneWaits);
-    let asked = asked.and_then(|on| asked_of(&billed.how, &form.fact, on));
-    let asked = asked.map_err(|NoneWaits| PageError::invalid("not a change that waits"))?;
-    match billed.say(&state, &actor, asked).await {
-        Ok(_) => Ok(Redirect::to(&format!("{PAGE}/{id}#how-paid")).into_response()),
+    let forged = || PageError::invalid("not a change that waits");
+    let fact = match form.fact.as_str() {
+        AUTOPAY => BillFact::Autopay,
+        PAID_FROM => BillFact::PaidFrom,
+        _ => return Err(forged().into()),
+    };
+    let on = strict_date::parse(&form.from).ok_or_else(forged)?;
+    match billed.cancel(&state, &actor, (fact, on)).await {
+        Ok(()) => Ok(Redirect::to(&format!("{PAGE}/{id}#how-paid")).into_response()),
         Err(LedgerError::ChangedSince(_)) => Err(Refusal::ChangedMeanwhile(id)),
+        Err(LedgerError::Invalid(NO_CHANGE_WAITS)) => Err(forged().into()),
         Err(err) => {
             let why = to_put_right(&err).ok_or_else(|| refused(err))?;
             let page = item_page(&state, &session, id, Some(CameBack::Cancel(why))).await?;

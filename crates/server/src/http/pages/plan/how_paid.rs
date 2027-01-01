@@ -16,6 +16,7 @@ use maud::{Markup, html};
 use serde::Deserialize;
 
 use super::change::Refusal;
+use super::dues::days;
 use super::edit::{CameBack, item_id, item_page, may_write};
 use super::how::{autopay_changes, autopay_now, card_changes, card_in_sentence, card_now, is_bill};
 use super::{PAGE, refused};
@@ -25,12 +26,15 @@ use crate::http::pages::layout::{csrf_field, described_by, refusal};
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::ledger::accounts::AccountView;
 use crate::ledger::bill_answers::{
-    BillAnswersInput, HowPaidInput, IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN, PaidFromInput, TOO_FAR,
+    BillAnswersInput, CancelChange, HowPaidInput, IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN,
+    PaidFromInput, TOO_FAR,
 };
+use crate::ledger::bill_names::BillSaidBy;
 use crate::ledger::bills::{HowPaid, PaidFromView};
 use crate::ledger::plan_items::PlannedItemView;
 use crate::ledger::transactions::Patch;
 use crate::ledger::{LedgerError, digest_of};
+use coffer_domain::bills::BillFact;
 
 const YES: &str = "yes";
 const NO: &str = "no";
@@ -364,6 +368,78 @@ impl Billed {
         let now = state.ledger.answer_bills(actor, self.item.id, &asked).await;
         Ok(now?.plan_item.revision != self.revision)
     }
+
+    /// Cancels the change of `fact` that waits for the day `on`.
+    pub(super) async fn cancel(
+        &self,
+        state: &AppState,
+        actor: &Actor,
+        (fact, on): (BillFact, Date),
+    ) -> Result<(), LedgerError> {
+        let asked = CancelChange {
+            fact,
+            on,
+            revision: self.revision.clone(),
+        };
+        let ledger = &state.ledger;
+        ledger.cancel_bill_change(actor, self.item.id, &asked).await
+    }
+}
+
+/// The later words of members that change nothing by themselves, so that the page shows them only
+/// in its fold: each value once, with its days. They hold again after another answer from an
+/// earlier day.
+fn hidden<'a, W, V: PartialEq>(
+    waiting: &'a [W],
+    changes: &[&W],
+    (from, value): (impl Fn(&W) -> Option<Date>, impl Fn(&'a W) -> V),
+    by: impl Fn(&W) -> &BillSaidBy,
+) -> Vec<(V, Vec<Date>)> {
+    let mut all: Vec<(V, Vec<Date>)> = Vec::new();
+    for word in waiting {
+        let is_shown = changes.iter().any(|shown| std::ptr::eq(*shown, word));
+        let Some(on) = from(word).filter(|_| !is_shown && by(word).agent.is_none()) else {
+            continue;
+        };
+        let value = value(word);
+        match all.iter_mut().find(|(one, _)| *one == value) {
+            Some((_, days)) => days.push(on),
+            None => all.push((value, vec![on])),
+        }
+    }
+    all
+}
+
+/// What members said for later that the page doesn't show and that another answer leaves there.
+fn staying(how: &HowPaid) -> Markup {
+    let autopay = hidden(
+        &how.autopay.waiting,
+        &autopay_changes(how),
+        (|word| word.from, |word| word.value),
+        |word| &word.said_by,
+    );
+    let autopay = autopay.iter().map(|(value, on)| {
+        let on = days(on, None);
+        match value {
+            Some(true) => format!("It was also said to be on autopay from {on}."),
+            Some(false) => format!("It was also said that somebody has to pay it from {on}."),
+            None => format!("Whether it is on autopay was also said to be not known from {on}."),
+        }
+    });
+    let card = hidden(
+        &how.paid_from.waiting,
+        &card_changes(how),
+        (|word| word.from, |word| word.value.as_ref()),
+        |word| &word.said_by,
+    );
+    let card = card.iter().map(|(value, on)| {
+        let on = days(on, None);
+        value.map_or_else(
+            || format!("What pays it was also said to be not known from {on}."),
+            |card| format!("{} was also said from {on}.", card_in_sentence(card)),
+        )
+    });
+    html! { @for said in autopay.chain(card) { p.notice { (said) " That stays." } } }
 }
 
 /// Saves how a bill is paid, through the service the API uses.
@@ -472,6 +548,7 @@ pub(super) fn form_card(
     Ok(html! {
         section.card id="correct" {
             h2 { @if is_said { "Change how it is paid" } @else { "Say how it is paid" } }
+            @if is_said { p.fine { "Only what you change is saved." } }
             @if let Some(why) = why(None) { p.notice role="alert" { (why) } }
             form method="post" action={ (PAGE) "/" (item.id) "/how-paid#correct" } {
                 (csrf_field(csrf))
@@ -532,6 +609,7 @@ pub(super) fn form_card(
                     }
                 }
                 (taken_away(how))
+                (staying(how))
                 button.btn.btn-primary type="submit" { "Save how it is paid" }
             }
         }

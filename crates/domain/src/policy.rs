@@ -367,6 +367,9 @@ pub enum Action {
     /// a card does, signed in or from the app: an agent says it bill by bill, so it never takes away
     /// what a member said.
     MoveBills,
+    /// Cancel a change that waits of how a bill is paid, whoever said it. A person does: an agent
+    /// says what holds from that day, and is refused where a member spoke.
+    CancelBillChange,
 }
 
 /// Why an action was denied.
@@ -463,11 +466,15 @@ fn decide(actor: &Actor, action: Action, area: Option<WriteArea>) -> Result<(), 
             Requirement::Scope(Scope::Write)
         }
         Action::RemoveConnection { .. } => Requirement::Scope(Scope::Admin),
-        Action::ImportStatements | Action::AnswerAgent | Action::MoveBills if actor.is_person() => {
-            Requirement::Scope(Scope::Write)
-        }
-        Action::ImportStatements | Action::AnswerAgent | Action::MoveBills => {
-            Requirement::Never(DenyReason::SessionRequired)
+        Action::ImportStatements
+        | Action::AnswerAgent
+        | Action::MoveBills
+        | Action::CancelBillChange => {
+            if actor.is_person() {
+                Requirement::Scope(Scope::Write)
+            } else {
+                Requirement::Never(DenyReason::SessionRequired)
+            }
         }
         Action::ForgetConnection { owner } if owner == actor.member => {
             Requirement::SessionWithScope(Scope::Write)

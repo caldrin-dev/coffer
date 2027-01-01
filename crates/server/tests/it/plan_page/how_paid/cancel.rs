@@ -2,10 +2,14 @@
 //! it goes on. Today is 15 November 2026.
 
 use axum::http::StatusCode;
+use coffer_domain::bills::BillFact;
+use coffer_server::ledger::LedgerError;
+use coffer_server::ledger::bill_answers::CancelChange;
 use coffer_server::testkit::browser::Reply;
+use secrecy::ExposeSecret as _;
 use serde_json::{Value, json};
 
-use super::super::post;
+use super::super::{audited, post};
 use super::{NEXT_MONTH, PAGE, Plan, section, value_of, words};
 
 const LATER: &str = "2026-12-10";
@@ -112,6 +116,136 @@ async fn one_of_two_waiting_words_is_cancelled_and_the_other_stays() {
         "Red card from 2026-12-10 by a member",
     ];
     assert_eq!(waiting(&plan, &rent).await, left);
+}
+
+/// The later one leaves Green card said twice: cancelling the sooner takes back both, in one entry.
+#[tokio::test]
+async fn a_cancelled_change_doesnt_come_back_when_the_one_before_it_is_cancelled() {
+    let mut plan = Plan::new().await;
+    let rent = plan.adds("Rent", &[]).await;
+    for (label, from) in [
+        ("Blue card", "2026-11-01"),
+        ("Green card", NEXT_MONTH),
+        ("Red card", LATER),
+    ] {
+        let said = [("paid_from", "other"), ("other", label), ("from", from)];
+        plan.saves(&rent, &said).await;
+    }
+    for nth in [1, 0] {
+        let opened = plan.open(&rent).await;
+        let before = audited(&plan.world).await.len();
+
+        let reply = cancels(&mut plan, &rent, &opened, nth).await;
+
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        assert_eq!(audited(&plan.world).await.len(), before + 1);
+    }
+
+    let left = [
+        "Blue card from 2026-12-01 by a member",
+        "Blue card from 2026-12-10 by a member",
+    ];
+    assert_eq!(waiting(&plan, &rent).await, left);
+    let page = plan.open(&rent).await.body;
+    assert!(!words(&page, "how-paid").contains("Cancel this change"));
+    let stays =
+        "Blue card (not in coffer) was also said from 1 December and 10 December 2026. That stays.";
+    assert!(words(&page, "correct").contains(stays));
+}
+
+/// The page shows one change, from the sooner day: nothing says that the later word was there.
+#[tokio::test]
+async fn a_change_said_again_for_a_sooner_day_is_cancelled_whole() {
+    let mut plan = Plan::new().await;
+    let rent = plan.adds("Rent", &[]).await;
+    for (label, from) in [
+        ("Blue card", "2026-11-01"),
+        ("Green card", LATER),
+        ("Green card", NEXT_MONTH),
+    ] {
+        let said = [("paid_from", "other"), ("other", label), ("from", from)];
+        plan.saves(&rent, &said).await;
+    }
+    let opened = plan.open(&rent).await;
+    assert_eq!(opened.body.matches("Cancel this change").count(), 1);
+
+    let reply = cancels(&mut plan, &rent, &opened, 0).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let page = plan.open(&rent).await.body;
+    let (answer, _) = section(&page, "how-paid")
+        .split_once("<details")
+        .map(|(answer, who)| (answer.to_owned(), who.to_owned()))
+        .unwrap();
+    assert!(!answer.contains("Green card"), "{answer}");
+}
+
+/// What the page hides of members' words still holds after a new answer, so the form says it.
+#[tokio::test]
+async fn a_word_that_stays_behind_a_new_answer_is_said_before_it_is_saved() {
+    let mut plan = Plan::new().await;
+    let rent = plan.adds("Rent", &[]).await;
+    let blue = [
+        ("autopay", "yes"),
+        ("paid_from", "other"),
+        ("other", "Blue card"),
+    ];
+    plan.saves(&rent, &blue).await;
+    let form = words(&plan.open(&rent).await.body, "correct");
+    assert!(form.contains("Only what you change is saved."));
+    assert!(!form.contains("That stays."));
+    let change = [
+        ("autopay", "no"),
+        ("other", "Green card"),
+        ("from", NEXT_MONTH),
+    ];
+    plan.saves(&rent, &change).await;
+    for _ in 0..2 {
+        let opened = plan.open(&rent).await;
+        let reply = cancels(&mut plan, &rent, &opened, 0).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    }
+
+    let form = words(&plan.open(&rent).await.body, "correct");
+
+    for said in [
+        "Blue card (not in coffer) was also said from 1 December 2026. That stays.",
+        "It was also said to be on autopay from 1 December 2026. That stays.",
+    ] {
+        assert!(form.contains(said), "{form}");
+    }
+    let red = [("other", "Red card"), ("from", "2026-11-15")];
+    plan.saves(&rent, &red).await;
+    let stayed = ["Blue card from 2026-12-01 by a member"];
+    assert_eq!(waiting(&plan, &rent).await, stayed);
+    let page = plan.open(&rent).await.body;
+    assert!(words(&page, "how-paid").contains("From 1 December 2026: Blue card"));
+    assert!(!words(&page, "correct").contains("Blue card (not in coffer) was also said"));
+}
+
+/// An agent may say how a bill is paid, but what it says never takes away a member's word.
+#[tokio::test]
+async fn an_agents_token_cancels_nothing() {
+    let mut plan = Plan::new().await;
+    let rent = plan.adds("Rent", &[]).await;
+    plan.agent_says(&rent, other("Green card", NEXT_MONTH))
+        .await;
+    let before = plan.how(&rent).await;
+    let revision = plan.bills_of(&rent).await["revision"].clone();
+    let asked = CancelChange {
+        fact: BillFact::PaidFrom,
+        on: NEXT_MONTH.parse().unwrap(),
+        revision: revision.as_str().unwrap().to_owned(),
+    };
+    let world = &plan.world;
+    let token = world.admin.expose_secret();
+    let agent = world.server.agent_tokens.resolve(token).await.unwrap();
+    let id = rent.parse().unwrap();
+
+    let refused = world.server.ledger.cancel_bill_change(&agent, id, &asked);
+
+    assert!(matches!(refused.await, Err(LedgerError::Denied(_))));
+    assert_eq!(plan.how(&rent).await, before);
 }
 
 /// A member's word takes away what agents said for later, so the button says it first.

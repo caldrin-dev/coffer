@@ -33,7 +33,8 @@ fn expected(actor: &Actor, action: Action) -> Result<(), DenyReason> {
         | Action::ManageConnections
         | Action::ImportStatements
         | Action::AnswerAgent
-        | Action::MoveBills => Ok(()),
+        | Action::MoveBills
+        | Action::CancelBillChange => Ok(()),
         Action::RemoveConnection { owner } if owner == actor.member => Ok(()),
         Action::RemoveConnection { .. } | Action::ManageHousehold => needs_admin,
         // Never the app's, whatever its member's role: these stay on coffer's own pages.

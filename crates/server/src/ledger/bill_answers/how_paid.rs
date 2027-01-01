@@ -169,7 +169,23 @@ pub(super) async fn write(
     if said.is_empty() {
         return Ok(Vec::new());
     }
-    let from = day_of(asked.from, item, this_month)?;
+    let from = day_to_say(&said, asked.from, (item, ways), this_month)?;
+    say(tx, said, from, (item.id, ways), speaker, now).await
+}
+
+/// The day that `said` holds from when it is sent with `from`, `None` for a one-off, once it is seen
+/// that it can be said of `item` then.
+///
+/// # Errors
+///
+/// [`LedgerError::Invalid`] for a day, an item or an account it can't be said of.
+pub(super) fn day_to_say(
+    said: &[BillWay],
+    from: Option<Date>,
+    (item, ways): (&PlannedItemRecord, &Ways),
+    this_month: CalendarMonth,
+) -> Result<Option<Date>, LedgerError> {
+    let from = day_of(from, item, this_month)?;
     let mut accounts = said.iter().filter_map(BillWay::account);
     if accounts.any(|account| !ways.is_open(account)) {
         return Err(LedgerError::Invalid(NO_ACCOUNT));
@@ -182,7 +198,7 @@ pub(super) async fn write(
     if texts.any(|text| ways.is_name_of_open(text)) {
         return Err(LedgerError::Invalid(IS_AN_ACCOUNT));
     }
-    say(tx, said, from, (item.id, ways), speaker, now).await
+    Ok(from)
 }
 
 /// Writes what is `said` of `item` from a day on, `None` for a one-off, once everything of it was
