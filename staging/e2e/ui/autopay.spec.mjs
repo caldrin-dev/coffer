@@ -243,9 +243,7 @@ test.describe('a move refused', () => {
     });
     await send.click();
 
-    await expect(card).toContainText(
-      'Not moved. Choose a day from the first of last month to the last of next month.',
-    );
+    await expect(card).toContainText('Not moved. That day is too early or too late.');
     await expect(from).toHaveValue(tooFar);
     await expect(from).toHaveAttribute('aria-invalid', 'true');
     expect(await paidFrom(api)).toEqual(before);
