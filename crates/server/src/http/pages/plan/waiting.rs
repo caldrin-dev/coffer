@@ -173,8 +173,8 @@ pub(super) fn reminder(item: &PlannedItemView, this_month: CalendarMonth) -> Mar
     html! {
         @if let Some(first) = later_months(item, this_month).first() {
             p {
-                "Later change planned from " (month(*first)) ": see the "
-                a href="#planned-later" { "top of this page" } "."
+                "Later change planned from " (month(*first)) ": see "
+                a href="#planned-later" { "Planned for later" } " above."
             }
         }
     }

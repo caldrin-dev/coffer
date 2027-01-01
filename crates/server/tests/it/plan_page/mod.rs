@@ -8,6 +8,7 @@
 )]
 
 mod forms;
+mod how_paid;
 mod notes;
 mod refusals;
 mod tiers;

@@ -1,0 +1,106 @@
+//! The bills of each planned item in short, for the pages: how they are paid, the one that comes
+//! next and the last that was due. All of it is what [`Ledger::list_bills`] serves, read once for
+//! every item, paused ones and those without a bill in these months included.
+
+use std::collections::BTreeMap;
+
+use coffer_domain::bills::BillState;
+use coffer_domain::identity::Actor;
+use coffer_domain::ids::PlannedItemId;
+use coffer_domain::plan::CalendarMonth;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+
+use super::ways::Ways;
+use super::{BillView, BilledItemView, Shown};
+use crate::bills::stored::StoredBills;
+use crate::ledger::bill_names::month_of;
+use crate::ledger::{Ledger, LedgerError};
+
+/// One item's bills in short.
+pub(crate) struct BillsOfItem {
+    pub(crate) item: BilledItemView,
+    /// The first after today that nothing closed yet. Bills are known to the end of next month.
+    pub(crate) next: Option<BillView>,
+    /// The last that was due today or earlier.
+    pub(crate) latest: Option<BillView>,
+    /// Whether it has bills this month and all of them are paid.
+    pub(crate) is_month_paid: bool,
+}
+
+/// The bills of every item with some, on a day of the household.
+pub(crate) struct BillsByItem {
+    pub(crate) today: Date,
+    pub(crate) zone: TimeZone,
+    items: BTreeMap<PlannedItemId, BillsOfItem>,
+}
+
+impl BillsByItem {
+    /// Of one item, on `today` in UTC.
+    #[cfg(test)]
+    pub(crate) fn of_one(today: Date, of: BillsOfItem) -> Self {
+        Self {
+            today,
+            zone: TimeZone::UTC,
+            items: BTreeMap::from([(of.item.item, of)]),
+        }
+    }
+
+    pub(crate) fn of(&self, item: PlannedItemId) -> Option<&BillsOfItem> {
+        self.items.get(&item)
+    }
+}
+
+fn in_short(
+    shown: &Shown<'_>,
+    item: PlannedItemId,
+    (today, month): (Date, CalendarMonth),
+) -> Result<BillsOfItem, LedgerError> {
+    let bills = shown.stored.bills.of(item);
+    let (past, later): (Vec<_>, Vec<_>) = bills.partition(|bill| bill.id.on <= today);
+    let days = month.first_day()..month.next().first_day();
+    let all = past.iter().chain(&later);
+    let mut of_month = all.filter(|bill| days.contains(&bill.id.on)).peekable();
+    let has_any = of_month.peek().is_some();
+    let is_month_paid = has_any && of_month.all(|bill| bill.state == BillState::Paid);
+    let mut to_come = later.iter().filter(|bill| bill.state == BillState::ToCome);
+    let view = |bill| shown.ways.say(shown.bill(bill));
+    Ok(BillsOfItem {
+        item: shown.item(item)?,
+        next: to_come.next().map(|bill| view(bill)),
+        latest: past.last().map(|bill| view(bill)),
+        is_month_paid,
+    })
+}
+
+impl Ledger {
+    /// The bills of `only` one item, or of each there is. An item that can't be read is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::Denied`] without the forecast's access, as [`Self::list_bills`]; storage
+    /// failures.
+    pub(crate) async fn bills_by_item(
+        &self,
+        actor: &Actor,
+        only: Option<PlannedItemId>,
+    ) -> Result<BillsByItem, LedgerError> {
+        self.authorize_forecast(actor).await?;
+        let mut tx = self.store.begin_read().await?;
+        let zone = self.time.applying(tx.household_zone().await?.as_ref());
+        let today = self.time.today_in(&zone);
+        let month = month_of(today)?;
+        let ways = Ways::read(&mut tx).await?;
+        let stored = StoredBills::read(&mut tx, today, month).await?;
+        drop(tx);
+        let shown = Shown::new(&stored, &ways);
+        let items = shown.items.keys().copied();
+        let items = items.filter(|item| only.is_none_or(|only| only == *item));
+        let items = items.map(|item| Ok((item, in_short(&shown, item, (today, month))?)));
+        Ok(BillsByItem {
+            today,
+            items: items.collect::<Result<_, LedgerError>>()?,
+            zone,
+        })
+    }
+}

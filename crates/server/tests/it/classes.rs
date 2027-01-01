@@ -140,6 +140,7 @@ const PAGES: &[(&str, &str)] = &[
          POST /plan/{id}
          POST /plan/{id}/active
          POST /plan/{id}/delete
+         POST /plan/{id}/how-paid
          POST /plan/{id}/planned-later/drop
          POST /rules
          POST /rules/{id}

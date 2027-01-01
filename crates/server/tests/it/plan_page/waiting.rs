@@ -133,9 +133,16 @@ async fn the_list_and_the_form_say_what_waits_and_from_when() {
     assert!(form.contains(&format!("Planned for later {MOVED}")));
     assert!(form.contains("If you change the same thing below, your change replaces this."));
     assert!(
-        form.contains("Later change planned from December 2026: see the top of this page"),
+        form.contains("Later change planned from December 2026: see Planned for later above."),
         "said before the button that saves"
     );
+    let cards = [
+        "How it is paid",
+        "Planned for later",
+        "Change it in the plan",
+    ];
+    let cards = cards.map(|heading| form.find(heading).expect(heading));
+    assert!(cards.is_sorted(), "how it is paid comes first");
 }
 
 #[tokio::test]

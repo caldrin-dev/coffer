@@ -41,6 +41,7 @@ use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
 use how_paid::WayWritten;
 pub use how_paid::{HowPaidInput, PaidFromInput};
+pub(crate) use how_paid::{IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN, TOO_FAR};
 use of_item::OfItem;
 use outcome::closes_none_for_less;
 use writer::Writer;

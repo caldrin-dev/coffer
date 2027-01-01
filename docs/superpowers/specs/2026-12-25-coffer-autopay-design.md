@@ -292,10 +292,13 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
 
 ### 7.5 Pages
 
-- **A bill's page in the plan** gets a form of its own, "How it is paid": autopay (yes, no, not known); paid from (the open accounts, "a card that isn't in coffer" with its text, not known); from which day, but for a one-off. It sends only the facts that were changed. Beside it
+- **A bill's page in the plan** gets a form of its own, "How it is paid": autopay (yes, no, not known); paid from (the open accounts, "a card that isn't in coffer" with its text, not known); from which day, but for a one-off. It sends only the facts that were changed; with the day alone
+  changed, both as they stand, where something else holds then, so that a change that waits can be cancelled. Beside it
   "The last 3 were paid from Blue card", what waits, and who said what. When saving takes away what an agent said for later, it says so first.
 - **The field "Account it is expected on"** (`account_field`, `pages/plan/form.rs`) is shown for a bill only if it has a hint, with the words "Only who can see this account sees this bill".
-- **The plan's list** marks each bill "autopay, Blue card", "you pay it, Current account" or nothing.
+- **The plan's list** puts what is left to do first: "You pay these", "Nobody said how these are paid", then "On autopay", folded, with how many, their sum a month
+  when all are monthly, and their names, and last "Budgets and income". The word that holds today decides the group. A change that waits for a bill on autopay is said outside the fold.
+  A row has the name, the amount, what pays it, the next date and the bucket. An item's page has the rest, and holds Pause and Delete.
 - **An account's page** lists the bills it pays, by the filter of §7.1. One button, for members only, moves them all to another account from a day, in one transaction: each says the new account from that day, or from the day
   the old one was to begin if that is later. The page that closes an account shows the list before.
 

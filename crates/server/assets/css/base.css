@@ -36,6 +36,20 @@ code { font: 500 .9em/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .item-main { flex: 1 1 14rem; min-width: 0; }
 .item-title { font-weight: 700; }
 .item-meta { display: block; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.item-head .item-title { min-width: 0; }
+.item-head .item-title a { color: var(--text); text-decoration-color: var(--muted); }
+.item-amount { flex: none; font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.item-head ~ .status { margin: .25rem 0 0; }
+.fold > summary { cursor: pointer; }
+.fold > summary h2 { display: inline; }
+.fold > summary .item-meta { margin-top: .375rem; font-size: 1rem; }
+.fold[open] > summary { margin-bottom: .5rem; }
+.fold[open] > .items { margin-bottom: 0; }
+.fold ~ .fold-later { margin: .75rem 0 0; font-weight: 700; }
+.fold[open] ~ .fold-later { display: none; }
+h2.answer-label { font: inherit; letter-spacing: normal; }
+.answer-words { font: var(--weight-head) 1.625rem/1.2 var(--font-head); margin: 0 0 .5rem; }
 .item > .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 .item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .item-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; }

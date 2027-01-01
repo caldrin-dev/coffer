@@ -1,10 +1,11 @@
 //! Every form of the plan page, read back through the API.
 
 use axum::http::{Method, StatusCode, header};
+use coffer_server::testkit::browser::Browser;
 use serde_json::{Value, json};
 
 use super::{PAGE, admin, audited, item, items, member, monthly_bill, post, with_all};
-use crate::forecast::{outflow, world};
+use crate::forecast::{World, outflow, world};
 use crate::pages::forecast::text_of;
 
 #[tokio::test]
@@ -126,17 +127,38 @@ async fn each_kind_of_item_and_schedule_is_entered_from_the_page() {
     assert_eq!(salary_item["spending"], Value::Null);
     assert_eq!(salary_item["amount"]["minor_units"], 500_000);
 
-    let shown = text_of(&admin.get(PAGE).await.body);
-    for words in [
-        "Rent Bill · 1,234.56 USD out · Rent · on Checking Every month from 1 November 2026 Landlord",
-        "Groceries Budget · 1,234.56 USD out · Rent Every 2 weeks from 1 November 2026, until 30 June 2027",
-        "Boiler One-off · 1,234.56 USD out · Rent On 3 December 2026",
-        "Holiday Goal · 1,234.56 USD out · Rent Set aside from 1 November 2026, due 1 June 2027",
-        "Salary Income · 5,000.00 USD in · Salary Every month from 1 November 2026",
-    ] {
-        assert!(shown.contains(words), "{words}");
-    }
+    each_page_says_its_item_in_words(&world, &mut admin).await;
     assert_eq!(audited(&world).await, ["planned_item.create"; 5]);
+}
+
+async fn each_page_says_its_item_in_words(world: &World, admin: &mut Browser) {
+    for (name, words) in [
+        (
+            "Rent",
+            "Bill · 1,234.56 USD out · Rent · on Checking Every month from 1 November 2026 Must pay Landlord",
+        ),
+        (
+            "Groceries",
+            "Budget · 1,234.56 USD out · Rent Every 2 weeks from 1 November 2026, until 30 June 2027",
+        ),
+        (
+            "Boiler",
+            "One-off · 1,234.56 USD out · Rent On 3 December 2026",
+        ),
+        (
+            "Holiday",
+            "Goal · 1,234.56 USD out · Rent Set aside from 1 November 2026, due 1 June 2027",
+        ),
+        (
+            "Salary",
+            "Income · 5,000.00 USD in · Salary Every month from 1 November 2026",
+        ),
+    ] {
+        let id = item(world, name).await["id"].clone();
+        let page = admin.get(&format!("{PAGE}/{}", id.as_str().unwrap())).await;
+        let shown = text_of(&page.body);
+        assert!(shown.contains(&format!("{name} {words}")), "{words}");
+    }
 }
 
 #[tokio::test]
@@ -202,8 +224,9 @@ async fn an_item_is_changed_paused_resumed_and_deleted() {
 
     post(&mut admin, &format!("{path}/active"), &[("active", "no")]).await;
     assert_eq!(item(&world, "Housing").await["active"], false);
-    let page = admin.get(PAGE).await.body;
-    assert!(page.contains("Paused") && page.contains("Resume"));
+    assert!(admin.get(PAGE).await.body.contains("Paused"));
+    let page = admin.get(&path).await.body;
+    assert!(page.contains("Paused.") && page.contains("Resume</button>"));
     post(&mut admin, &format!("{path}/active"), &[("active", "yes")]).await;
     assert_eq!(item(&world, "Housing").await["active"], true);
 

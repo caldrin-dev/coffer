@@ -25,11 +25,13 @@ const MOST_OF_AGENTS: usize = 200;
 const ONLY_A_DAY: &str = "`from` is the day that `autopay` or `paid_from` holds from: send one of \
      them with it";
 const ONE_BILL: &str = "a one-off has one bill, so how it is paid has no `from`: leave it out";
-const TOO_FAR: &str = "`from` is a day from the first of last month to the last of next month";
-const NO_BILL_THEN: &str = "the item is no bill in the month of `from`, so nobody pays it then: \
-     change its plan, or say a day of a month when it is one";
-const NO_ACCOUNT: &str = "`paid_from` names no open account";
-const IS_AN_ACCOUNT: &str = "`other` is the name of an open account: send `account` with its `id` \
+// The pages know these four by name, to say them in the words of their form.
+pub(crate) const TOO_FAR: &str =
+    "`from` is a day from the first of last month to the last of next month";
+pub(crate) const NO_BILL_THEN: &str = "the item is no bill in the month of `from`, so nobody pays \
+     it then: change its plan, or say a day of a month when it is one";
+pub(crate) const NO_ACCOUNT: &str = "`paid_from` names no open account";
+pub(crate) const IS_AN_ACCOUNT: &str = "`other` is the name of an open account: send `account` with its `id` \
      instead. For a card outside coffer that only shares the name, add its last digits to the text";
 const TOO_MANY: &str = "so much was said of how this item is paid that an agent can't add to it: \
      tell the member, who can";
