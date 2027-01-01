@@ -469,7 +469,7 @@ async fn what_it_is_paid_from_can_be_taken_back() {
         plan.saves(&rent, &[("paid_from", "unknown")]).await;
 
         let now = plan.how(&rent).await["paid_from"]["now"].clone();
-        assert_eq!(now["value"], Value::Null, "{card}");
+        assert_eq!(now["value"], Value::Null, "after the label {label:?}");
         assert_eq!(now["from"], THIS_MONTH, "somebody said so");
     }
 }
