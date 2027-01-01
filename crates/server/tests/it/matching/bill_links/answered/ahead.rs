@@ -155,6 +155,10 @@ async fn a_paid_bill_whose_payment_moves_ahead_is_paid_at_what_it_was() {
     ];
     for how in MOVES {
         for (by, amounts, moved) in of {
+            // A zone change moves every payment: testing partial moves here repeats the same case.
+            if how == Moves::West && moved != amounts.len() {
+                continue;
+            }
             for at in 0..5 {
                 let home = Paid::new(by, amounts).await;
                 let (name, patch, on) = plans(&home.rent).await.swap_remove(at);
