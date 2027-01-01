@@ -24,8 +24,8 @@ use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
 use crate::ledger::bill_answers::{
-    AccountBills, LIST_CHANGED, MoveBills, NO_ACCOUNT, NONE_MOVES, SAME_ACCOUNT, Stays, TOO_FAR,
-    UNREADABLE_BILL,
+    AccountBills, LIST_CHANGED, MoveBills, NO_ACCOUNT, NONE_MOVES, PaidHere, SAME_ACCOUNT, Stays,
+    TOO_FAR, UNREADABLE_BILL,
 };
 
 const NOT_CHOSEN: &str = "Choose the account that will pay them.";
@@ -204,8 +204,17 @@ impl Paid {
         items.filter(|one| one.stays.is_none()).count()
     }
 
+    /// Those of the ledger's items that the page lists as bills to come: nobody expects one that is
+    /// over to move.
+    fn listed_to_come(&self) -> Vec<&PaidHere> {
+        let to_come = self.to_come();
+        let items = self.of.items.iter();
+        let items = items.filter(|one| to_come.iter().any(|bill| bill.item == one.item));
+        items.collect()
+    }
+
     fn has_form(&self) -> bool {
-        let some_move = self.moving() > 0 || !self.taken_away().is_empty();
+        let some_move = self.listed_to_come().iter().any(|one| one.can_move);
         let can_move = some_move && !self.of.has_unreadable;
         self.accounts.is_some() && (can_move || self.returned.is_some())
     }
@@ -231,12 +240,9 @@ impl Paid {
         }
     }
 
-    /// What the day of the form leaves as it is, each with why. Bills that are over aren't said:
-    /// nobody expects them to move.
+    /// What the day of the form leaves as it is, each with why.
     fn staying(&self, view: &AccountView) -> Vec<String> {
-        let over = self.over();
-        let left = self.of.items.iter();
-        let left = left.filter(|one| over.iter().all(|over| over.item != one.item));
+        let left = self.listed_to_come().into_iter();
         let words = left.filter_map(|one| {
             let name = &one.name;
             Some(match one.stays? {
@@ -257,10 +263,7 @@ impl Paid {
 
     /// What agents said for later that goes when a member moves the bills from an earlier day.
     fn taken_away(&self) -> Vec<String> {
-        let over = self.over();
-        let items = self.of.items.iter();
-        let items = items.filter(|one| over.iter().all(|over| over.item != one.item));
-        let words = items.flat_map(|one| {
+        let words = self.listed_to_come().into_iter().flat_map(|one| {
             one.goes.iter().map(|(on, value)| {
                 let card = paid_from_words(value.as_ref());
                 format!("{}: {card} from {}", one.name, day(*on))

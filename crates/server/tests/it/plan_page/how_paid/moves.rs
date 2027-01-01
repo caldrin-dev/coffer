@@ -149,9 +149,41 @@ async fn a_move_keeps_the_words_of_before_and_those_of_other_cards() {
     assert!(listed.contains("From 20 November 2026: Green card"));
 }
 
+/// The form starts on the first of next month, unless nothing moves from then.
+#[tokio::test]
+async fn the_last_bill_of_this_month_or_an_open_one_of_last_month_can_still_move() {
+    let mut cards = Cards::new().await;
+    let once = |on| [("type", "one_off"), ("on", on)];
+    // A bill of before its item was added is none that somebody waits for.
+    let clock = std::sync::Arc::clone(&cards.plan.world.server.clock);
+    clock.set("2026-10-15T12:00:00Z".parse().unwrap());
+    let roof = cards.bill("Roof", &once("2026-10-20"), true).await;
+    clock.set("2026-11-15T12:00:00Z".parse().unwrap());
+    let opened = cards.blue_page().await;
+    let form = words(&opened, "move-bills");
+    assert!(form.contains("Roof is for 20 October 2026, before that day."));
+    let fence = cards.bill("Fence", &once(SOON), true).await;
+    let opened = cards.blue_page().await;
+    let form = section(&opened, "move-bills");
+    assert_eq!(value_of(&form, "from"), "2026-11-01");
+    assert!(words(&opened, "move-bills").contains("This bill will be paid from"));
+    let green = cards.green.clone();
+
+    let reply = cards.moves(&opened, &green, "2026-11-01").await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let moved = ["Green card from its day by a member"];
+    assert_eq!(cards.said(&fence).await, moved);
+    let opened = cards.blue_page().await;
+    let reply = cards.moves(&opened, &green, "2026-10-01").await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(cards.said(&roof).await, moved);
+}
+
 #[tokio::test]
 async fn an_agents_later_word_is_announced_and_goes() {
     let mut cards = Cards::new().await;
+    cards.bill("Rent", &[], true).await;
     let phone = cards.bill("Phone", &[], true).await;
     let harbour = json!({"paid_from": {"other": "Harbour card"}, "from": NEXT_MONTH});
     cards.plan.agent_says(&phone, harbour).await;

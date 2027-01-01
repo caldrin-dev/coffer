@@ -303,6 +303,7 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
   (`Ledger::move_bills`): each says the new account from that day, if the old one pays then, and from the day of each later word that names the old one. Words of other accounts stay, but for agents' later ones,
   which a member's takes away by §3.1: the page names them first. Left as they are, and named with why: a one-off of an earlier day or that is paid or skipped, a bill without a date from that day on, what is a budget or
   income in the month of that day, and what something else pays by then. A paused bill moves. The form has a digest of what it showed, so a list that changed since, like a bill that can't be read, moves nothing.
+  The form is there when some bill can move from a day it takes, last month's first to next month's last. It starts on the first of next month, or of this month when nothing moves from then.
   A closed account keeps the list and the form. The card that closes an account names what is still paid from it, and closing stays allowed.
   There is no API operation or tool for the move: an agent says it bill by bill, as in §7.2.
 

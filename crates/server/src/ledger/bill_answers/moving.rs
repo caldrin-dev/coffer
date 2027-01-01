@@ -62,6 +62,8 @@ pub(crate) enum Stays {
 pub(crate) struct PaidHere {
     pub(crate) item: PlannedItemId,
     pub(crate) name: String,
+    /// Whether a move from any day that one may start on moves it.
+    pub(crate) can_move: bool,
     /// Why a move from the day asked about leaves it, if it does.
     pub(crate) stays: Option<Stays>,
     /// What agents said pays it later, each with its day: a move from an earlier day takes it away.
@@ -234,7 +236,8 @@ impl Found {
 
 impl Ledger {
     /// What `account` pays, now or later, and what a move from `day` would leave as it is: from the
-    /// first of next month, unless `day` is one that a move may start on.
+    /// first of next month, or of this one if nothing moves from then, unless `day` is one that a
+    /// move may start on.
     ///
     /// # Errors
     ///
@@ -253,15 +256,27 @@ impl Ledger {
         let this_month = month_of(today)?;
         let found = Found::read(&mut tx, account, (today, this_month)).await?;
         drop(tx);
-        let day = day.filter(|day| in_reach(*day, this_month));
-        let day = day.unwrap_or(this_month.next().first_day());
-        let month = month_of(day)?;
         let days = reach(this_month);
         let records = found.records();
+        let moves_from = |item: &PlannedItemRecord, month: CalendarMonth| {
+            let when = (month.first_day(), month);
+            found.days_of(item, account, when).is_ok()
+        };
+        let (last, next) = (month_of(days.0)?, this_month.next());
+        let day = day.filter(|day| in_reach(*day, this_month));
+        let day = day.unwrap_or_else(|| {
+            let some_move = records.values().any(|item| moves_from(item, next));
+            if some_move { next } else { this_month }.first_day()
+        });
+        let month = month_of(day)?;
         let first = (days.0, Speaker::of(actor));
         let items = records.values().map(|item| PaidHere {
             item: item.id,
             name: item.name.as_str().to_owned(),
+            // The first day of a month moves all that a later one of it does.
+            can_move: [last, this_month, next]
+                .into_iter()
+                .any(|month| moves_from(item, month)),
             stays: found.days_of(item, account, (day, month)).err(),
             goes: taken_away(&found.ways, item.id, account, first),
         });
