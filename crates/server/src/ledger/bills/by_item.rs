@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use coffer_domain::bills::BillState;
+use coffer_domain::bills::{BillFact, BillState};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::CalendarMonth;
@@ -31,7 +31,8 @@ pub(crate) struct BillsOfItem {
     pub(crate) latest: Option<BillView>,
     /// Whether it has bills this month and all of them are paid.
     pub(crate) is_month_paid: bool,
-    /// Those due today or earlier that nothing closed, however long ago, soonest first.
+    /// Those due today or earlier that nothing closed, however long ago, soonest first. Of a date
+    /// before anybody spoke, how it is paid is what holds today.
     pub(crate) open: Vec<BillView>,
 }
 
@@ -75,6 +76,29 @@ impl BillsByItem {
     pub(crate) fn of(&self, item: PlannedItemId) -> Option<&BillsOfItem> {
         self.items.get(&item)
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// An open `bill` with how it is paid: what holds `today`, each fact by itself, where nobody had
+/// spoken by its date. What somebody said isn't known stays so.
+fn as_known(ways: &Ways, bill: BillView, today: Date) -> BillView {
+    let mut bill = ways.say(bill);
+    let (autopay, paid_from) = ways.paid_on(bill.item, today);
+    let is_said = |fact| {
+        let mut words = ways.of(bill.item).iter();
+        words.any(|one| one.way.fact() == fact && one.from <= Some(bill.due_on))
+    };
+    let (is_autopay_said, is_card_said) = (is_said(BillFact::Autopay), is_said(BillFact::PaidFrom));
+    if !is_autopay_said {
+        bill.autopay = autopay;
+    }
+    if !is_card_said {
+        bill.paid_from = paid_from;
+    }
+    bill
 }
 
 fn in_short(
@@ -94,6 +118,7 @@ fn in_short(
     let closed = [BillState::Paid, BillState::Skipped];
     let ahead = later.iter().take_while(|bill| closed.contains(&bill.state));
     let open = past.iter().filter(|bill| bill.state == BillState::Open);
+    let open = open.map(|bill| as_known(shown.ways, shown.bill(bill), today));
     let view = |bill| shown.ways.say(shown.bill(bill));
     Ok(BillsOfItem {
         item: shown.item(item)?,
@@ -102,7 +127,7 @@ fn in_short(
         ahead: ahead.last().map(|bill| view(bill)),
         latest: past.last().map(|bill| view(bill)),
         is_month_paid,
-        open: open.map(|bill| view(bill)).collect(),
+        open: open.collect(),
     })
 }
 

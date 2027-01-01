@@ -27,8 +27,8 @@ pub(super) struct Written {
     pub(super) answers_after: Vec<String>,
     /// The bills that were owed what banks took off their payments, and now cost what those paid.
     pub(super) corrections: Vec<String>,
-    /// How the item is paid: at most one of each fact, but for a move, which can say what pays it
-    /// from several days.
+    /// How the item is paid: at most one of each fact, but for a move and a cancelled change, which
+    /// can say one fact from several days.
     pub(super) ways: Vec<WayWritten>,
 }
 

@@ -7,7 +7,7 @@ use coffer_domain::money::Money;
 use jiff::Span;
 use jiff::civil::Date;
 
-use super::how::{autopay_now, card_now, joined};
+use super::how::{card_now, joined};
 use crate::http::pages::amounts::{day, magnitude};
 use crate::ledger::bills::{BillsOfItem, PaidFromView};
 
@@ -30,10 +30,10 @@ pub(super) struct Dues<'a> {
     today: Date,
 }
 
-/// Late bills in words, each with its dates.
+/// Late bills by name, each with its dates in words.
 #[derive(Default)]
 struct LateBills {
-    words: Vec<String>,
+    bills: Vec<(String, String)>,
     dates: usize,
 }
 
@@ -41,14 +41,35 @@ impl LateBills {
     fn add(&mut self, name: &str, dates: &[Date], today: Date) {
         if !dates.is_empty() {
             let on = days(dates, Some(today.year()));
-            self.words.push(format!("{name} ({on})"));
+            self.bills.push((name.to_owned(), on));
             self.dates += dates.len();
         }
     }
 
     fn extend(&mut self, others: &Self) {
-        self.words.extend_from_slice(&others.words);
+        self.bills.extend_from_slice(&others.bills);
         self.dates += others.dates;
+    }
+
+    /// "Phone (20 October) and Water (1 November)".
+    fn each(&self) -> String {
+        let bills = self.bills.iter().map(|(name, on)| format!("{name} ({on})"));
+        joined(&bills.collect::<Vec<_>>())
+    }
+
+    /// "Phone and Water (1 November) and Yoga (2 November)": the dates once for those that share
+    /// them.
+    fn by_dates(&self) -> String {
+        let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+        for (name, on) in &self.bills {
+            match groups.iter_mut().find(|(dates, _)| dates == on) {
+                Some((_, names)) => names.push(name.clone()),
+                None => groups.push((on, vec![name.clone()])),
+            }
+        }
+        let groups = groups.iter();
+        let groups = groups.map(|(on, names)| format!("{} ({on})", joined(names)));
+        joined(&groups.collect::<Vec<_>>())
     }
 }
 
@@ -91,11 +112,11 @@ impl Late {
         }
         let mut clauses = Vec::new();
         if unseen.dates > 0 {
-            let bills = joined(&unseen.words);
+            let bills = unseen.by_dates();
             clauses.push(format!("no payment was seen yet for {bills}"));
         }
         if in_part.dates > 0 {
-            let bills = joined(&in_part.words);
+            let bills = in_part.by_dates();
             clauses.push(format!("not all was paid yet of {bills}"));
         }
         (!clauses.is_empty()).then(|| clauses.join(", and "))
@@ -105,7 +126,7 @@ impl Late {
     pub(super) fn lines(&self) -> Vec<String> {
         let seen = |late: &LateBills| {
             let payments = payments(late.dates);
-            format!("No {payments} seen yet: {}.", joined(&late.words))
+            format!("No {payments} seen yet: {}.", late.each())
         };
         let mut lines = Vec::new();
         if self.autopay.dates > 0 {
@@ -116,8 +137,7 @@ impl Late {
             lines.push(seen(&self.by_hand));
         }
         if self.in_part.dates > 0 {
-            let bills = joined(&self.in_part.words);
-            lines.push(format!("Not all paid yet: {bills}."));
+            lines.push(format!("Not all paid yet: {}.", self.in_part.each()));
         }
         lines
     }
@@ -128,13 +148,12 @@ fn payments(count: usize) -> &'static str {
 }
 
 impl<'a> Dues<'a> {
-    /// A date of before anybody spoke goes by what holds today.
+    /// A date of before anybody spoke goes by what holds today, as [`BillsOfItem::open`] has it.
     pub(super) fn of(of: &'a BillsOfItem, today: Date) -> Self {
-        let how = &of.item.how_paid;
-        let now = card_now(how);
+        let now = card_now(&of.item.how_paid);
         let (mut open, mut unseen) = (Vec::new(), Vec::new());
         for bill in &of.open {
-            let card = bill.paid_from.as_ref().or(now);
+            let card = bill.paid_from.as_ref();
             if let Some(PaidFromView::Other(label)) = card
                 && bill.payments.is_empty()
             {
@@ -144,7 +163,7 @@ impl<'a> Dues<'a> {
                 }
                 continue;
             }
-            let autopay = bill.autopay.or(autopay_now(how)) == Some(true);
+            let autopay = bill.autopay == Some(true);
             let said_from = bill.due_on.saturating_add(Span::new().days(SAID_FROM_DAYS));
             open.push(Open {
                 on: bill.due_on,

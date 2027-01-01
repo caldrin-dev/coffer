@@ -3,6 +3,8 @@
 //! 15 November 2026, and the form offers 1 December.
 
 mod closing;
+mod staying;
+mod unseen;
 
 use axum::http::{Method, StatusCode, header};
 use coffer_server::ledger::LedgerError;
@@ -70,7 +72,9 @@ impl Cards {
         assert_eq!(refused.status, StatusCode::CONFLICT);
         assert_eq!(self.answers().await, before, "nothing was written");
         let form = section(&refused.body, "move-bills");
-        assert!(text_of(&form).contains("From that day, other bills move than the page showed."));
+        assert!(
+            text_of(&form).contains("From that day, other bills move than the page showed, or")
+        );
         assert_eq!(value_of(&form, "from"), from);
         assert_eq!(chosen(&form, "to"), to);
         let reply = self.moves(&refused.body, to, from).await;
@@ -341,9 +345,9 @@ async fn the_audit_entry_of_a_move_lists_every_word() {
     cards.plan.saves(&phone, &back).await;
     let opened = cards.blue_page().await;
 
-    let reply = cards.moves(&opened, &green, SOON).await;
+    // From that day the agent's word goes too, which the page hadn't said.
+    cards.moves_once_seen(&opened, &green, SOON).await;
 
-    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let world = &cards.plan.world;
     let uri = "/api/v1/audit?limit=200";
     let (_, audit) = world.send(Method::GET, uri, &world.admin, None).await;
@@ -392,19 +396,17 @@ async fn an_agents_later_word_is_announced_and_goes() {
     cards.plan.agent_says(&phone, harbour).await;
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
-    let was = "Phone was going to Harbour card (not in coffer) on 1 December 2026, an agent said.";
-    let sooner = "If it moves before that day, the new account takes its place.";
-    assert!(form.contains(&format!("{was} {sooner}")));
-    assert!(form.contains("Phone isn't paid from Blue card any more by then."));
+    assert!(!form.contains("an agent said"), "it stays: {form}");
     let goes = "goes to Harbour card (not in coffer) on 1 December 2026.";
+    assert!(form.contains(goes));
     assert!(words(&opened, "closing").contains(goes));
     assert!(words(&cards.plan.list().await, "on-autopay").contains(goes));
     let green = cards.green.clone();
 
     let form = cards.moves_once_seen(&opened, &green, SOON).await;
 
-    let now = "If it moves now, the new account takes its place.";
-    assert!(form.contains(&format!("{was} {now}")));
+    let was = "Phone was going to Harbour card (not in coffer) on 1 December 2026, an agent said.";
+    assert!(form.contains(&format!("{was} This move cancels that.")));
     assert!(form.contains("These move: Rent and Phone."));
     assert!(form.contains("Move these 2 bills"));
     let said = [
@@ -446,11 +448,14 @@ async fn an_agents_later_word_for_the_same_card_goes_too() {
     let back = json!({"paid_from": {"account": cards.blue}, "from": "2026-12-10"});
     cards.plan.agent_says(&phone, back).await;
     let opened = cards.blue_page().await;
+    let form = words(&opened, "move-bills");
+    assert!(form.contains("This moves: Phone.") && !form.contains("cancels"));
     let green = cards.green.clone();
 
-    let reply = cards.moves(&opened, &green, SOON).await;
+    // The same bill moves, but more goes than the page said.
+    let form = cards.moves_once_seen(&opened, &green, SOON).await;
 
-    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(form.contains("on 1 December 2026, an agent said. This move cancels that."));
     let said = [
         "Blue card from 2026-11-01 by an agent",
         "Green card from 2026-11-20 by a member",
@@ -528,7 +533,7 @@ async fn a_paid_one_off_stays_even_when_its_day_is_still_to_come() {
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
     assert!(form.contains("This bill will be paid from"));
-    assert!(form.contains("Tax is paid or skipped already."));
+    assert!(!form.contains("Tax"), "nobody expects it to move: {form}");
     let before = cards.answers().await;
     let green = cards.green.clone();
 

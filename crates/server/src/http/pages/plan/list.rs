@@ -84,6 +84,16 @@ impl BillRow<'_> {
         if !self.item.active {
             parts.push("Paused".to_owned());
         }
+        let has_next = self.bills.is_some_and(|(of, _)| of.next.is_some());
+        if !is_bill(self.item) && !has_next {
+            // It is listed for a date of when it was a bill, which stands above.
+            let now = match self.item.direction {
+                coffer_domain::plan::PlanDirection::Inflow => "now income",
+                coffer_domain::plan::PlanDirection::Outflow => "now a budget",
+            };
+            parts.push(now.to_owned());
+            return sentence(&parts.join(" · "));
+        }
         let over = self.bills.filter(|(of, on)| is_over(self.item, of, *on));
         let ahead = self.bills.filter(|_| over.is_none());
         let ahead = ahead.and_then(|(of, today)| paid_ahead(schedule, of, today));
@@ -139,7 +149,7 @@ fn closed_words(bill: &BillView) -> Option<String> {
 
 /// How a bill that is over ended: the day its last payment came, its last day, or what was said.
 fn how_it_ended(schedule: &PlanSchedule, of: &BillsOfItem) -> String {
-    let last = of.latest.as_ref();
+    let last = of.latest.as_ref().or(of.ahead.as_ref());
     match *schedule {
         PlanSchedule::Recurring {
             end_on: Some(end), ..
@@ -151,7 +161,7 @@ fn how_it_ended(schedule: &PlanSchedule, of: &BillsOfItem) -> String {
 }
 
 /// Whether the only bill of a one-off is closed before its day.
-pub(super) fn is_closed_ahead(schedule: &PlanSchedule, of: &BillsOfItem) -> bool {
+fn is_closed_ahead(schedule: &PlanSchedule, of: &BillsOfItem) -> bool {
     matches!(schedule, PlanSchedule::OneOff { .. }) && of.ahead.is_some()
 }
 
@@ -245,9 +255,22 @@ fn is_past(schedule: &PlanSchedule, today: Date) -> bool {
     }
 }
 
-/// Whether nothing is left to do for a bill: its last day is past, its plan has no later one, and
-/// none of its bills is open.
+/// Whether the only bill of a one-off is paid or skipped, whatever its day.
+fn is_closed(schedule: &PlanSchedule, of: &BillsOfItem) -> bool {
+    let closed = [BillState::Paid, BillState::Skipped];
+    let only = of.ahead.as_ref().or(of.latest.as_ref());
+    matches!(schedule, PlanSchedule::OneOff { .. })
+        && of.next.is_none()
+        && of.open.is_empty()
+        && only.is_some_and(|bill| closed.contains(&bill.state))
+}
+
+/// Whether nothing is left to do for a bill: the only one of a one-off is closed, or its last day is
+/// past, its plan has no later one, and none of its bills is open.
 pub(super) fn is_over(item: &PlannedItemView, of: &BillsOfItem, today: Date) -> bool {
+    if is_closed(&item.schedule, of) {
+        return true;
+    }
     let goes_on = item.schedules.last();
     let goes_on = goes_on.is_some_and(|last| !is_past(&last.schedule, today));
     is_past(&item.schedule, today) && !goes_on && of.open.is_empty()

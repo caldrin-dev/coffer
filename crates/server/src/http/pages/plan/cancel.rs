@@ -1,7 +1,7 @@
 //! "Cancel this change", beside each word about how a bill is paid that waits for its day (autopay
-//! design §7.5). It says from that day what holds just before it, through the call that the form
-//! makes (`how_paid.rs`), so the ledger's rule alone decides what goes. The button carries the
-//! digest of the words the page showed.
+//! design §7.5). The ledger says from that day what holds just before it, by a call of its own
+//! ([`Ledger::cancel_bill_change`](crate::ledger::Ledger::cancel_bill_change)), and alone decides
+//! what goes. The button carries the digest of the words the page showed.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

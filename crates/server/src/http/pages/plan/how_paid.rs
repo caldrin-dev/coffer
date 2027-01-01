@@ -6,7 +6,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use coffer_domain::bills::{MAX_LABEL_CHARS, PaidFromLabel, PaidFromLabelError};
+use coffer_domain::bills::{BillFact, MAX_LABEL_CHARS, PaidFromLabel, PaidFromLabelError};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::PlannedItemId;
 use coffer_domain::plan::{CalendarMonth, PlanSchedule, strict_date};
@@ -34,7 +34,6 @@ use crate::ledger::bills::{HowPaid, PaidFromView};
 use crate::ledger::plan_items::PlannedItemView;
 use crate::ledger::transactions::Patch;
 use crate::ledger::{LedgerError, digest_of};
-use coffer_domain::bills::BillFact;
 
 const YES: &str = "yes";
 const NO: &str = "no";

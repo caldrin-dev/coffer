@@ -104,7 +104,7 @@ impl Bills {
         };
         let (mut bills, mut accounts) = (Vec::new(), None);
         // Most accounts pay no bill, and then nothing more is read.
-        if !of.items.is_empty() || of.has_unreadable {
+        if !of.read.is_empty() || of.has_unreadable {
             bills = paid_bills(state, session, account, &of.read).await?;
             if ledger.authorize_plan_write(&actor).await.is_ok() {
                 let all = ledger.list_accounts(&actor, false).await;
@@ -184,28 +184,30 @@ fn names<'a>(bills: impl IntoIterator<Item = &'a PaidBill>) -> Vec<&'a str> {
     bills.into_iter().map(|one| one.name.as_str()).collect()
 }
 
-/// What is left to do for `bills`: nothing, which of those on autopay are late, which bills
-/// somebody has to pay, and of which nobody knows.
+/// `text` with a capital first.
+fn sentence(mut text: String) -> String {
+    text.get_mut(..1).map(str::make_ascii_uppercase);
+    text
+}
+
+/// What is left to do for `bills`: nothing, which bills somebody has to pay, which are late, however
+/// they are paid, and of which nobody knows. Of what is no bill any more only a late date is said.
 fn to_do(bills: &[&PaidBill]) -> Option<String> {
+    let late = Late::clause(bills.iter().map(|one| &one.late));
+    let bills: Vec<&PaidBill> = bills.iter().copied().filter(|one| one.is_bill).collect();
     let of = |autopay| {
-        let bills = bills.iter().copied().filter(|one| !one.is_closed_ahead);
+        let bills = bills.iter().copied();
         names(bills.filter(|one| one.autopay == autopay))
     };
     let (by_hand, unsaid) = (of(Some(false)), of(None));
-    let on_autopay = bills.iter().filter(|one| one.autopay == Some(true));
-    let late = Late::clause(on_autopay.map(|one| &one.late));
-    let all_on_autopay = bills.iter().all(|one| one.autopay == Some(true));
-    if all_on_autopay {
+    if !bills.is_empty() && by_hand.is_empty() && unsaid.is_empty() {
         let (all, are) = match bills.len() {
-            0 => return None,
             1 => ("it".to_owned(), "is"),
             2 => ("both".to_owned(), "are"),
             count => (format!("all {count}"), "are"),
         };
         if let Some(late) = late {
-            let mut all = all;
-            all.get_mut(..1).map(str::make_ascii_uppercase);
-            return Some(format!("{all} {are} on autopay, but {late}."));
+            return Some(sentence(format!("{all} {are} on autopay, but {late}.")));
         }
         // One that waits to be paid by hand says so on its row.
         let stay = bills.iter().all(|one| one.autopay_stays);
@@ -220,7 +222,7 @@ fn to_do(bills: &[&PaidBill]) -> Option<String> {
         ));
     }
     if let Some(late) = late {
-        parts.push(format!("Of those on autopay, {late}."));
+        parts.push(sentence(format!("{late}.")));
     }
     if !unsaid.is_empty() {
         let (names, are) = (listed(&unsaid), are(unsaid.len()));
@@ -320,41 +322,44 @@ impl Paid {
     /// What the day of the form leaves as it is, each with why.
     fn staying(&self, view: &AccountView) -> Vec<String> {
         let left = self.listed_to_come().into_iter();
-        let words = left.filter_map(|(one, _)| {
+        let words = left.filter_map(|(one, bill)| {
             let name = &one.name;
             Some(match one.stays? {
                 Stays::Once(on) => format!("{name} is for {}, before that day.", day(on)),
-                Stays::Done => format!("{name} is paid or skipped already."),
+                // It is in the fold of those that are over.
+                Stays::Done => return None,
                 Stays::Ended => format!("{name} has no bill on that day or later."),
                 Stays::NoBill(on) => {
                     let month = on.strftime("%B %Y");
                     format!("{name} is a budget or income in {month}, so nothing pays it then.")
                 }
-                Stays::AnotherPays => {
-                    format!("{name} isn't paid from {} any more by then.", view.name)
-                }
+                Stays::AnotherPays => match &bill.hangs.before_change {
+                    Some((dates, then)) => {
+                        format!(
+                            "{name} is still paid from {} on {dates}, then {then}.",
+                            view.name
+                        )
+                    }
+                    None => format!("{name} isn't paid from {} any more by then.", view.name),
+                },
             })
         });
         words.collect()
     }
 
     /// What agents said for later, as far as it changes something, that goes when a member moves the
-    /// bills from an earlier day.
+    /// bills from the day of the form.
     fn taken_away(&self) -> Vec<String> {
         let words = self.listed_to_come().into_iter().flat_map(|(one, bill)| {
             let goes = one.goes.iter();
             let goes = goes.filter(|(on, _)| bill.card_changes.contains(on));
             goes.map(|(on, value)| {
-                let moves_now = one.stays.is_none() && self.of.day < *on;
-                let when = if moves_now { "now" } else { "before that day" };
                 let (name, on) = (&one.name, day(*on));
                 let was = value.as_ref().map_or_else(
                     || format!("From {on} it isn't known what pays {name}"),
                     |card| format!("{name} was going to {} on {on}", card_in_sentence(card)),
                 );
-                format!(
-                    "{was}, an agent said. If it moves {when}, the new account takes its place."
-                )
+                format!("{was}, an agent said. This move cancels that.")
             })
         });
         words.collect()
@@ -438,7 +443,8 @@ impl Paid {
                     (refusal("move-from", no_day))
                     span.fine id="move-from-hint" {
                         "Any day from " (day(self.of.days.0)) " to " (day(self.of.days.1))
-                        ". Bills before that day stay on " (view.name) "."
+                        ". Bills before that day stay on " (view.name) ". If it no longer works, "
+                        "choose an earlier day."
                     }
                 }
                 @if !moving.is_empty() {
@@ -499,8 +505,8 @@ fn to_put_right(err: &LedgerError) -> Option<(Option<Field>, Notice)> {
         LedgerError::Conflict(_, OTHERS_MOVE) => (
             StatusCode::CONFLICT,
             None,
-            "Not moved yet. From that day, other bills move than the page showed. Look at them \
-             again, then move them.",
+            "Not moved yet. From that day, other bills move than the page showed, or more is \
+             cancelled. Look at them again, then move them.",
         ),
         LedgerError::Conflict(_, UNREADABLE_BILL) => (
             StatusCode::CONFLICT,

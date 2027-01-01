@@ -5,12 +5,17 @@
 //! a time, and is refused where a member spoke.
 //!
 //! The page carries two digests: of all that decides about the bills, so that a list that changed
-//! since moves nothing, and of which bills move from the day it was drawn for, so that none moves
-//! from another day before the person saw it.
+//! since moves nothing, and of which bills move from the day it was drawn for and which words of
+//! agents go with them, so that nothing else moves or goes from another day before the person saw it.
+//!
+//! The page lists one more kind of item, which no move touches: what something else pays now, or
+//! that is no bill any more, with an open date that the account had to pay.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use coffer_domain::bills::{Bill, BillFact, BillWay, BillWord, PaidFrom, Weighed, in_force, weigh};
+use coffer_domain::bills::{
+    Bill, BillFact, BillState, BillWay, BillWord, PaidFrom, Weighed, in_force, weigh,
+};
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, PlannedItemId};
 use coffer_domain::plan::{CalendarMonth, PlanSchedule};
@@ -139,9 +144,28 @@ fn days_named(
     Ok(of_bills)
 }
 
-/// Of which bills move: of their ids alone, whatever is said of each.
-fn digest_of_moving(items: impl Iterator<Item = PlannedItemId>) -> Result<String, LedgerError> {
-    digest_of(&("bills that move", items.collect::<Vec<_>>()))
+/// What a move does to one item.
+struct Moved {
+    /// The days from which it says another account.
+    days: Vec<Option<Date>>,
+    /// The days of what agents said that goes.
+    goes: Vec<Date>,
+}
+
+/// What a move from one day does to each item, or why it leaves it.
+struct Done(BTreeMap<PlannedItemId, Result<Moved, Stays>>);
+
+impl Done {
+    fn moved(&self) -> impl Iterator<Item = (PlannedItemId, &Moved)> {
+        let all = self.0.iter();
+        all.filter_map(|(item, moved)| Some((*item, moved.as_ref().ok()?)))
+    }
+
+    /// Of which bills move and the days of what goes with each, whatever else is said of them.
+    fn digest(&self) -> Result<String, LedgerError> {
+        let moved = self.moved().map(|(item, moved)| (item, &moved.goes));
+        digest_of(&("bills that move", moved.collect::<Vec<_>>()))
+    }
 }
 
 impl Found {
@@ -205,37 +229,56 @@ impl Found {
         }
     }
 
-    /// What agents said pays `item` later that a move by `speaker` from one of `days` takes away:
-    /// what its first word does by [`weigh`].
+    /// Whether `item` has a date that came, that nothing closed and that `account` had to pay, by
+    /// the word of that date: whatever pays the item now, nobody saw that payment.
+    fn waits_for(&self, item: PlannedItemId, account: AccountId) -> bool {
+        let mut bills = self.stored.bills.of(item);
+        bills.any(|bill| {
+            bill.state == BillState::Open && pays_on(&self.ways, item, account, Some(bill.id.on))
+        })
+    }
+
+    /// The days of what agents said pays `item` later that a move by `speaker` takes away, when the
+    /// first word it writes is from `from`: what that one does by [`weigh`].
     fn taken_away(
         &self,
-        item: &PlannedItemRecord,
+        item: PlannedItemId,
         account: AccountId,
-        (days, speaker): (&[Date], Speaker),
-    ) -> Vec<(Date, Option<PaidFromView>)> {
-        let said = self.ways.of(item.id).iter();
+        (from, speaker): (Option<Date>, Speaker),
+    ) -> Vec<Date> {
+        let said = self.ways.of(item).iter();
         let words: Vec<BillWord> = said.map(BillWayRecord::word).collect();
-        let mut gone = BTreeSet::new();
-        for day in days {
-            let moved = self.days_of(item, account, *day).unwrap_or_default();
-            let Some(from) = moved.first().copied() else {
-                continue;
-            };
-            // Which account takes over isn't known yet, and decides nothing here.
-            let new = BillWord {
-                way: BillWay::PaidFrom(None),
-                from,
-                by: speaker.said_by().weight(),
-            };
-            if let Weighed::Written { goes } = weigh(&words, &new) {
-                let others = words_of(&self.ways, item.id).filter(|one| !names(one, account));
-                let others = others.filter(|one| goes.contains(&one.from));
-                gone.extend(others.filter_map(|one| one.from));
-            }
-        }
-        let gone = gone.into_iter();
-        gone.map(|on| (on, self.ways.paid_on(item.id, on).1))
-            .collect()
+        // Which account takes over isn't known yet, and decides nothing here.
+        let new = BillWord {
+            way: BillWay::PaidFrom(None),
+            from,
+            by: speaker.said_by().weight(),
+        };
+        let Weighed::Written { goes } = weigh(&words, &new) else {
+            return Vec::new();
+        };
+        let others = words_of(&self.ways, item).filter(|one| !names(one, account));
+        let others = others.filter(|one| goes.contains(&one.from));
+        others.filter_map(|one| one.from).collect()
+    }
+
+    /// What a move from `day` by `speaker` does to each of `records`, or why it leaves it.
+    fn done_by(
+        &self,
+        records: &BTreeMap<PlannedItemId, &PlannedItemRecord>,
+        account: AccountId,
+        (day, speaker): (Date, Speaker),
+    ) -> Done {
+        let all = records.iter().map(|(id, item)| {
+            let moved = self.days_of(item, account, day).map(|days| {
+                let first = days.first().copied();
+                let goes = first.map(|first| self.taken_away(*id, account, (first, speaker)));
+                let goes = goes.unwrap_or_default();
+                Moved { days, goes }
+            });
+            (*id, moved)
+        });
+        Done(all.collect())
     }
 
     /// Of all that is said of how each is paid, and of what its plan decides of a move.
@@ -292,29 +335,40 @@ impl Ledger {
         let firsts = [days.0, this, next];
         let day = day.filter(|day| in_reach(*day, this_month));
         let day = day.unwrap_or_else(|| {
-            let some_move = records.values().any(|item| moves_from(item, next));
-            if some_move { next } else { this }
+            // A closed account pays nothing any more, so its bills move from this month on.
+            let is_open = found.ways.is_open(account);
+            let starts = if is_open { [next, this] } else { [this, next] };
+            let some_move = |day: &Date| records.values().any(|item| moves_from(item, *day));
+            starts.into_iter().find(some_move).unwrap_or(this)
         });
-        let speaker = Speaker::of(actor);
-        let items = records.values().map(|item| PaidHere {
-            item: item.id,
-            name: item.name.as_str().to_owned(),
-            can_move: firsts.iter().any(|first| moves_from(item, *first)),
-            stays: found.days_of(item, account, day).err(),
-            goes: found.taken_away(item, account, (&firsts, speaker)),
+        let done = found.done_by(&records, account, (day, Speaker::of(actor)));
+        let items = records.values().map(|item| {
+            let (stays, goes) = match done.0.get(&item.id) {
+                Some(Ok(moved)) => (None, moved.goes.as_slice()),
+                Some(Err(stays)) => (Some(*stays), &[][..]),
+                None => (None, &[][..]),
+            };
+            let goes = goes.iter();
+            PaidHere {
+                item: item.id,
+                name: item.name.as_str().to_owned(),
+                can_move: firsts.iter().any(|first| moves_from(item, *first)),
+                stays,
+                goes: goes
+                    .map(|on| (*on, found.ways.paid_on(item.id, *on).1))
+                    .collect(),
+            }
         });
-        let items: Vec<_> = items.collect();
-        let moving = items.iter().filter(|one| one.stays.is_none());
         let when = (today, this_month);
         Ok(AccountBills {
             has_unreadable: found.has_unreadable(&records),
             day,
             days,
             shown: found.digest(account)?,
-            moving: digest_of_moving(moving.map(|one| one.item))?,
-            items,
+            moving: done.digest()?,
+            items: items.collect(),
             read: BillsByItem::read((&found.stored, &found.ways), when, zone, |item| {
-                found.items.contains(&item)
+                found.items.contains(&item) || found.waits_for(item, account)
             })?,
         })
     }
@@ -360,20 +414,17 @@ impl Ledger {
         if found.has_unreadable(&records) {
             return Err(conflict(UNREADABLE_BILL));
         }
-        let moved = records.values().filter_map(|item| {
-            let days = found.days_of(item, account, asked.from).ok()?;
-            Some((item.id, days))
-        });
-        let moved: Vec<_> = moved.collect();
-        if moved.is_empty() {
+        let speaker = Speaker::of(actor);
+        let done = found.done_by(&records, account, (asked.from, speaker));
+        if done.moved().next().is_none() {
             return Err(LedgerError::Invalid(NONE_MOVES));
         }
-        if digest_of_moving(moved.iter().map(|(item, _)| *item))? != asked.moving {
+        if done.digest()? != asked.moving {
             return Err(conflict(OTHERS_MOVE));
         }
-        let speaker = Speaker::of(actor);
         let ways = &mut found.ways;
-        for (item, days) in moved {
+        for (item, Moved { days, .. }) in done.moved() {
+            let days = days.iter().copied();
             let mut written = Written::default();
             for day in days {
                 let said = vec![BillWay::PaidFrom(Some(PaidFrom::Account(asked.to)))];

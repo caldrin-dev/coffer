@@ -23,7 +23,7 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
         name: "Rent".to_owned(),
         row: html! { li { "Rent" } },
         is_over: false,
-        is_closed_ahead: false,
+        is_bill: true,
         autopay: Some(true),
         autopay_stays: true,
         late: Late::default(),
@@ -32,6 +32,7 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
             for_good: true,
             lines: Vec::new(),
             is_any: true,
+            before_change: None,
         },
     };
     Paid {

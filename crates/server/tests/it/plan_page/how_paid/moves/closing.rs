@@ -12,7 +12,7 @@ const TO_GREEN: &str = "goes to Green card on 1 December 2026";
 
 impl Cards {
     /// Adds a bill of Blue card that goes to Green card on 1 December.
-    async fn leaving(&mut self, name: &str, fields: &[(&str, &str)]) -> String {
+    pub(super) async fn leaving(&mut self, name: &str, fields: &[(&str, &str)]) -> String {
         let id = self.bill(name, fields, true).await;
         let green = self.green.clone();
         let later = [("paid_from", green.as_str()), ("from", NEXT_MONTH)];
@@ -20,11 +20,11 @@ impl Cards {
         id
     }
 
-    async fn closing(&mut self) -> String {
+    pub(super) async fn closing(&mut self) -> String {
         words(&self.blue_page().await, "closing")
     }
 
-    async fn closes_blue(&mut self) {
+    pub(super) async fn closes_blue(&mut self) {
         let path = format!("/accounts/{}/closing", self.blue);
         let closed = post(&mut self.plan.browser, &path, &[("closed", "true")]).await;
         assert_eq!(closed.status, StatusCode::SEE_OTHER, "closing is allowed");
@@ -96,6 +96,23 @@ async fn a_bill_paid_before_its_day_is_no_reason_to_wait() {
 
     assert!(closing.contains(&format!("Internet {TO_GREEN}.")));
     assert!(!closing.contains("still paid") && !closing.contains("Tax"));
+}
+
+/// Its day is today, neither past nor to come.
+#[tokio::test]
+async fn a_one_off_closed_on_its_day_is_over() {
+    let mut cards = Cards::new().await;
+    let once = [("type", "one_off"), ("on", "2026-11-15")];
+    let tax = cards.bill("Tax", &once, true).await;
+    assert!(cards.closing().await.contains("Tax is still paid from it."));
+    cards.skips(&tax, "2026-11-15").await;
+
+    let page = cards.blue_page().await;
+
+    assert!(!words(&page, "closing").contains("Tax"));
+    let fold = "Bills that are over 1 bill: Tax";
+    assert!(words(&page, "bills-it-pays").contains(fold));
+    assert!(words(&cards.plan.list().await, "bills-over").contains(fold));
 }
 
 #[tokio::test]

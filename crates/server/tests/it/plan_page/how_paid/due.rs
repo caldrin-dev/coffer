@@ -10,7 +10,7 @@ use crate::pages::forecast::text_of;
 
 const LAST_MONTH: &str = "2026-10-01";
 
-fn sets_day(plan: &Plan, day: &str) {
+pub(super) fn sets_day(plan: &Plan, day: &str) {
     let noon = format!("{day}T12:00:00Z");
     plan.world.server.clock.set(noon.parse().unwrap());
 }
@@ -42,7 +42,7 @@ async fn answers(plan: &Plan, id: &str, on: &str, said: &str) {
 }
 
 /// Pays the bill of `on` with `minor_units` posted on `posted`.
-async fn pays(plan: &Plan, id: &str, (on, posted): (&str, &str), minor_units: i64) {
+pub(super) async fn pays(plan: &Plan, id: &str, (on, posted): (&str, &str), minor_units: i64) {
     let world = &plan.world;
     let account = world.funded("Savings", 1_000_000).await;
     let category = plan.category.parse().unwrap();
@@ -185,12 +185,62 @@ async fn a_late_autopay_bill_is_said_outside_the_fold_from_five_days_on() {
     let rent = json!({"autopay": false, "paid_from": {"account": blue}});
     bill(&mut plan, "Rent", "2026-11-21", ("2026-11-01", rent)).await;
     let listed = words(&account_page(&mut plan, &blue).await, "bills-it-pays");
-    let late = "Rent isn't on autopay: somebody has to pay it. Of those on autopay, no payment was \
-                seen yet for Internet (10 November).";
+    let late = "Rent isn't on autopay: somebody has to pay it. No payment was seen yet for Internet \
+                (10 November).";
     assert!(
         listed.contains(late),
         "one to pay hides no late one: {listed}"
     );
+}
+
+/// Whoever pays them, and with a day once for those that share it.
+#[tokio::test]
+async fn an_account_says_all_its_late_bills_in_one_sentence() {
+    let mut plan = Plan::new().await;
+    let blue = card(&plan, "Blue card").await;
+    for (name, on, autopay) in [
+        ("Internet", "2026-11-01", json!(true)),
+        ("Phone", "2026-11-01", json!(false)),
+        ("Water", "2026-11-01", Value::Null),
+        ("Yoga", "2026-11-02", json!(false)),
+    ] {
+        let how = json!({"autopay": autopay, "paid_from": {"account": blue}});
+        bill(&mut plan, name, on, ("2026-11-01", how)).await;
+    }
+
+    let listed = words(&account_page(&mut plan, &blue).await, "bills-it-pays");
+
+    let late = "No payment was seen yet for Internet, Phone and Water (1 November) and Yoga (2 \
+                November).";
+    assert!(listed.contains(late), "{listed}");
+    assert_eq!(listed.matches("No payment was").count(), 1, "{listed}");
+}
+
+/// Somebody said that it isn't known what paid it, which is not that nobody spoke: what holds today
+/// says nothing of that date.
+#[tokio::test]
+async fn a_date_said_to_be_not_known_is_not_read_as_today_is() {
+    let mut plan = Plan::new().await;
+    let harbour = json!({"paid_from": {"other": "Harbour card"}});
+    let on = "2026-11-10";
+    let internet = bill(&mut plan, "Internet", on, ("2026-11-01", harbour)).await;
+    let unknown = [
+        ("paid_from", "unknown"),
+        ("other", ""),
+        ("from", "2026-11-09"),
+    ];
+    plan.saves(&internet, &unknown).await;
+    let again = [
+        ("paid_from", "other"),
+        ("other", "Harbour card"),
+        ("from", "2026-11-12"),
+    ];
+    plan.saves(&internet, &again).await;
+
+    let page = words(&plan.open(&internet).await.body, "how-paid");
+
+    assert!(page.contains("10 November 2026: no payment seen yet"));
+    assert!(!page.contains("coffer doesn't see payments"), "{page}");
 }
 
 /// It was for somebody to pay then, so nothing is said of autopay and it is late from its day on.
@@ -334,7 +384,7 @@ async fn a_bill_paid_before_its_day_says_when_it_was_paid() {
     let row = "Rent 1,234.56 USD Paid on 14 November 2026 · Then 20 December 2026";
     assert!(words(&body, "yours-to-pay").contains(row));
     let row = "Boiler 1,234.56 USD Paid on 13 November 2026 Must pay";
-    assert!(words(&body, "not-said").contains(row));
+    assert!(words(&body, "bills-over").contains(row), "its only bill");
     let page = words(&plan.open(&boiler).await.body, "how-paid");
     assert!(page.contains("Paid on 13 November 2026"));
 }
