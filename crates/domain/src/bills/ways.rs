@@ -71,10 +71,17 @@ impl PaidFromLabel {
         if !text.chars().any(is_visible) {
             return Err(PaidFromLabelError::Blank);
         }
-        if text.chars().filter(|c| c.is_numeric()).count() > MAX_LABEL_NUMBERS {
+        if Self::has_too_many_digits(text) {
             return Err(PaidFromLabelError::Numbers);
         }
         Ok(Self(text.to_owned()))
+    }
+
+    /// Whether `text` may hold a whole card number, whatever else is wrong with it: nobody shows it
+    /// again then.
+    #[must_use]
+    pub fn has_too_many_digits(text: &str) -> bool {
+        text.chars().filter(|c| c.is_numeric()).count() > MAX_LABEL_NUMBERS
     }
 
     #[must_use]

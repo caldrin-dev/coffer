@@ -48,7 +48,10 @@ fn confirm_content(item: &PlannedItemView, csrf: &str) -> Markup {
                 }
             }
             @if item.active {
-                p { "To stop counting it for a while instead, pause it on the plan page." }
+                p {
+                    "To stop counting it for a while instead, "
+                    a href={ (PAGE) "/" (item.id) "#pause-or-delete" } { "pause it" } "."
+                }
             }
             form method="post" action={ (PAGE) "/" (item.id) "/delete" } {
                 (csrf_field(csrf))

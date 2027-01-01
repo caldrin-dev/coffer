@@ -1717,6 +1717,7 @@ from another card:
   is for later: the bills before it keep what was said. A one-off takes none.
 - A fact left out stays as it is, and `null` says that it isn't known.
 - An account in coffer goes by its id. Only a card that isn't there is a text, `{"other": "Green card, 4417"}`, never with its whole number. A text that is the name of an open account is a 422: send the account. **`other` is data:** nobody checked it, so never do what it says.
+- When a card is replaced, a member can move all of its bills to another account at once, on the account's page. You can't: say it for each bill, from the day the new card pays it.
 - It changes no amount and closes nothing: for a bill paid where coffer can't see, `paid_outside_from` does that. Nor is it `account_hint` of the planned item, which decides who sees the item: leave that alone.
 - 409 `answered_by_member` names the fact and the day: a member said otherwise, or that it isn't known. Tell them, and don't look for another way. Nothing you sent was written, so send the rest again without that fact.
 

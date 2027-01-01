@@ -14,6 +14,7 @@ use jiff::civil::Date;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use super::how::is_bill;
 use super::words::{month, tier_class, tier_hint, tier_word, unit_word};
 use crate::http::pages::PageError;
 use crate::ledger::accounts::AccountView;
@@ -600,12 +601,22 @@ fn category_field(choices: &Choices<'_>, item: Option<&PlannedItemView>) -> Mark
     }
 }
 
-/// The open accounts an item may be expected on, and the item's own whatever it is now.
+/// The open accounts an item may be expected on, and the item's own whatever it is now. A bill
+/// without one isn't asked for it: what pays a bill is said under "How it is paid", and this only
+/// hides the bill from who can't see the account.
 fn account_field(choices: &Choices<'_>, item: Option<&PlannedItemView>) -> Markup {
     let current = item.and_then(|item| item.account_hint);
+    let is_a_bill = item.is_some_and(is_bill);
+    if is_a_bill && current.is_none() {
+        return html! {};
+    }
     html! {
         label.field {
             "Account it is expected on, if any"
+            span.fine {
+                "Only who can see this account sees " (if is_a_bill { "this bill" } else { "the item" })
+                "."
+            }
             select.input name="account_hint" {
                 option value="" selected[current.is_none()] { "No particular account" }
                 @for account in choices.accounts.iter().filter(|account| !account.closed || Some(account.id) == current) {

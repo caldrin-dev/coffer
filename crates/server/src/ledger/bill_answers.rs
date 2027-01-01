@@ -10,8 +10,10 @@
 //! if one isn't so, nothing is written.
 
 mod answers;
+mod cancelling;
 mod how_paid;
 mod links;
+mod moving;
 mod of_item;
 mod outcome;
 mod payments;
@@ -39,8 +41,16 @@ use super::{Ledger, LedgerError, Stale, audit};
 use crate::bills::stored::StoredBills;
 use crate::bills::whose::Speaker;
 use crate::http::problem::ProblemCode;
+pub use cancelling::CancelChange;
+pub(crate) use cancelling::NO_CHANGE_WAITS;
 use how_paid::WayWritten;
 pub use how_paid::{HowPaidInput, PaidFromInput};
+pub(crate) use how_paid::{IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN, TOO_FAR};
+pub use moving::MoveBills;
+pub(crate) use moving::{
+    AccountBills, LIST_CHANGED, NONE_MOVES, OTHERS_MOVE, PaidHere, SAME_ACCOUNT, Stays,
+    UNREADABLE_BILL,
+};
 use of_item::OfItem;
 use outcome::closes_none_for_less;
 use writer::Writer;

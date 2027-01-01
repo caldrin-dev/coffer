@@ -4,7 +4,7 @@
 //! matched again.
 
 use coffer_domain::bills::{BillWay, BillWord, PaidFrom, PaidFromLabel, Weighed, weigh};
-use coffer_domain::ids::AccountId;
+use coffer_domain::ids::{AccountId, PlannedItemId};
 use coffer_domain::plan::{CalendarMonth, PlanDirection, PlanSchedule, PlanSpending};
 use coffer_store::{BillWayRecord, PlannedItemRecord, StoreTx};
 use jiff::civil::Date;
@@ -25,11 +25,13 @@ const MOST_OF_AGENTS: usize = 200;
 const ONLY_A_DAY: &str = "`from` is the day that `autopay` or `paid_from` holds from: send one of \
      them with it";
 const ONE_BILL: &str = "a one-off has one bill, so how it is paid has no `from`: leave it out";
-const TOO_FAR: &str = "`from` is a day from the first of last month to the last of next month";
-const NO_BILL_THEN: &str = "the item is no bill in the month of `from`, so nobody pays it then: \
-     change its plan, or say a day of a month when it is one";
-const NO_ACCOUNT: &str = "`paid_from` names no open account";
-const IS_AN_ACCOUNT: &str = "`other` is the name of an open account: send `account` with its `id` \
+// The pages know these four by name, to say them in the words of their form.
+pub(crate) const TOO_FAR: &str =
+    "`from` is a day from the first of last month to the last of next month";
+pub(crate) const NO_BILL_THEN: &str = "the item is no bill in the month of `from`, so nobody pays \
+     it then: change its plan, or say a day of a month when it is one";
+pub(crate) const NO_ACCOUNT: &str = "`paid_from` names no open account";
+pub(crate) const IS_AN_ACCOUNT: &str = "`other` is the name of an open account: send `account` with its `id` \
      instead. For a card outside coffer that only shares the name, add its last digits to the text";
 const TOO_MANY: &str = "so much was said of how this item is paid that an agent can't add to it: \
      tell the member, who can";
@@ -107,6 +109,25 @@ pub(super) struct WayWritten {
     pub(super) after: BillWayRecord,
 }
 
+/// The first and the last day that somebody can say something from, in `this_month`.
+pub(super) fn reach(this_month: CalendarMonth) -> (Date, Date) {
+    let first = this_month.first_day().saturating_sub(Span::new().months(1));
+    let after = this_month.next().next().first_day();
+    (first, after.saturating_sub(Span::new().days(1)))
+}
+
+pub(super) fn in_reach(day: Date, this_month: CalendarMonth) -> bool {
+    let (first, last) = reach(this_month);
+    (first..=last).contains(&day)
+}
+
+/// Whether `item`, which is no goal, is a bill in `month`.
+pub(super) fn is_bill_in(item: &PlannedItemRecord, month: CalendarMonth) -> bool {
+    let values = item.values_in(month);
+    let is_budget = values.spending == Some(PlanSpending::Budget);
+    !is_budget && values.direction == PlanDirection::Outflow
+}
+
 /// The day that words sent with `from` hold from, `None` for a one-off, once `item` is seen to be a
 /// bill then.
 fn day_of(
@@ -119,17 +140,10 @@ fn day_of(
         Some(_) if is_one_off => return Err(LedgerError::Invalid(ONE_BILL)),
         None if is_one_off => (None, this_month),
         None => (Some(this_month.first_day()), this_month),
-        Some(day) => {
-            let first = this_month.first_day().saturating_sub(Span::new().months(1));
-            if day < first || day >= this_month.next().next().first_day() {
-                return Err(LedgerError::Invalid(TOO_FAR));
-            }
-            (Some(day), month_of(day)?)
-        }
+        Some(day) if !in_reach(day, this_month) => return Err(LedgerError::Invalid(TOO_FAR)),
+        Some(day) => (Some(day), month_of(day)?),
     };
-    let values = item.values_in(month);
-    let is_budget = values.spending == Some(PlanSpending::Budget);
-    if is_budget || values.direction != PlanDirection::Outflow {
+    if !is_bill_in(item, month) {
         return Err(LedgerError::Invalid(NO_BILL_THEN));
     }
     Ok(day)
@@ -155,7 +169,23 @@ pub(super) async fn write(
     if said.is_empty() {
         return Ok(Vec::new());
     }
-    let from = day_of(asked.from, item, this_month)?;
+    let from = day_to_say(&said, asked.from, (item, ways), this_month)?;
+    say(tx, said, from, (item.id, ways), speaker, now).await
+}
+
+/// The day that `said` holds from when it is sent with `from`, `None` for a one-off, once it is seen
+/// that it can be said of `item` then.
+///
+/// # Errors
+///
+/// [`LedgerError::Invalid`] for a day, an item or an account it can't be said of.
+pub(super) fn day_to_say(
+    said: &[BillWay],
+    from: Option<Date>,
+    (item, ways): (&PlannedItemRecord, &Ways),
+    this_month: CalendarMonth,
+) -> Result<Option<Date>, LedgerError> {
+    let from = day_of(from, item, this_month)?;
     let mut accounts = said.iter().filter_map(BillWay::account);
     if accounts.any(|account| !ways.is_open(account)) {
         return Err(LedgerError::Invalid(NO_ACCOUNT));
@@ -168,10 +198,27 @@ pub(super) async fn write(
     if texts.any(|text| ways.is_name_of_open(text)) {
         return Err(LedgerError::Invalid(IS_AN_ACCOUNT));
     }
-    if ways.is_unreadable(item.id) {
+    Ok(from)
+}
+
+/// Writes what is `said` of `item` from a day on, `None` for a one-off, once everything of it was
+/// checked, and gives what it wrote.
+///
+/// # Errors
+///
+/// As [`write`], but for what it checks.
+pub(super) async fn say(
+    tx: &mut StoreTx,
+    said: Vec<BillWay>,
+    from: Option<Date>,
+    (item, ways): (PlannedItemId, &Ways),
+    speaker: Speaker,
+    now: Timestamp,
+) -> Result<Vec<WayWritten>, LedgerError> {
+    if ways.is_unreadable(item) {
         return Err(conflict(UNREADABLE));
     }
-    let had = ways.of(item.id);
+    let had = ways.of(item);
     let words: Vec<BillWord> = had.iter().map(BillWayRecord::word).collect();
     let by = speaker.said_by();
     let mut written = Vec::new();
@@ -194,7 +241,7 @@ pub(super) async fn write(
         written.push(WayWritten {
             before: had.iter().filter(is_gone).cloned().collect(),
             after: BillWayRecord {
-                item: item.id,
+                item,
                 way,
                 from,
                 by,

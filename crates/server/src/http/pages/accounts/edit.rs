@@ -124,8 +124,9 @@ fn liquidity_field(view: &AccountView) -> Markup {
     }
 }
 
-/// Closing or reopening `view`.
-pub(super) fn closing_card(view: &AccountView, csrf: &str) -> Markup {
+/// Closing or reopening `view`. `hangs_on` says what is still paid from it, above the button that
+/// closes it.
+pub(super) fn closing_card(view: &AccountView, hangs_on: &Markup, csrf: &str) -> Markup {
     html! {
         section.card id="closing" {
             @if view.closed {
@@ -139,6 +140,7 @@ pub(super) fn closing_card(view: &AccountView, csrf: &str) -> Markup {
                     "unless it is a card still owing. Its balances and transactions stay, and you "
                     "can reopen it."
                 }
+                (hangs_on)
             }
             form method="post" action={ (account_path(view)) "/closing" } {
                 (csrf_field(csrf))

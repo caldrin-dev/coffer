@@ -46,50 +46,26 @@ async fn groups_follow_the_tier_order() {
 
     let body = admin.get(PAGE).await.body;
 
-    let headings = [
-        "Must pay</h2>",
-        "Essentials</h2>",
-        "Flexible</h2>",
-        "Saving toward</h2>",
-        "Income</h2>",
-    ];
-    let places: Vec<usize> = headings.iter().map(|heading| at(&body, heading)).collect();
-    assert!(places.is_sorted(), "groups in the tier order: {places:?}");
-    for (heading, mark) in [
-        ("Must pay</h2>", "tier-must-pay"),
-        ("Essentials</h2>", "tier-essentials"),
-        ("Flexible</h2>", "tier-flexible"),
-        ("Saving toward</h2>", "tier-saving"),
+    let row = |name: &str| {
+        let from = at(&body, &format!("\">{name}</a></span>"));
+        body[from..].split_once("</li>").unwrap().0
+    };
+    for (name, mark, word) in [
+        ("Rent", "tier-must-pay", "Must pay"),
+        ("Groceries", "tier-essentials", "Essentials"),
+        ("Hobbies", "tier-flexible", "Flexible"),
+        ("Holiday", "tier-saving", "Saving toward"),
     ] {
         let mark =
-            format!("<span class=\"tier-mark {mark}\" aria-hidden=\"true\"></span>{heading}");
-        assert!(body.contains(&mark), "{heading} carries its mark");
+            format!("<span class=\"tier-mark {mark}\" aria-hidden=\"true\"></span> {word}</span>");
+        assert!(row(name).contains(&mark), "{name} carries its bucket");
     }
-    let rows = |name: &str| at(&body, &format!("<span class=\"item-title\">{name}</span>"));
-    assert!(rows("Rent") > places[0] && rows("Rent") < places[1]);
-    assert!(rows("Groceries") > places[1] && rows("Groceries") < rows("Cleaner"));
-    assert!(
-        rows("Cleaner") < places[2],
-        "the paused one last in its group"
-    );
-    assert!(rows("Hobbies") > places[2] && rows("Hobbies") < places[3]);
-    assert!(rows("Holiday") > places[3] && rows("Holiday") < places[4]);
-    assert!(rows("Salary") > places[4]);
-
-    // Another household, with a bill alone: groups with nothing in them aren't shown.
-    let other = crate::forecast::world().await;
-    let mut other_admin = super::admin(&other).await;
-    let rent = other.expense("Rent").await.to_string();
-    post(&mut other_admin, PAGE, &monthly_bill("Rent", &rent)).await;
-    let body = other_admin.get(PAGE).await.body;
-    assert!(body.contains("Must pay</h2>"));
-    for heading in [
-        "Essentials</h2>",
-        "Flexible</h2>",
-        "Saving toward</h2>",
-        "Income</h2>",
-    ] {
-        assert!(!body.contains(heading), "no empty {heading}");
+    assert!(!row("Salary").contains("tier-mark"), "income has none");
+    assert!(row("Cleaner").contains("Paused · Budget, every month"));
+    let last = at(&body, ">Cleaner</a>");
+    for name in ["Hobbies", "Salary", "Holiday", "Groceries"] {
+        let before = at(&body, &format!(">{name}</a>")) < last;
+        assert!(before, "the paused one comes after {name}");
     }
 }
 

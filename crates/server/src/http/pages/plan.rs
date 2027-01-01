@@ -1,16 +1,31 @@
 //! The plan page: the household's planned items (bills, budgets, income, one-offs and goals)
-//! in words, grouped by tier, and the forms that add, change, pause and delete them. Every
-//! read and write goes through the service the API uses, so who may do what, what an item may
-//! hold and the audit stay in one place; the page only leaves out the forms a viewer could not
+//! in words, what is left to pay by hand first (`plan/list.rs`), and the form that adds one. An
+//! item's own page (`plan/edit.rs`) changes, pauses and deletes it and says how a bill is paid.
+//! Every read and write goes through the service the API uses, so who may do what, what an item
+//! may hold and the audit stay in one place; the page only leaves out the forms a viewer could not
 //! use.
 
+mod answer;
+mod cancel;
 mod change;
 mod delete;
+mod dues;
 mod edit;
 mod form;
+mod how;
+mod how_paid;
+mod list;
 mod names;
+mod paid_here;
 mod waiting;
 mod words;
+
+pub(super) use dues::{Late, days};
+pub(super) use how::{card_in_sentence, joined, listed};
+pub(super) use list::bills_over;
+#[cfg(test)]
+pub(super) use paid_here::Hangs;
+pub(super) use paid_here::{PaidBill, card_or_account, missing, paid_bills};
 
 use std::collections::HashMap;
 
@@ -21,7 +36,7 @@ use coffer_domain::forecast::LineSource;
 use coffer_domain::identity::Actor;
 use coffer_domain::ids::{AccountId, CategoryId, PlannedItemId};
 use coffer_domain::money::{Currency, Money};
-use coffer_domain::plan::{CalendarMonth, PlanTier};
+use coffer_domain::plan::CalendarMonth;
 use maud::{Markup, html};
 
 use super::account::viewer;
@@ -31,12 +46,12 @@ use super::{PageError, PageSession, refused};
 use crate::http::AppState;
 use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
+use crate::ledger::bills::BillsByItem;
 use crate::ledger::categories::CategoryGroupView;
 use crate::ledger::forecast::ForecastOptions;
-use crate::ledger::plan_items::PlannedItemView;
 use crate::themes::Look;
 use form::Choices;
-use words::{direction_word, schedule_words, tier_class, tier_word, type_word};
+use list::Listed;
 
 const PAGE: &str = "/plan";
 
@@ -49,9 +64,14 @@ pub fn routes() -> Routes {
         .route("/plan/bill-names", post(Class::Write, names::save))
         .route(
             "/plan/{id}",
-            get(Class::Read, edit::edit_page).post(Class::Write, change::update),
+            get(Class::Read, edit::show).post(Class::Write, change::update),
         )
         .route("/plan/{id}/active", post(Class::Write, edit::set_active))
+        .route("/plan/{id}/how-paid", post(Class::Write, how_paid::save))
+        .route(
+            "/plan/{id}/how-paid/cancel",
+            post(Class::Write, cancel::cancel),
+        )
         .route(
             "/plan/{id}/planned-later/drop",
             post(Class::Write, waiting::drop_waiting),
@@ -148,6 +168,22 @@ async fn csrf_if_writer<'a>(
         .then_some(viewer.csrf.as_str())
 }
 
+/// The bills of `only` one item or of each, as the list of bills has them. `None` when the viewer
+/// may not read them or they can't be read: the plan is shown without how they are paid.
+async fn bills_read(
+    state: &AppState,
+    actor: &Actor,
+    only: Option<PlannedItemId>,
+) -> Option<BillsByItem> {
+    match state.ledger.bills_by_item(actor, only).await {
+        Ok(bills) => Some(bills),
+        Err(error) => {
+            tracing::warn!(%error, "how the plan's bills are paid can't be read");
+            None
+        }
+    }
+}
+
 /// What is linked to a goal so far.
 struct GoalSoFar {
     /// In its own currency.
@@ -205,16 +241,23 @@ async fn plan_page(
         .await
         .map_err(refused)?;
     // Paused items last, each part in the order they were added; the page keeps that order
-    // inside each tier's group.
+    // inside each group.
     items.sort_by_key(|item| !item.active);
     let loaded = Loaded::read(&state, &actor).await?;
     let goals = goal_spent(&state, &actor).await;
+    let bills = bills_read(&state, &actor, None).await;
     let viewer = viewer(&state, &session).await;
     let frame = frame(&state, &session, &viewer).await;
     let csrf = csrf_if_writer(&state, &actor, &viewer).await;
-    let names = Names::new(&loaded, this_month(&state).await?);
+    let listed = Listed {
+        items: &items,
+        names: &Names::new(&loaded, this_month(&state).await?),
+        goals: &goals,
+        bills: bills.as_ref(),
+        can_write: csrf.is_some(),
+    };
     let content = html! {
-        (content(frame.look, &items, &names, &goals, &loaded.choices(), csrf))
+        (content(frame.look, &listed, &loaded.choices(), csrf))
         @if let Some(csrf) = csrf { (names::card(&state, &actor, csrf).await) }
     };
     Ok(page(&frame, "Plan", &content).into_response())
@@ -252,41 +295,19 @@ impl<'a> Names<'a> {
     }
 }
 
-fn content(
-    look: Look,
-    items: &[PlannedItemView],
-    names: &Names<'_>,
-    goals: &HashMap<PlannedItemId, GoalSoFar>,
-    choices: &Choices<'_>,
-    csrf: Option<&str>,
-) -> Markup {
+fn content(look: Look, listed: &Listed<'_>, choices: &Choices<'_>, csrf: Option<&str>) -> Markup {
     html! {
         h1 { "Plan" }
         p {
             "The bills, budgets, income, one-offs and goals the forecast counts on. "
             a href="/forecast" { "See the forecast" }
         }
-        @if items.is_empty() {
+        @if listed.items.is_empty() {
             section.card id="items" {
                 (empty_state(look, "Nothing planned yet. Add the bills and budgets you expect, so the forecast has them."))
             }
         } @else {
-            div id="items" {
-                @for group in GROUPS {
-                    @let members: Vec<&PlannedItemView> =
-                        items.iter().filter(|item| item.tier == group).collect();
-                    @if !members.is_empty() {
-                        section.card id={ "group-" (group.map_or("income", PlanTier::as_str)) } {
-                            (group_heading(group))
-                            ul.items {
-                                @for item in members {
-                                    (item_row(item, names, goals.get(&item.id), csrf))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            (listed.draw())
         }
         @if let Some(csrf) = csrf {
             section.card id="add-item" {
@@ -303,90 +324,6 @@ fn content(
                         a href="/categories" { "Add one on the categories page" }
                         " first."
                     }
-                }
-            }
-        }
-    }
-}
-
-/// The groups of the page in order: each tier, from the one that must be paid to the one
-/// saved toward, then income, which has none.
-const GROUPS: [Option<PlanTier>; 5] = [
-    Some(PlanTier::MustPay),
-    Some(PlanTier::Essentials),
-    Some(PlanTier::Flexible),
-    Some(PlanTier::SavingToward),
-    None,
-];
-
-/// A group's heading: the tier's mark and word, or Income.
-fn group_heading(group: Option<PlanTier>) -> Markup {
-    html! {
-        h2.tier-heading {
-            @if let Some(tier) = group {
-                span.tier-mark.(tier_class(tier)) aria-hidden="true" {}
-                (tier_word(tier))
-            } @else {
-                "Income"
-            }
-        }
-    }
-}
-
-fn item_row(
-    item: &PlannedItemView,
-    names: &Names<'_>,
-    goal_spent: Option<&GoalSoFar>,
-    csrf: Option<&str>,
-) -> Markup {
-    let category = names.category(item.category);
-    let account = item
-        .account_hint
-        .and_then(|account| names.accounts.get(&account).copied());
-    html! {
-        li.item id={ "item-" (item.id) } {
-            div.item-main {
-                span.item-title { (item.name) }
-                span.item-meta {
-                    (type_word(&item.schedule, item.direction, item.spending)) " · "
-                    (magnitude(item.amount)) " " (direction_word(item.direction)) " · "
-                    (category)
-                    @if let Some(account) = account { " · on " (account) }
-                }
-                span.item-meta { (schedule_words(&item.schedule)) }
-                @for later in waiting::lines(item, names) {
-                    p.status { (later) }
-                }
-                @if let Some(goal) = goal_spent {
-                    span.item-meta { "Spent from it so far " (magnitude(goal.spent)) }
-                    @if !goal.apart.is_empty() {
-                        @let amounts: Vec<String> = goal.apart.iter().copied().map(linked_apart).collect();
-                        span.item-meta {
-                            "Linked in another currency, so not counted: " (amounts.join(", "))
-                        }
-                    }
-                }
-                @if let Some(notes) = &item.notes {
-                    span.item-meta { (notes) }
-                }
-            }
-            @if !item.active {
-                span.chip.chip-quiet { "Paused" }
-            }
-            @if let Some(csrf) = csrf {
-                div.item-actions {
-                    a.btn href={ (PAGE) "/" (item.id) } { "Change" }
-                    form method="post" action={ (PAGE) "/" (item.id) "/active" } {
-                        (csrf_field(csrf))
-                        @if item.active {
-                            input type="hidden" name="active" value="no";
-                            button.btn type="submit" { "Pause" }
-                        } @else {
-                            input type="hidden" name="active" value="yes";
-                            button.btn type="submit" { "Resume" }
-                        }
-                    }
-                    a.btn href={ (PAGE) "/" (item.id) "/delete" } { "Delete" }
                 }
             }
         }

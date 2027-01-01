@@ -96,6 +96,19 @@ fn until(end_on: Option<Date>) -> String {
     end_on.map_or_else(String::new, |end| format!(", until {}", day(end)))
 }
 
+/// How often it repeats, without its first day: "every 3 months". `None` for what doesn't.
+pub(super) fn rhythm_words(schedule: &PlanSchedule) -> Option<String> {
+    match *schedule {
+        PlanSchedule::Recurring {
+            every,
+            unit,
+            end_on,
+            ..
+        } => Some(format!("every {}{}", interval(every, unit), until(end_on))),
+        PlanSchedule::OneOff { .. } | PlanSchedule::Goal { .. } => None,
+    }
+}
+
 /// What a recurring item is from the month `since` on, `amount` being its amount then: how often,
 /// and the first day it falls on from then.
 pub(super) fn due_words(amount: &str, schedule: &PlanSchedule, since: CalendarMonth) -> String {

@@ -2,6 +2,7 @@
 //! next, and each month reads the one in force in it, so a new day or rhythm never moves a past
 //! month's dates. A one-off and a goal have one schedule for every month.
 
+use jiff::Span;
 use jiff::civil::Date;
 
 use super::{CalendarMonth, MonthSpan, PlanError, PlanItemType, PlanSchedule};
@@ -129,6 +130,26 @@ impl PlanSchedules {
     #[must_use]
     pub fn occurrences_in(&self, month: CalendarMonth) -> Vec<Date> {
         super::occurrences_in(&self.in_force(month), month)
+    }
+
+    /// Whether the item falls on `day` or on any later one.
+    #[must_use]
+    pub fn falls_from(&self, day: Date) -> bool {
+        self.timeline.iter().any(|one| {
+            let from = one.span.from.map_or(day, |from| day.max(from.first_day()));
+            let until = one.span.until.map(CalendarMonth::first_day);
+            let after_end = match one.schedule {
+                PlanSchedule::Recurring { end_on, .. } => end_on,
+                PlanSchedule::OneOff { on } => Some(on),
+                PlanSchedule::Goal { .. } => return false,
+            };
+            let after_end = after_end.map(|end| end.saturating_add(Span::new().days(1)));
+            match until.into_iter().chain(after_end).min() {
+                Some(until) => !one.schedule.occurrences(from, until).is_empty(),
+                // It goes on for ever.
+                None => true,
+            }
+        })
     }
 
     /// Whether the item recurs over `month`, whether or not a date falls there

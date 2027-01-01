@@ -30,9 +30,12 @@ use super::bill_names::{BillSaidBy, is_listed_since, listed_from, month_of};
 use super::{Ledger, LedgerError, digest_of};
 use crate::bills::stored::{LinkIdle, NoBill, StoredBills, is_open};
 
+mod by_item;
 mod lowered;
 mod of_item;
 pub(crate) mod ways;
+
+pub(crate) use self::by_item::{BillsByItem, BillsOfItem};
 
 /// Under the name it has in the API.
 pub use coffer_domain::bills::BillState as BillStatus;

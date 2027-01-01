@@ -185,7 +185,7 @@ impl Ways {
         open.any(|one| one.name.as_str().trim().to_lowercase() == text)
     }
 
-    pub(super) fn has_account(&self, account: AccountId) -> bool {
+    pub(in crate::ledger) fn has_account(&self, account: AccountId) -> bool {
         self.accounts.contains_key(&account)
     }
 
@@ -292,7 +292,11 @@ impl Ways {
     }
 
     /// The items that `account` pays by the word that holds `today` or one that waits.
-    pub(super) fn paid_from(&self, account: AccountId, today: Date) -> BTreeSet<PlannedItemId> {
+    pub(in crate::ledger) fn paid_from(
+        &self,
+        account: AccountId,
+        today: Date,
+    ) -> BTreeSet<PlannedItemId> {
         let items = self.words.keys().copied();
         let is_named = |one: &BillWayRecord| one.way.account() == Some(account);
         let paid = items.filter(|item| {
@@ -303,7 +307,7 @@ impl Ways {
     }
 
     /// All words of `item` as its revision covers them: ids and never a name.
-    pub(super) fn as_read(&self, item: PlannedItemId) -> impl Serialize + '_ {
+    pub(in crate::ledger) fn as_read(&self, item: PlannedItemId) -> impl Serialize + '_ {
         let words = self.of(item).iter().map(|one| {
             let said_by = BillSaidBy::new(one.by, one.at);
             (audit_field(one.way.fact()), one.from, &one.way, said_by)

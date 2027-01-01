@@ -49,6 +49,23 @@ pub fn csrf_field(csrf: &str) -> Markup {
     html! { input type="hidden" name="csrf" value=(csrf); }
 }
 
+/// Why a form didn't go through, beside the field with the id `field` that has to be put right.
+pub fn refusal(field: &str, why: Option<&str>) -> Markup {
+    html! {
+        @if let Some(why) = why {
+            span.notice role="alert" id={ (field) "-refused" } { (why) }
+        }
+    }
+}
+
+/// The `aria-describedby` of the field with the id `field`: why it was refused ([`refusal`]), then
+/// its hint.
+pub fn described_by(field: &str, why: Option<&str>, hint: Option<&str>) -> Option<String> {
+    let refused = why.map(|_| format!("{field}-refused"));
+    let all: Vec<String> = refused.into_iter().chain(hint.map(str::to_owned)).collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 /// A full page.
 pub fn page(frame: &Frame<'_>, title: &str, content: &Markup) -> Markup {
     page_with_scripts(frame, title, content, &[])
