@@ -206,6 +206,29 @@ async fn an_agents_later_word_is_announced_and_goes() {
     assert_eq!(cards.said(&phone).await, said);
 }
 
+/// It names the account as well, but what the member says first takes it away: nothing is left to
+/// move on its day.
+#[tokio::test]
+async fn an_agents_later_word_for_the_same_card_goes_too() {
+    let mut cards = Cards::new().await;
+    let phone = cards.bill("Phone", &[], true).await;
+    let harbour = json!({"paid_from": {"other": "Harbour card"}, "from": NEXT_MONTH});
+    cards.plan.agent_says(&phone, harbour).await;
+    let back = json!({"paid_from": {"account": cards.blue}, "from": "2026-12-10"});
+    cards.plan.agent_says(&phone, back).await;
+    let opened = cards.blue_page().await;
+    let green = cards.green.clone();
+
+    let reply = cards.moves(&opened, &green, SOON).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let said = [
+        "Blue card from 2026-11-01 by an agent",
+        "Green card from 2026-11-20 by a member",
+    ];
+    assert_eq!(cards.said(&phone).await, said);
+}
+
 #[tokio::test]
 async fn what_is_over_or_no_bill_by_then_stays_and_a_paused_bill_moves() {
     let mut cards = Cards::new().await;
