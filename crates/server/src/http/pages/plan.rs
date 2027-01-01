@@ -25,7 +25,7 @@ pub(super) use how::{card_in_sentence, joined, listed};
 pub(super) use list::bills_over;
 #[cfg(test)]
 pub(super) use paid_here::Hangs;
-pub(super) use paid_here::{PaidBill, card_or_account, paid_bills};
+pub(super) use paid_here::{PaidBill, card_or_account, missing, paid_bills};
 
 use std::collections::HashMap;
 

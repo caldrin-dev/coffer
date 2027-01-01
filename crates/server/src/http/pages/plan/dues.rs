@@ -57,19 +57,16 @@ impl LateBills {
         joined(&bills.collect::<Vec<_>>())
     }
 
-    /// "Phone and Water (1 November) and Yoga (2 November)": the dates once for those that share
-    /// them.
+    /// "Phone and Water (1 November)" when all share their dates, and else as [`Self::each`]: a list
+    /// of lists would have more than one "and".
     fn by_dates(&self) -> String {
-        let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
-        for (name, on) in &self.bills {
-            match groups.iter_mut().find(|(dates, _)| dates == on) {
-                Some((_, names)) => names.push(name.clone()),
-                None => groups.push((on, vec![name.clone()])),
+        match self.bills.as_slice() {
+            [(_, dates), others @ ..] if others.iter().all(|(_, on)| on == dates) => {
+                let names = self.bills.iter().map(|(name, _)| name.clone());
+                format!("{} ({dates})", joined(&names.collect::<Vec<_>>()))
             }
+            _ => self.each(),
         }
-        let groups = groups.iter();
-        let groups = groups.map(|(on, names)| format!("{} ({on})", joined(names)));
-        joined(&groups.collect::<Vec<_>>())
     }
 }
 

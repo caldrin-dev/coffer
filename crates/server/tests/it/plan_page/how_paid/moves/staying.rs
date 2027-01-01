@@ -40,7 +40,8 @@ async fn a_bill_that_moves_says_which_later_card_stays() {
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
 
-    let stays = "These move: Phone and Rent. Phone still goes to Green card on 1 December 2026.";
+    assert!(form.contains("These move: Phone and Rent."), "{form}");
+    let stays = "Phone still goes to Green card on 1 December 2026.";
     assert!(form.contains(stays), "{form}");
     assert!(!form.contains("Rent still goes"), "it is cancelled: {form}");
 
@@ -52,6 +53,55 @@ async fn a_bill_that_moves_says_which_later_card_stays() {
         "Green card from 2026-12-01 by a member",
     ];
     assert_eq!(cards.said(&phone).await, said);
+}
+
+/// Green card stays, and the return to Blue card is what the move takes away.
+#[tokio::test]
+async fn a_return_that_the_move_takes_away_is_said() {
+    let mut cards = Cards::new().await;
+    let club = cards
+        .leaving("Rowing club", &[("anchor_on", "2026-11-25")])
+        .await;
+    let (blue, green) = (cards.blue.clone(), cards.green.clone());
+    let back = [("paid_from", blue.as_str()), ("from", "2026-12-20")];
+    cards.plan.saves(&club, &back).await;
+    let opened = cards.blue_page().await;
+
+    let form = words(&opened, "move-bills");
+    let reply = cards.moves(&opened, &green, SOON).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let gone = "Rowing club still goes to Green card on 1 December 2026, and no longer comes back to \
+                Blue card on 20 December 2026.";
+    assert!(form.contains(gone), "{form}");
+    let said = [
+        "Blue card from 2026-11-01 by an agent",
+        "Green card from 2026-11-20 by a member",
+        "Green card from 2026-12-01 by a member",
+        "Green card from 2026-12-20 by a member",
+    ];
+    assert_eq!(cards.said(&club).await, said);
+}
+
+/// Only an earlier day moves a past one-off, which may take a date that nobody saw paid: a person
+/// chooses such a day, and the form of an open account never offers it.
+#[tokio::test]
+async fn a_form_from_whose_day_nothing_moves_says_so() {
+    let mut cards = Cards::new().await;
+    let once = [("type", "one_off"), ("on", "2026-11-03")];
+    cards.bill("Chimney sweep", &once, false).await;
+    let page = cards.blue_page().await;
+    assert_eq!(
+        value_of(&section(&page, "move-bills"), "from"),
+        "2026-11-15"
+    );
+
+    let form = words(&page, "move-bills");
+
+    let none = "Nothing moves from 15 November 2026. From 15 November 2026 on, this stays as it is: \
+                Chimney sweep is for 3 November 2026, before that day.";
+    assert!(form.contains(none), "{form}");
+    assert!(!form.contains("moves:") && !form.contains("These move"));
 }
 
 #[tokio::test]

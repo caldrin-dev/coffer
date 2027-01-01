@@ -6,6 +6,7 @@
 //! [`Ledger::move_bills`]: crate::ledger::Ledger::move_bills
 
 mod closing;
+mod taking;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -254,16 +255,16 @@ impl Paid {
         bills.filter(|one| one.hangs.is_any).count()
     }
 
-    /// The names of the bills that move from the day that the form has, in the order of the list,
-    /// then of any that the list leaves out.
-    fn moving(&self) -> Vec<String> {
+    /// The bills that move from the day that the form has, in the order of the list, then any that
+    /// the list leaves out.
+    fn moving(&self) -> Vec<&PaidHere> {
         let moving = self.of.items.iter().filter(|one| one.stays.is_none());
         let mut moving: Vec<&PaidHere> = moving.collect();
         moving.sort_by_key(|one| {
             let place = self.bills.iter().position(|bill| bill.item == one.item);
             place.unwrap_or(self.bills.len())
         });
-        moving.into_iter().map(|one| one.name.clone()).collect()
+        moving
     }
 
     /// Those of the ledger's items that the page lists as bills to come: nobody expects one that is
@@ -304,14 +305,15 @@ impl Paid {
         let rows = |bills: &[&PaidBill]| html! { ul.items { @for one in bills { (one.row) } } };
         // Autopay takes nothing from a closed account.
         let to_do = to_do(&bills).filter(|_| !closed);
-        let are_only_unseen = !bills.is_empty() && bills.iter().all(|one| one.hangs.is_only_unseen);
+        let only_unseen = bills.iter().filter(|one| one.hangs.is_only_unseen).count();
         html! {
             @if !self.bills.is_empty() || self.of.has_unreadable {
                 section.card id="bills-it-pays" {
                     h2 {
                         @if closed && self.hanging() > 0 { "Bills still set to this account" }
-                        @else if are_only_unseen { "Payments not seen yet" }
-                        @else { "Bills it pays" }
+                        @else if only_unseen == 0 { "Bills it pays" }
+                        @else if only_unseen == bills.len() { "Payments not seen yet" }
+                        @else { "Bills it pays, and payments not seen yet" }
                     }
                     @if let Some(words) = to_do { p { (words) } }
                     @if self.of.has_unreadable {
@@ -344,12 +346,7 @@ impl Paid {
                     format!("{name} is a budget or income in {month}, so nothing pays it then.")
                 }
                 Stays::AnotherPays => match &bill.hangs.before_change {
-                    Some((dates, then)) => {
-                        format!(
-                            "{name} is still paid from {} on {dates}, then {then}.",
-                            view.name
-                        )
-                    }
+                    Some(before) => before.said(name, &view.name, &view.name),
                     None => format!("{name} isn't paid from {} any more by then.", view.name),
                 },
             })
@@ -376,35 +373,39 @@ impl Paid {
     }
 
     /// What is said for later of the bills that move and holds after the move too: other cards, as
-    /// far as it doesn't cancel them.
+    /// far as it doesn't cancel them, each with the return to this account that it takes away.
     fn still_going(&self, view: &AccountView) -> Vec<String> {
+        let mut lines = Vec::new();
         let moving = self.listed_to_come().into_iter();
-        let moving = moving.filter(|(one, _)| one.stays.is_none());
-        let words = moving.flat_map(|(one, _)| {
+        for (one, _) in moving.filter(|(one, _)| one.stays.is_none()) {
             let of = self.of.read.of(one.item);
             let waiting = of.map_or(&[][..], |of| &of.item.how_paid.paid_from.waiting);
-            let mut before = None;
-            let kept = waiting.iter().filter_map(move |word| {
-                let (on, card) = (word.from?, word.value.as_ref());
+            // `None` while the account that the bills move to pays it.
+            let mut before: Option<Option<&PaidFromView>> = None;
+            for word in waiting {
+                let Some(on) = word.from else { continue };
                 if one.goes.iter().any(|(goes, _)| *goes == on) {
-                    return None;
+                    continue;
                 }
-                let is_moved =
-                    matches!(card, Some(PaidFromView::Account(paid)) if paid.id == view.id);
-                let says = (!is_moved).then_some(card);
-                let is_change = says != before;
-                before = says;
-                let (name, on) = (&one.name, day(on));
-                says.filter(|_| is_change).map(|card| match card {
-                    Some(card) => {
-                        format!("{name} still goes to {} on {on}.", card_in_sentence(card))
+                let card = word.value.as_ref();
+                let (name, day) = (&one.name, day(on));
+                if one.says_from.contains(&on) {
+                    if let (Some(kept), Some(line)) = (before.take(), lines.last_mut()) {
+                        let it = if kept.is_none() { "it " } else { "" };
+                        let account = &view.name;
+                        *line =
+                            format!("{line}, and {it}no longer comes back to {account} on {day}");
                     }
-                    None => format!("From {on} it still isn't known what pays {name}."),
-                })
-            });
-            kept.collect::<Vec<_>>()
-        });
-        words.collect()
+                } else if before != Some(card) {
+                    before = Some(card);
+                    lines.push(card.map_or_else(
+                        || format!("From {day} it still isn't known what pays {name}"),
+                        |card| format!("{name} still goes to {} on {day}", card_in_sentence(card)),
+                    ));
+                }
+            }
+        }
+        lines.into_iter().map(|line| format!("{line}.")).collect()
     }
 
     fn form(&self, view: &AccountView, csrf: &str) -> Markup {
@@ -442,7 +443,8 @@ impl Paid {
             typed.map(|typed| typed.why.message.as_str())
         };
         let (no_account, no_day) = (why(Field::To), why(Field::From));
-        let (moving, staying) = (self.moving(), self.staying(view));
+        let moving: Vec<String> = self.moving().iter().map(|one| one.name.clone()).collect();
+        let staying = self.staying(view);
         // Beside a day that can't be chosen stand the bills of the one the form starts with.
         let is_of_another_day = from != self.of.day.to_string();
         let moves = match (is_of_another_day, moving.len()) {
@@ -489,12 +491,15 @@ impl Paid {
                         @if !view.closed { " If it no longer works, choose an earlier day." }
                     }
                 }
-                @if !moving.is_empty() {
+                @if moving.is_empty() {
+                    p { "Nothing moves from " (day(self.of.day)) "." }
+                } @else {
                     p {
                         @if is_of_another_day { "From " (day(self.of.day)) ", " }
                         (moves) ": " strong { (joined(&moving)) "." }
                     }
                 }
+                @if let Some(unseen) = self.taken_unseen() { p.notice { (unseen) } }
                 @for line in self.still_going(view) { p { (line) } }
                 @if !staying.is_empty() {
                     p { "From " (day(self.of.day)) " on, this stays as it is:" }
@@ -525,8 +530,8 @@ fn to_put_right(err: &LedgerError) -> Option<(Option<Field>, Notice)> {
         LedgerError::Conflict(_, OTHERS_MOVE) => (
             StatusCode::CONFLICT,
             None,
-            "Not moved yet. From that day, other bills move than the page showed, or more is \
-             cancelled. Look at them again, then move them.",
+            "Not moved yet. From that day, other bills move than the page showed, or more goes with \
+             them. Look at what it says below, then move them.",
         ),
         LedgerError::Conflict(_, UNREADABLE_BILL) => (
             StatusCode::CONFLICT,

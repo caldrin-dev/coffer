@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use super::super::super::post;
+use super::super::due::pays;
 use super::super::{NEXT_MONTH, section, words};
 use super::{Cards, SOON};
 
@@ -47,7 +48,7 @@ async fn closing_an_account_says_what_is_still_paid_from_it() {
     assert!(words(&page, "bills-it-pays").contains("Rent"));
     assert!(!words(&page, "closing").contains("still paid from it"));
     let green = cards.green.clone();
-    let reply = cards.moves(&page, &green, NEXT_MONTH).await;
+    let reply = cards.moves(&page, &green, "2026-11-01").await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "from a closed one too");
 }
 
@@ -71,15 +72,59 @@ async fn a_payment_before_the_change_day_is_said_before_closing() {
             "Cleaner is still paid from it on 20 November and 27 November 2026, then {TO_GREEN}. \
              Close the card after the last of these payments, or move the bill sooner."
         ),
-        format!(
-            "Phone is still paid from it on 1 November 2026 (no payment seen yet), then {TO_GREEN}. \
-             {after}"
-        ),
         format!("Rent {TO_GREEN}."),
     ] {
         assert!(closing.contains(&said), "{said}\n{closing}");
     }
     assert!(closing.contains("Move its bills to another account"));
+}
+
+/// The card can't pay on a day that passed: that payment is to be checked, and the card waits only
+/// for those to come.
+#[tokio::test]
+async fn a_past_unseen_date_of_a_bill_that_leaves_later_is_to_be_checked() {
+    let mut cards = Cards::new().await;
+    cards.leaving("Phone", &[]).await;
+    let weekly = [("unit", "weeks"), ("anchor_on", "2026-11-06")];
+    cards.leaving("Cleaner", &weekly).await;
+    let power = cards.leaving("Power", &[("anchor_on", "2026-11-10")]).await;
+    pays(&cards.plan, &power, ("2026-11-10", "2026-11-11"), 100_000).await;
+    let club = cards.leaving("Rowing club", &[]).await;
+    let blue = cards.blue.clone();
+    let back = [("paid_from", blue.as_str()), ("from", "2026-12-20")];
+    cards.plan.saves(&club, &back).await;
+
+    let page = cards.blue_page().await;
+
+    let closing = words(&page, "closing");
+    for said in [
+        format!(
+            "Phone: no payment seen yet for 1 November 2026, which was to be paid from it. It \
+             {TO_GREEN}. Check that payment before you close the card."
+        ),
+        format!(
+            "Cleaner: no payments seen yet for 6 November and 13 November 2026, which were to be \
+             paid from it. It is still paid from the card on 20 November and 27 November 2026, then \
+             {TO_GREEN}. Check those payments first. Close the card after the last one, or move the \
+             bill sooner."
+        ),
+        format!(
+            "Power: not all paid yet for 10 November 2026, which was to be paid from it. It \
+             {TO_GREEN}. Check that payment before you close the card."
+        ),
+        format!(
+            "Rowing club: no payment seen yet for 1 November 2026, which was to be paid from it. It \
+             {TO_GREEN} and comes back to it on 20 December 2026. Check that payment, and move the \
+             bill, before you close the card."
+        ),
+    ] {
+        assert!(closing.contains(&said), "{said}\n{closing}");
+    }
+    let past = ["on 1 November", "on 6 November", "on 10 November"];
+    for on in past {
+        let still = format!("still paid from it {on}");
+        assert!(!closing.contains(&still), "{closing}");
+    }
 }
 
 /// What was paid before its day takes nothing from the card any more.

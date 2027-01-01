@@ -5,8 +5,9 @@
 //! a time, and is refused where a member spoke.
 //!
 //! The page carries two digests: of all that decides about the bills, so that a list that changed
-//! since moves nothing, and of which bills move from the day it was drawn for and which words of
-//! agents go with them, so that nothing else moves or goes from another day before the person saw it.
+//! since moves nothing, and of which bills move from the day it was drawn for, which words of agents
+//! go with them and which open dates they take off the account's page, so that nothing else moves or
+//! goes from another day before the person saw it.
 //!
 //! The page lists one more kind of item, which no move touches: what something else pays now, or
 //! that is no bill any more, with an open date that the account had to pay.
@@ -78,6 +79,11 @@ pub(crate) struct PaidHere {
     pub(crate) stays: Option<Stays>,
     /// What agents said pays it later, each with its day: a move from an earlier day takes it away.
     pub(crate) goes: Vec<(Date, Option<PaidFromView>)>,
+    /// The days of its words from which a move says the other account, but for a one-off's.
+    pub(crate) says_from: Vec<Date>,
+    /// The dates that came, that nothing closed and that the account had to pay until a move puts
+    /// them on the other account: nobody saw them paid, and its page no longer shows them.
+    pub(crate) takes: Vec<Date>,
 }
 
 /// What an account pays, now or later.
@@ -98,6 +104,7 @@ pub(crate) struct AccountBills {
 
 /// The items that one account pays, and all that decides what a move does to them.
 struct Found {
+    today: Date,
     this_month: CalendarMonth,
     stored: StoredBills,
     ways: Ways,
@@ -150,6 +157,8 @@ struct Moved {
     days: Vec<Option<Date>>,
     /// The days of what agents said that goes.
     goes: Vec<Date>,
+    /// The open dates that the account had to pay and that the other one gets.
+    takes: Vec<Date>,
 }
 
 /// What a move from one day does to each item, or why it leaves it.
@@ -161,9 +170,11 @@ impl Done {
         all.filter_map(|(item, moved)| Some((*item, moved.as_ref().ok()?)))
     }
 
-    /// Of which bills move and the days of what goes with each, whatever else is said of them.
+    /// Of which bills move, the days of what goes with each and the open dates it takes along,
+    /// whatever else is said of them.
     fn digest(&self) -> Result<String, LedgerError> {
-        let moved = self.moved().map(|(item, moved)| (item, &moved.goes));
+        let moved = self.moved();
+        let moved = moved.map(|(item, moved)| (item, &moved.goes, &moved.takes));
         digest_of(&("bills that move", moved.collect::<Vec<_>>()))
     }
 }
@@ -184,6 +195,7 @@ impl Found {
         Ok(Self {
             items: ways.paid_from(account, today),
             stored: StoredBills::read(tx, today, month).await?,
+            today,
             this_month: month,
             ways,
         })
@@ -262,6 +274,38 @@ impl Found {
         others.filter_map(|one| one.from).collect()
     }
 
+    /// The open dates of `item` that `account` had to pay and that a move from `day`, which says the
+    /// other account from each of `says_from`, puts on that one. A date of before anybody spoke goes
+    /// by what holds today, as the page has it, so a move from today or earlier takes it too.
+    fn taken_dates(
+        &self,
+        item: PlannedItemId,
+        account: AccountId,
+        (day, says_from): (Date, &[Option<Date>]),
+    ) -> Vec<Date> {
+        let word_on = |on: Date| {
+            in_force(
+                words_of(&self.ways, item),
+                Some(on),
+                |one: &&BillWayRecord| one.from,
+            )
+        };
+        let is_taken = |due: Date| {
+            let said = word_on(due).map(|word| (due, word));
+            let held = said.or_else(|| Some((self.today, word_on(self.today)?)));
+            held.is_some_and(|(on, word)| {
+                // The move says it from its own day when the word holds since before that.
+                let from = word.from.max(Some(day));
+                let is_said = says_from.contains(&None) || (day <= on && says_from.contains(&from));
+                names(word, account) && is_said
+            })
+        };
+        let open = self.stored.bills.of(item);
+        let open = open.filter(|bill| bill.state == BillState::Open);
+        let dates = open.map(|bill| bill.id.on);
+        dates.filter(|due| is_taken(*due)).collect()
+    }
+
     /// What a move from `day` by `speaker` does to each of `records`, or why it leaves it.
     fn done_by(
         &self,
@@ -274,7 +318,8 @@ impl Found {
                 let first = days.first().copied();
                 let goes = first.map(|first| self.taken_away(*id, account, (first, speaker)));
                 let goes = goes.unwrap_or_default();
-                Moved { days, goes }
+                let takes = self.taken_dates(*id, account, (day, &days));
+                Moved { days, goes, takes }
             });
             (*id, moved)
         });
@@ -305,9 +350,9 @@ impl Found {
 }
 
 impl Ledger {
-    /// What `account` pays, now or later, and what a move from `day` would leave as it is: from the
-    /// first of next month, or of this one if nothing moves from then, unless `day` is one that a
-    /// move may start on.
+    /// What `account` pays, now or later, and what a move from `day` would do to it: from the first
+    /// of next month, or from today if nothing moves from then, unless `day` is one that a move may
+    /// start on. A closed account's starts on the first of this month.
     ///
     /// # Errors
     ///
@@ -335,28 +380,30 @@ impl Ledger {
         let firsts = [days.0, this, next];
         let day = day.filter(|day| in_reach(*day, this_month));
         let day = day.unwrap_or_else(|| {
-            // A closed account pays nothing any more, so its bills move from this month on.
-            let is_open = found.ways.is_open(account);
-            let starts = if is_open { [next, this] } else { [this, next] };
             let some_move = |day: &Date| records.values().any(|item| moves_from(item, *day));
-            starts.into_iter().find(some_move).unwrap_or(this)
+            if found.ways.is_open(account) {
+                // Never an earlier day: it would offer to take dates that nobody saw paid.
+                return Some(next).filter(some_move).unwrap_or(today);
+            }
+            // A closed account pays nothing any more, so its bills move from this month on.
+            [this, next].into_iter().find(some_move).unwrap_or(this)
         });
         let done = found.done_by(&records, account, (day, Speaker::of(actor)));
         let items = records.values().map(|item| {
-            let (stays, goes) = match done.0.get(&item.id) {
-                Some(Ok(moved)) => (None, moved.goes.as_slice()),
-                Some(Err(stays)) => (Some(*stays), &[][..]),
-                None => (None, &[][..]),
-            };
-            let goes = goes.iter();
+            let done = done.0.get(&item.id);
+            let moved = done.and_then(|done| done.as_ref().ok());
+            let goes = moved.into_iter().flat_map(|moved| &moved.goes);
+            let says_from = moved.into_iter().flat_map(|moved| &moved.days);
             PaidHere {
                 item: item.id,
                 name: item.name.as_str().to_owned(),
                 can_move: firsts.iter().any(|first| moves_from(item, *first)),
-                stays,
+                stays: done.and_then(|done| done.as_ref().err().copied()),
                 goes: goes
                     .map(|on| (*on, found.ways.paid_on(item.id, *on).1))
                     .collect(),
+                says_from: says_from.copied().flatten().collect(),
+                takes: moved.map_or_default(|moved| moved.takes.clone()),
             }
         });
         let when = (today, this_month);
@@ -383,8 +430,8 @@ impl Ledger {
     /// [`Self::authorize_plan_write`] allows it; [`LedgerError::NotFound`] for an unknown account;
     /// [`LedgerError::Invalid`] for the same account, a closed or unknown one, a day out of reach,
     /// or one from which no bill moves; [`LedgerError::Conflict`] when the bills aren't as they were
-    /// shown, other bills move from that day than were shown to, or something of one can't be read;
-    /// storage failures.
+    /// shown, other bills move from that day than were shown to, or take along more that was said or
+    /// that nobody saw paid, or something of one can't be read; storage failures.
     pub async fn move_bills(
         &self,
         actor: &Actor,

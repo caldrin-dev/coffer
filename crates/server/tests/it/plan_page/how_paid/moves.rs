@@ -197,7 +197,7 @@ async fn the_last_bill_of_this_month_or_an_open_one_of_last_month_can_still_move
     let fence = cards.bill("Fence", &once(SOON), true).await;
     let opened = cards.blue_page().await;
     let form = section(&opened, "move-bills");
-    assert_eq!(value_of(&form, "from"), "2026-11-01");
+    assert_eq!(value_of(&form, "from"), "2026-11-15", "else today");
     assert!(words(&opened, "move-bills").contains("This bill will be paid from"));
     let green = cards.green.clone();
 
@@ -317,7 +317,7 @@ async fn a_one_off_that_became_income_stays() {
 #[tokio::test]
 async fn a_form_sent_twice_says_why_the_second_moved_nothing() {
     let mut cards = Cards::new().await;
-    cards.bill("Rent", &[], true).await;
+    cards.bill("Rent", &[("anchor_on", SOON)], true).await;
     let opened = cards.blue_page().await;
     let green = cards.green.clone();
     let first = cards.moves(&opened, &green, "2026-11-01").await;
@@ -652,7 +652,9 @@ async fn the_bills_said_to_move_do_and_those_said_to_stay_do_not() {
     let (_, staying) = rest.split_once("<ul>").unwrap();
     let (staying, _) = staying.split_once("</ul>").unwrap();
     let staying = staying.split("<li>").skip(1);
-    let mut staying: Vec<&str> = staying.filter_map(|line| line.split(' ').next()).collect();
+    let mut staying: Vec<&str> = staying
+        .filter_map(|line| line.split([' ', ':']).next())
+        .collect();
 
     let reply = cards.moves(&opened, &green, NEXT_MONTH).await;
 

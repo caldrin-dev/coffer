@@ -193,7 +193,7 @@ async fn a_late_autopay_bill_is_said_outside_the_fold_from_five_days_on() {
     );
 }
 
-/// Whoever pays them, and with a day once for those that share it.
+/// Whoever pays them: one list, with a day said once when all share it.
 #[tokio::test]
 async fn an_account_says_all_its_late_bills_in_one_sentence() {
     let mut plan = Plan::new().await;
@@ -204,14 +204,19 @@ async fn an_account_says_all_its_late_bills_in_one_sentence() {
         ("Water", "2026-11-01", Value::Null),
         ("Yoga", "2026-11-02", json!(false)),
     ] {
+        if name == "Yoga" {
+            let listed = words(&account_page(&mut plan, &blue).await, "bills-it-pays");
+            let late = "No payment was seen yet for Internet, Phone and Water (1 November).";
+            assert!(listed.contains(late), "{listed}");
+        }
         let how = json!({"autopay": autopay, "paid_from": {"account": blue}});
         bill(&mut plan, name, on, ("2026-11-01", how)).await;
     }
 
     let listed = words(&account_page(&mut plan, &blue).await, "bills-it-pays");
 
-    let late = "No payment was seen yet for Internet, Phone and Water (1 November) and Yoga (2 \
-                November).";
+    let late = "No payment was seen yet for Internet (1 November), Phone (1 November), Water (1 \
+                November) and Yoga (2 November).";
     assert!(listed.contains(late), "{listed}");
     assert_eq!(listed.matches("No payment was").count(), 1, "{listed}");
 }

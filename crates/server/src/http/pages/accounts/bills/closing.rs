@@ -7,10 +7,7 @@ use jiff::civil::Date;
 use maud::{Markup, html};
 
 use super::{Paid, are, names, them};
-use crate::http::pages::plan::{PaidBill, card_or_account, days, joined, listed};
-
-/// Bills by name, each with its dates of one kind.
-type Dated<'a> = [(&'a str, &'a [Date])];
+use crate::http::pages::plan::{PaidBill, card_or_account, days, joined, listed, missing};
 
 impl Paid {
     pub(super) fn before_closing(&self, kind: AccountKind) -> Markup {
@@ -56,7 +53,8 @@ fn to_check(bills: &[&PaidBill], today: Date, what: &str) -> Option<String> {
         [] => {}
         [(name, on)] => {
             let payments = if on.len() == 1 { "payment" } else { "payments" };
-            parts.push(one_bill(name, &format!("no {payments} seen yet"), on));
+            let state = format!("no {payments} seen yet");
+            parts.push(missing(name, &state, on, "it"));
         }
         several => parts.push(format!(
             "No payment seen yet for these, which were to be paid from it: {}.",
@@ -65,7 +63,9 @@ fn to_check(bills: &[&PaidBill], today: Date, what: &str) -> Option<String> {
     }
     match in_part.as_slice() {
         [] => {}
-        [(name, on)] if unseen.is_empty() => parts.push(one_bill(name, "not all paid yet", on)),
+        [(name, on)] if unseen.is_empty() => {
+            parts.push(missing(name, "not all paid yet", on, "it"));
+        }
         several if unseen.is_empty() => parts.push(format!(
             "Not all paid yet for these, which were to be paid from it: {}.",
             each(several, today)
@@ -83,15 +83,11 @@ fn to_check(bills: &[&PaidBill], today: Date, what: &str) -> Option<String> {
     })
 }
 
-fn one_bill(name: &str, state: &str, on: &[Date]) -> String {
-    let was = if on.len() == 1 { "was" } else { "were" };
-    let on = days(on, None);
-    format!("{name}: {state} for {on}, which {was} to be paid from it.")
-}
-
 /// "Phone (20 October) and Water (1 November)".
-fn each(bills: &Dated<'_>, today: Date) -> String {
-    let bills = bills.iter();
-    let bills = bills.map(|(name, on)| format!("{name} ({})", days(on, Some(today.year()))));
+pub(super) fn each(bills: &[(&str, impl AsRef<[Date]>)], today: Date) -> String {
+    let bills = bills.iter().map(|(name, on)| {
+        let on = days(on.as_ref(), Some(today.year()));
+        format!("{name} ({on})")
+    });
     joined(&bills.collect::<Vec<_>>())
 }

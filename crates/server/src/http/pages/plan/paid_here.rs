@@ -45,7 +45,103 @@ pub(in crate::http::pages) struct Open {
 
 impl Open {
     fn is_empty(&self) -> bool {
-        self.unseen.is_empty() && self.in_part.is_empty()
+        self.count() == 0
+    }
+
+    fn count(&self) -> usize {
+        self.unseen.len() + self.in_part.len()
+    }
+
+    /// What is missing of the bill `name` on these dates, which `payer` had to pay, if anything is.
+    fn said(&self, name: &str, payer: &str) -> Option<String> {
+        if self.unseen.is_empty() {
+            let on = &self.in_part;
+            return (!on.is_empty()).then(|| missing(name, "not all paid yet", on, payer));
+        }
+        let payments = if self.unseen.len() == 1 {
+            "no payment seen yet"
+        } else {
+            "no payments seen yet"
+        };
+        let mut words = missing(name, payments, &self.unseen, payer);
+        if !self.in_part.is_empty() {
+            let are = if self.in_part.len() == 1 { "is" } else { "are" };
+            words = format!("{words} {} {are} not all paid.", days(&self.in_part, None));
+        }
+        Some(words)
+    }
+
+    /// "that payment" or "those payments".
+    fn those(&self) -> &'static str {
+        if self.count() == 1 {
+            "that payment"
+        } else {
+            "those payments"
+        }
+    }
+}
+
+/// "Phone: no payment seen yet for 1 November 2026, which was to be paid from it.", `payer` being
+/// "it".
+pub(in crate::http::pages) fn missing(name: &str, state: &str, on: &[Date], payer: &str) -> String {
+    let was = if on.len() == 1 { "was" } else { "were" };
+    let on = days(on, None);
+    format!("{name}: {state} for {on}, which {was} to be paid from {payer}.")
+}
+
+/// What the account has to pay before the later day on which something else takes over.
+pub(in crate::http::pages) struct BeforeChange {
+    /// Its dates that came: the account can't pay on those any more, only be checked for them.
+    open: Open,
+    to_come: Vec<Date>,
+    /// What takes over, and when, in words.
+    then: String,
+}
+
+impl BeforeChange {
+    /// `None` when nothing is left to pay before that day.
+    fn of(
+        of: &BillsOfItem,
+        account: AccountId,
+        until: (Date, Option<&PaidFromView>),
+    ) -> Option<Self> {
+        let to_come = of.to_come.iter().copied().filter(|on| *on < until.0);
+        let (open, to_come) = (open_from(of, account), to_come.collect::<Vec<_>>());
+        let then = goes(until);
+        let is_any = !open.is_empty() || !to_come.is_empty();
+        is_any.then_some(Self {
+            open,
+            to_come,
+            then,
+        })
+    }
+
+    /// Of the bill `name`, which `payer` pays until then, called `again` when it is named twice.
+    pub(in crate::http::pages) fn said(&self, name: &str, payer: &str, again: &str) -> String {
+        let then = &self.then;
+        let on = days(&self.to_come, None);
+        match self.open.said(name, payer) {
+            None => format!("{name} is still paid from {payer} on {on}, then {then}."),
+            Some(open) if self.to_come.is_empty() => format!("{open} It {then}."),
+            Some(open) => format!("{open} It is still paid from {again} on {on}, then {then}."),
+        }
+    }
+
+    /// What to do about it before the account, called `what`, is closed.
+    fn advice(&self, what: &str) -> String {
+        let those = self.open.those();
+        match (self.open.is_empty(), self.to_come.len()) {
+            (true, 1) => {
+                format!("Close the {what} after that payment, or move the bill sooner.")
+            }
+            (true, _) => format!(
+                "Close the {what} after the last of these payments, or move the bill sooner."
+            ),
+            (false, 0) => format!("Check {those} before you close the {what}."),
+            (false, _) => format!(
+                "Check {those} first. Close the {what} after the last one, or move the bill sooner."
+            ),
+        }
     }
 }
 
@@ -62,9 +158,9 @@ pub(in crate::http::pages) struct Hangs {
     pub(in crate::http::pages) is_any: bool,
     /// Whether the account has nothing to do with it any more but for `left`.
     pub(in crate::http::pages) is_only_unseen: bool,
-    /// When the account pays it today and something else does later: the dates it still has to pay
-    /// before that, and what comes then, in words.
-    pub(in crate::http::pages) before_change: Option<(String, String)>,
+    /// When the account pays it today and something else does later: what it has to pay before that,
+    /// if anything.
+    pub(in crate::http::pages) before_change: Option<BeforeChange>,
 }
 
 /// What an account is called in a sentence.
@@ -118,23 +214,6 @@ fn open_from(of: &BillsOfItem, account: AccountId) -> Open {
     }
 }
 
-/// The dates before `until` that `account` still has to pay, in words, and how many: the open ones,
-/// then those to come.
-fn still_due(of: &BillsOfItem, account: AccountId, until: Date) -> Option<(String, usize)> {
-    let Open { unseen, in_part } = open_from(of, account);
-    let to_come = of.to_come.iter().copied().filter(|on| *on < until);
-    let all: [(Vec<Date>, &str); 3] = [
-        (unseen, " (no payment seen yet)"),
-        (in_part, " (not all paid yet)"),
-        (to_come.collect(), ""),
-    ];
-    let count = all.iter().map(|(dates, _)| dates.len()).sum();
-    let words = all.iter().filter(|(dates, _)| !dates.is_empty());
-    let words = words.map(|(dates, state)| format!("{}{state}", days(dates, None)));
-    let words: Vec<_> = words.collect();
-    (count > 0).then(|| (words.join(" and "), count))
-}
-
 /// "goes to Green card on 1 December 2026": what takes over at the end of a stretch, and when.
 fn goes((on, card): (Date, Option<&PaidFromView>)) -> String {
     let on = day(on);
@@ -144,23 +223,34 @@ fn goes((on, card): (Date, Option<&PaidFromView>)) -> String {
     )
 }
 
-/// The sentence of a bill that an account called `what` pays in `all` of several stretches, `due`
-/// being the dates it still has to pay in the one that holds today.
-fn comes_back(name: &str, all: &[Stretch<'_>], due: Option<&str>, what: &str) -> String {
+/// The sentences of a bill that an account called `what` pays in `all` of several stretches, `due`
+/// being what it has to pay in the one that holds today.
+fn comes_back(name: &str, all: &[Stretch<'_>], due: Option<&BeforeChange>, what: &str) -> String {
+    let open = due.and_then(|due| Some((due.open.said(name, "it")?, due.open.those())));
+    let to_come = due.map_or(&[][..], |due| &due.to_come);
     let mut parts = Vec::new();
     for (nth, one) in all.iter().enumerate() {
-        match (one.from.map(day), due) {
-            (None, Some(dates)) => parts.push(format!("is still paid from it on {dates}")),
-            (None, None) => {}
-            (Some(from), _) if nth == 0 => {
-                parts.push(format!("will be paid from it from {from}"));
+        match one.from.map(day) {
+            None if to_come.is_empty() => {}
+            None => {
+                let on = days(to_come, None);
+                let payer = open
+                    .as_ref()
+                    .map_or("it".to_owned(), |_| format!("the {what}"));
+                parts.push(format!("is still paid from {payer} on {on}"));
             }
-            (Some(from), _) => parts.push(format!("comes back to it on {from}")),
+            Some(from) if nth == 0 => parts.push(format!("will be paid from it from {from}")),
+            Some(from) => parts.push(format!("comes back to it on {from}")),
         }
         parts.extend(one.until.map(goes));
     }
     let parts = joined(&parts);
-    format!("{name} {parts}. Move it before you close the {what}.")
+    match open {
+        None => format!("{name} {parts}. Move it before you close the {what}."),
+        Some((open, those)) => format!(
+            "{open} It {parts}. Check {those}, and move the bill, before you close the {what}."
+        ),
+    }
 }
 
 /// What hangs on `account`, called `what`, for the bill `item` with a date still to come.
@@ -169,13 +259,10 @@ fn hangs(item: &PlannedItemView, of: &BillsOfItem, (account, what): (AccountId, 
     let mut hangs = Hangs::default();
     let all = stretches(&of.item.how_paid, account);
     let first = all.first().filter(|one| one.from.is_none());
-    let due = first.and_then(|one| still_due(of, account, one.until?.0));
-    if let (Some((dates, _)), Some(until)) = (&due, first.and_then(|one| one.until)) {
-        hangs.before_change = Some((dates.clone(), goes(until)));
-    }
+    hangs.before_change = first.and_then(|one| BeforeChange::of(of, account, one.until?));
+    let due = hangs.before_change.as_ref();
     let [one] = all.as_slice() else {
         if !all.is_empty() {
-            let due = due.as_ref().map(|(dates, _)| dates.as_str());
             hangs.line = Some(comes_back(name, &all, due, what));
             hangs.is_any = true;
         }
@@ -189,16 +276,9 @@ fn hangs(item: &PlannedItemView, of: &BillsOfItem, (account, what): (AccountId, 
             return hangs;
         }
         (None, Some(then), None) => format!("{name} {then}."),
-        (None, Some(then), Some((dates, count))) => {
-            let after = if count == 1 {
-                "that payment"
-            } else {
-                "the last of these payments"
-            };
-            format!(
-                "{name} is still paid from it on {dates}, then {then}. Close the {what} after \
-                 {after}, or move the bill sooner."
-            )
+        (None, Some(_), Some(due)) => {
+            let said = due.said(name, "it", &format!("the {what}"));
+            format!("{said} {}", due.advice(what))
         }
         (Some(from), None, _) => format!("{name} will be paid from it from {from}."),
         (Some(from), Some(then), _) => {
