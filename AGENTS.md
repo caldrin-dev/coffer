@@ -160,7 +160,7 @@ The database runs as a local Dolt server that `bd` starts on demand. Its data li
   `plan/how_paid.rs` says how a bill is paid and sends what a person corrects to `Ledger::answer_bills`, and `plan/paid_here.rs`, an account's bills as rows for its own page; items added,
   changed, paused and deleted after a page that asks, in `plan/edit.rs`, `plan/delete.rs`, with
   `plan/change.rs` sending only what a person changed and `plan/waiting.rs` what waits for a later month,
-  `plan/names.rs` the form "Who your bills pay", the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
+  `plan/names.rs` the form "Who your bills pay", `plan/dues.rs` what a bill's open dates say and when one on autopay is late, the shared form in `plan/form.rs` and its words in `plan/words.rs`), whose `net_worth.rs` is the read-only net worth page
   and its `chart.rs`, an SVG drawn in integers, whose `areas.rs` is what a token may change
   (the area choices, the form and its route), whose `accounts/` is the accounts list and each
   account's page with its balances, with forms to create, change, close and reopen an account and

@@ -19,12 +19,13 @@ use maud::{Markup, html};
 use serde::Deserialize;
 
 use super::change::Refusal;
+use super::dues::Dues;
 use super::edit::{item_id, item_page, may_write};
 use super::how::{
     autopay_now, autopay_words, card_in_sentence, card_now, card_words, is_bill, later,
     paid_from_words,
 };
-use super::list::{month_paid, unpaid_since};
+use super::list::month_paid;
 use super::{Names, PAGE, refused};
 use crate::http::AppState;
 use crate::http::pages::amounts::{day, magnitude};
@@ -388,6 +389,7 @@ pub(super) fn answer_card(
     members: &BTreeMap<MemberId, String>,
 ) -> Markup {
     let how = &of.item.how_paid;
+    let dues = Dues::of(of, read.today);
     let sayers = Sayers {
         members,
         zone: &read.zone,
@@ -404,13 +406,13 @@ pub(super) fn answer_card(
             h2.answer-label { "How it is paid" }
             p.answer-words { (answer(how)) }
             @if let Some(open) = left_open(how) { p { (open) } }
-            @if let Some(on) = unpaid_since(of) {
-                p { "No payment matched yet for the one of " (day(on)) "." }
-            }
-            @if let Some(paid) = month_paid(of, names) { p { (paid) } }
+            @for line in dues.missing() { p { (line) } }
+            @if let Some(early) = dues.early() { p { (early) } }
             @if let Some(next) = &of.next {
-                p { "The next one, " (magnitude(next.amount)) ", is due on " (day(next.due_on)) "." }
+                p { (dues.next(next.due_on)) " · " (magnitude(next.amount)) }
             }
+            @for line in dues.out_of_sight() { p { (line) } }
+            @if let Some(paid) = month_paid(of, names) { p { (paid) } }
             @if let Some(last) = &of.item.last_paid_from {
                 p { "The last " (last.bills) " were paid from " (last.account.name) "." }
             }

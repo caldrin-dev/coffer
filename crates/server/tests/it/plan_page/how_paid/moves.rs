@@ -171,7 +171,7 @@ async fn a_move_keeps_the_words_of_before_and_those_of_other_cards() {
     assert_ne!(autopay["said_by"]["agent"], Value::Null, "nobody spoke");
     assert_eq!(cards.answers().await, before + 2, "one entry for each");
     let listed = words(&cards.page(&green).await, "bills-it-pays");
-    assert!(listed.contains("Blue card · next on 1 December 2026"));
+    assert!(listed.contains("Then 1 December 2026 · Blue card"));
     assert!(listed.contains("From 20 November 2026: Green card"));
 }
 
@@ -698,8 +698,9 @@ async fn bills_that_are_over_are_folded_and_one_still_open_is_not() {
     let mut cards = Cards::new().await;
     let empty = words(&cards.blue_page().await, "closing");
     assert!(!empty.contains("paid from it"));
-    cards.bill("Rent", &[], true).await;
-    cards.bill("Phone", &[], true).await;
+    for name in ["Rent", "Phone"] {
+        cards.bill(name, &[("anchor_on", SOON)], true).await;
+    }
     let page = cards.blue_page().await;
     let both = "Nothing here is for you to pay: both are on autopay.";
     assert!(words(&page, "bills-it-pays").contains(both));

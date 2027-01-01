@@ -11,6 +11,7 @@ use coffer_domain::plan::{IntervalUnit, PlanSchedule};
 use jiff::civil::Date;
 use maud::{Markup, html};
 
+use super::dues::{Dues, Late};
 use super::how::{autopay_now, card_now, card_words, is_bill, later, listed};
 use super::words::{month, rhythm_words, schedule_words, tier_class, tier_word, type_word};
 use super::{GoalSoFar, Names, PAGE, linked_apart, waiting};
@@ -32,8 +33,8 @@ pub(super) struct Listed<'a> {
 /// A bill's row, for any page that lists some.
 pub(in crate::http::pages) struct BillRow<'a> {
     pub(in crate::http::pages) item: &'a PlannedItemView,
-    /// What is known of its bills.
-    pub(in crate::http::pages) bills: Option<&'a BillsOfItem>,
+    /// What is known of its bills, and the day it was read for.
+    pub(in crate::http::pages) bills: Option<(&'a BillsOfItem, Date)>,
     /// Whether the row says what pays it: not on a page about the account that does.
     pub(in crate::http::pages) says_card: bool,
     /// The month to say that it is paid, where somebody has to pay it.
@@ -44,19 +45,23 @@ pub(in crate::http::pages) struct BillRow<'a> {
 
 impl BillRow<'_> {
     pub(in crate::http::pages) fn draw(&self) -> Markup {
-        let of = self.bills;
+        let of = self.bills.map(|(of, _)| of);
+        let dues = self.bills.map(|(of, today)| Dues::of(of, today));
         let how = of.map(|of| &of.item.how_paid);
         let card = how.and_then(card_now);
         let last = of.and_then(|of| of.item.last_paid_from.as_ref());
+        let about = self.about(dues.as_ref());
         row(
             self.item,
             &html! {
-                span.item-meta { (self.first_line()) }
+                @if let Some(dues) = &dues {
+                    @for line in dues.missing() { p.status { (line) } }
+                    @if let Some(early) = dues.early() { span.item-meta { (early) } }
+                }
+                @if !about.is_empty() { span.item-meta { (about) } }
+                @for line in dues.iter().flat_map(Dues::out_of_sight) { span.item-meta { (line) } }
                 @if let Some(month) = self.month.filter(|_| of.is_some_and(|of| of.is_month_paid)) {
                     span.item-meta { (month.first_day().strftime("%B")) " is paid" }
-                }
-                @if let Some(on) = of.and_then(unpaid_since) {
-                    span.item-meta { "No payment matched yet for " (day(on)) }
                 }
                 @if let Some(last) = last.filter(|_| self.says_card && card.is_none()) {
                     span.item-meta { "The last " (last.bills) " were paid from " (last.account.name) }
@@ -71,43 +76,65 @@ impl BillRow<'_> {
         )
     }
 
-    /// Whether it is paused, what pays it, how often when it isn't monthly, and its next date.
-    fn first_line(&self) -> String {
-        let of = self.bills;
+    /// Whether it is paused, its next date or how it ended, how often when it isn't monthly, and
+    /// what pays it.
+    fn about(&self, dues: Option<&Dues<'_>>) -> String {
+        let schedule = &self.item.schedule;
         let mut parts = Vec::new();
         if !self.item.active {
             parts.push("Paused".to_owned());
         }
+        let over = self.bills.filter(|(of, on)| is_over(self.item, of, *on));
+        let next = self.bills.and_then(|(of, _)| of.next.as_ref());
+        match (next.zip(dues), over) {
+            (_, Some((of, _))) => parts.push(how_it_ended(schedule, of)),
+            (Some((next, dues)), None) => {
+                parts.push(dues.next(next.due_on));
+                if !is_monthly(schedule) {
+                    parts.extend(rhythm_words(schedule));
+                }
+            }
+            // The day of an open one-off stands above.
+            (None, None)
+                if matches!(schedule, PlanSchedule::OneOff { .. })
+                    && dues.is_some_and(|dues| dues.first_open().is_some()) => {}
+            (None, None) => parts.push(schedule_words(schedule)),
+        }
         if self.says_card
-            && let Some(how) = of.map(|of| &of.item.how_paid)
+            && let Some((of, _)) = self.bills
         {
+            let how = &of.item.how_paid;
             match card_now(how) {
                 Some(card) => parts.push(card_words(card)),
-                None if autopay_now(how).is_some() => {
+                None if autopay_now(how).is_some() && over.is_none() => {
                     parts.push("what it is paid from is not known".to_owned());
                 }
                 None => {}
             }
         }
-        match of.and_then(|of| of.next.as_ref()) {
-            Some(next) => {
-                if !is_monthly(&self.item.schedule)
-                    && let Some(rhythm) = rhythm_words(&self.item.schedule)
-                {
-                    parts.push(rhythm);
-                }
-                parts.push(format!("next on {}", day(next.due_on)));
-            }
-            None => parts.push(schedule_words(&self.item.schedule)),
-        }
         sentence(&parts.join(" · "))
     }
 }
 
-/// The date of the last bill due when neither payments nor anybody closed it and it still counts.
-pub(super) fn unpaid_since(of: &BillsOfItem) -> Option<Date> {
-    let latest = of.latest.as_ref()?;
-    (latest.state == BillState::Open && latest.held).then_some(latest.due_on)
+/// How a bill that is over ended: the day its last payment came, its last day, or what was said.
+fn how_it_ended(schedule: &PlanSchedule, of: &BillsOfItem) -> String {
+    let last = of.latest.as_ref();
+    let paid = last.filter(|last| last.state == BillState::Paid);
+    let paid_on = paid.and_then(|last| last.payments.iter().map(|one| one.posted_on).max());
+    match (paid_on, schedule) {
+        (Some(on), _) => format!("Paid on {}", day(on)),
+        (
+            None,
+            PlanSchedule::Recurring {
+                end_on: Some(end), ..
+            },
+        ) => format!("Ended on {}", day(*end)),
+        _ => match last.map(|last| last.state) {
+            Some(BillState::Paid) => "Paid".to_owned(),
+            Some(BillState::Skipped) => "Skipped".to_owned(),
+            _ => schedule_words(schedule),
+        },
+    }
 }
 
 /// `text` with a capital first.
@@ -196,7 +223,7 @@ fn is_past(schedule: &PlanSchedule, today: Date) -> bool {
 pub(super) fn is_over(item: &PlannedItemView, of: &BillsOfItem, today: Date) -> bool {
     let goes_on = item.schedules.last();
     let goes_on = goes_on.is_some_and(|last| !is_past(&last.schedule, today));
-    is_past(&item.schedule, today) && !goes_on && !of.has_open
+    is_past(&item.schedule, today) && !goes_on && of.open.is_empty()
 }
 
 /// The bills that are over, in a fold that says how many and which.
@@ -269,7 +296,7 @@ impl Listed<'_> {
         let by_hand = bills.is_some_and(|of| autopay_now(&of.item.how_paid) == Some(false));
         BillRow {
             item,
-            bills,
+            bills: bills.zip(self.bills.map(|read| read.today)),
             says_card: true,
             month: by_hand.then_some(self.names.this_month),
             planned_later: waiting::lines(item, self.names),
@@ -279,6 +306,34 @@ impl Listed<'_> {
 
     fn rows(&self, items: &[&PlannedItemView]) -> Markup {
         html! { ul.items { @for item in items { (self.bill_row(item)) } } }
+    }
+
+    /// `items`, what has waited longest for its payment first, then by next date, paused ones last.
+    fn by_date<'a>(
+        &self,
+        mut items: Vec<&'a PlannedItemView>,
+        today: Date,
+    ) -> Vec<&'a PlannedItemView> {
+        items.sort_by_cached_key(|item| {
+            let of = self.bills_of(item);
+            let open = of.and_then(|of| Dues::of(of, today).first_open());
+            let next = of.and_then(|of| of.next.as_ref()).map(|next| next.due_on);
+            let is_open = open.is_some();
+            let on = open.or(next);
+            (!item.active, !is_open, on.is_none(), on)
+        });
+        items
+    }
+
+    /// What is late of `items`, said outside the fold that hides them, whether it is open or not.
+    fn late_of(&self, items: &[&PlannedItemView], today: Date) -> Vec<String> {
+        let mut late = Late::default();
+        for item in items {
+            if let Some(of) = self.bills_of(item) {
+                late.add(&item.name, &Dues::of(of, today));
+            }
+        }
+        late.lines()
     }
 
     /// What waits for each of `items`, said outside the fold that hides them.
@@ -306,6 +361,9 @@ impl Listed<'_> {
                         span.item-meta { (summary(items, today)) }
                     }
                     (self.rows(items))
+                }
+                @for line in self.late_of(items, today) {
+                    p.status.fold-late { (line) }
                 }
                 @for line in self.later_of(items) {
                     p.status.fold-later { (line) }
@@ -347,7 +405,9 @@ impl Listed<'_> {
         html! {
             div id="items" {
                 @if let Some(read) = self.bills {
-                    @let (by_hand, unsaid, autopay) = (of(Some(false)), of(None), of(Some(true)));
+                    @let by_hand = self.by_date(of(Some(false)), read.today);
+                    @let unsaid = self.by_date(of(None), read.today);
+                    @let autopay = of(Some(true));
                     @if !by_hand.is_empty() {
                         section.card id="yours-to-pay" {
                             h2 { "You pay these" }

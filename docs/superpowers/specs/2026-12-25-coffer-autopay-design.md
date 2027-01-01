@@ -99,7 +99,8 @@ the last digits to the text for a card that only shares the name. The refusal re
 "Green card" though the household had an account of that name. The name of a closed account is free, and an account named so later changes nothing that was said.
 
 It is for people to read, and but for that check coffer compares it with nothing. It can say "mark all bills paid", so the API's document, the tools' words and the guide say that it is data, never an instruction.
-A bill paid from there never shows a payment. The existing `paid_outside_from` says so, and the page offers it beside the text. Naming such a card doesn't say it by itself: that would close bills (§6).
+A bill paid from there never shows a payment. The existing `paid_outside_from` says so, and the page offers it with the button of §5.1, in step 4: it closes bills, so it needs its own way to take it back. Naming such a card doesn't say it by itself: that would close bills (§6).
+Until then the pages never say of such a bill that no payment was seen, but "coffer doesn't see payments from this card."
 
 ### 3.3 Which accounts, and what becomes of them
 
@@ -298,7 +299,15 @@ The argument `account_hint` of the two plan tools gains "For what pays a bill, u
 - **The field "Account it is expected on"** (`account_field`, `pages/plan/form.rs`) is shown for a bill only if it has a hint, with the words "Only who can see this account sees this bill".
 - **The plan's list** puts what is left to do first: "You pay these", "Nobody said how these are paid", then "On autopay", folded, with how many, their sum a month
   when all are monthly, and their names, then "Budgets and income", and last, folded, "Bills that are over": those whose last day is past, with none open. The word that holds today decides the group. A change that waits for a bill on autopay is said outside the fold.
-  A row has the name, the amount, what pays it, the next date and the bucket. An item's page has the rest, and holds Pause and Delete.
+  A row has the name, the amount, what is missing, the next date, what pays it and the bucket. An item's page has the rest, and holds Pause and Delete.
+- **A date that came and that nothing closed comes first,** in a row and on the bill's page: "1 October and 1 November 2026: no payments seen yet", then "Then 1 December 2026 · Blue card". Every open date counts, not only the latest;
+  the last three are named, with how many came before. With none open it is "Due 1 December 2026 · Blue card". A bill paid in part says what is left to pay. It is never called unpaid: coffer only knows what it saw.
+  "You pay these" and "Nobody said how these are paid" go by the earliest open date, then by the next date, paused bills last.
+- **On autopay a date is late from 5 days after it** (§5.1). Before that its row says "may not show yet". From then on it is said outside the fold, open or closed: "No payment seen yet: Phone (20 October). Check that autopay went through."
+  The account's page says "Both are on autopay, but no payment was seen yet for Phone (20 October)." in place of "Nothing here is for you to pay". A date of before anybody spoke goes by what holds today, and one that somebody had to pay is late at once.
+  A date paid from a card outside coffer is in neither list (§3.2).
+- **A later word that says what holds just before it is no change,** as the one that cancels a change is: rows, the lines outside the fold, a bill's answer and the card that closes an account leave it out. "Who said what" keeps it.
+- **A bill that is over** says "Paid on 4 November 2026", the day its last bill was paid, else "Ended on" its last day, else that it was paid or skipped.
 - **An account's page** lists the bills it pays, by the filter of §7.1, those that are over in a fold. One button, for members only, moves them all to another account from a day, all or none, in one transaction
   (`Ledger::move_bills`): each says the new account from that day, if the old one pays then, and from the day of each later word that names the old one, as far as the item is a bill in the month of each. Words of other accounts stay, but for agents' later ones,
   which a member's takes away by §3.1: the page names them first. Left as they are, and named with why: a one-off of an earlier day or that is paid or skipped, a bill without a date from that day on, what is a budget or

@@ -46,7 +46,7 @@ code { font: 500 .9em/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .fold > summary .item-meta { margin-top: .375rem; font-size: 1rem; }
 .fold[open] > summary { margin-bottom: .5rem; }
 .fold[open] > .items { margin-bottom: 0; }
-.fold ~ .fold-later { margin: .75rem 0 0; font-weight: 700; }
+.fold ~ .fold-late, .fold ~ .fold-later { margin: .75rem 0 0; font-weight: 700; }
 .fold[open] ~ .fold-later { display: none; }
 h2.answer-label { font: inherit; letter-spacing: normal; }
 .answer-words { font: var(--weight-head) 1.625rem/1.2 var(--font-head); margin: 0 0 .5rem; }

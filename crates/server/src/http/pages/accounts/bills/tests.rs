@@ -23,6 +23,7 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
         is_over: false,
         autopay: Some(true),
         autopay_stays: true,
+        late: Late::default(),
         goes: None,
     };
     Paid {

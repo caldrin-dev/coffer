@@ -1,6 +1,7 @@
 //! Which bills somebody pays and which are on autopay: the plan's groups, and "How it is paid" on a
 //! bill's page with the form that corrects it, read back through the API. Today is 15 November 2026.
 
+mod due;
 mod moves;
 
 use axum::http::{Method, StatusCode, header};
@@ -168,12 +169,12 @@ async fn bills_are_grouped_by_whether_somebody_has_to_pay_them() {
     let places = places.map(|id| body.find(&format!("id=\"{id}\"")).expect(id));
     assert!(places.is_sorted(), "what is left to do comes first");
     let yours = words(&body, "yours-to-pay");
-    assert!(yours.contains("Rent 1,234.56 USD Checking · next on 1 December 2026"));
-    assert!(yours.contains("No payment matched yet for 1 November 2026"));
+    let open = "1 November 2026: no payment seen yet Then 1 December 2026";
+    assert!(yours.contains(&format!("Rent 1,234.56 USD {open} · Checking")));
     assert!(yours.contains("Must pay"), "its bucket");
     assert!(!yours.contains("Gym"), "its word starts next month");
     let unsaid = words(&body, "not-said");
-    assert!(unsaid.contains("Water 1,234.56 USD Next on 1 December 2026"));
+    assert!(unsaid.contains(&format!("Water 1,234.56 USD {open}")));
     assert!(unsaid.contains("Say how Water is paid"));
     let autopay = section(&body, "on-autopay");
     assert!(
@@ -183,8 +184,8 @@ async fn bills_are_grouped_by_whether_somebody_has_to_pay_them() {
     let (fold, outside) = autopay.split_once("</details>").unwrap();
     let fold = text_of(fold);
     assert!(fold.contains("On autopay 2 bills, 57.00 USD a month: Phone and Gym"));
-    assert!(fold.contains("Harbour card, not in coffer · next on 1 December 2026"));
-    assert!(fold.contains("What it is paid from is not known · next on"));
+    assert!(fold.contains("Due 1 December 2026 · Harbour card, not in coffer"));
+    assert!(fold.contains("Then 1 December 2026 · what it is paid from is not known"));
     let outside = text_of(outside);
     assert!(outside.contains("Phone goes to Checking on 1 December 2026."));
     assert!(outside.contains("Gym, from 1 December 2026: Somebody has to pay it."));
@@ -247,7 +248,7 @@ async fn a_member_corrects_one_fact_and_the_other_stays_the_agents() {
     let page = plan.open(&rent).await.body;
     let said = words(&page, "how-paid");
     assert!(said.contains("Autopay, from Harbour card, not in coffer"));
-    assert!(said.contains("The next one, 1,234.56 USD, is due on 1 December 2026."));
+    assert!(said.contains("Due 1 December 2026 · 1,234.56 USD"));
     assert!(said.contains(
         "Who said what On autopay From 1 November 2026. An agent said it on 15 November 2026."
     ));
@@ -267,7 +268,8 @@ async fn a_member_corrects_one_fact_and_the_other_stays_the_agents() {
     let page = plan.open(&rent).await.body;
     let said = words(&page, "how-paid");
     assert!(said.contains("Paid from Checking Whether it is on autopay is not known."));
-    assert!(words(&plan.list().await, "not-said").contains("Rent 1,234.56 USD Checking · next on"));
+    let unsaid = words(&plan.list().await, "not-said");
+    assert!(unsaid.contains("Then 1 December 2026 · Checking"));
 
     plan.world.close(checking.parse().unwrap()).await;
     let page = plan.open(&rent).await.body;
@@ -391,9 +393,10 @@ async fn an_agents_later_word_goes_only_after_a_warning() {
     assert!(!page.contains("which an agent said"), "a member's stays");
     plan.saves(&rent, &[("from", NEXT_MONTH)]).await;
     let page = words(&plan.open(&rent).await.body, "how-paid");
+    assert!(!page.contains("Red card"), "cancelled");
     assert!(
-        page.contains("From 1 December 2026: Blue card"),
-        "cancelled"
+        !page.contains("From 1 December 2026:"),
+        "and that is no change"
     );
     let how = plan.how(&rent).await;
     assert_eq!(how["autopay"], json!({"now": null, "waiting": []}));
@@ -453,9 +456,15 @@ async fn a_month_is_said_to_be_paid_once_its_payment_came() {
     set(&plan, "2026-11-15T12:00:00Z");
     plan.agent_says(&rent, json!({"autopay": false})).await;
     let category = plan.category.parse().unwrap();
-    for on in ["2026-10-14", "2026-11-14"] {
+    for (on, open) in [
+        (
+            "2026-10-14",
+            "14 October and 14 November 2026: no payments seen yet",
+        ),
+        ("2026-11-14", "14 November 2026: no payment seen yet"),
+    ] {
         let yours = words(&plan.list().await, "yours-to-pay");
-        assert!(yours.contains("No payment matched yet for 14 November 2026"));
+        assert!(yours.contains(&format!("Rent 1,234.56 USD {open} Then 14 December 2026")));
         assert!(!yours.contains("November is paid"), "before {on}");
 
         let (world, none) = (&plan.world, Value::Null);
@@ -468,12 +477,13 @@ async fn a_month_is_said_to_be_paid_once_its_payment_came() {
     }
 
     let yours = words(&plan.list().await, "yours-to-pay");
-    assert!(yours.contains("next on 14 December 2026 November is paid"));
+    let paid = "Due 14 December 2026 · what it is paid from is not known November is paid";
+    assert!(yours.contains(paid));
     assert!(yours.contains("The last 2 were paid from Checking"));
-    assert!(!yours.contains("No payment matched"));
+    assert!(!yours.contains("seen yet"));
     let said = words(&plan.open(&rent).await.body, "how-paid");
     assert!(said.contains(
-        "November 2026 is paid. The next one, 1,234.56 USD, is due on 14 December 2026. The last 2 \
-         were paid from Checking."
+        "Due 14 December 2026 · 1,234.56 USD November 2026 is paid. The last 2 were paid from \
+         Checking."
     ));
 }

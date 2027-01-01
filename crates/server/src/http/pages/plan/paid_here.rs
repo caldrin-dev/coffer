@@ -4,7 +4,8 @@
 use coffer_domain::ids::{AccountId, PlannedItemId};
 use maud::Markup;
 
-use super::how::{autopay_now, card_in_sentence, card_now, is_bill};
+use super::dues::{Dues, Late};
+use super::how::{autopay_now, card_changes, card_in_sentence, card_now, is_bill};
 use super::list::{BillRow, is_over};
 use super::{Loaded, Names, refused, this_month, waiting};
 use crate::http::AppState;
@@ -23,6 +24,8 @@ pub(in crate::http::pages) struct PaidBill {
     pub(in crate::http::pages) autopay: Option<bool>,
     /// Whether that is so from a later day on too, as far as anybody said.
     pub(in crate::http::pages) autopay_stays: bool,
+    /// Its dates of which a payment should have shown by now.
+    pub(in crate::http::pages) late: Late,
     /// "Phone goes to Green card on 1 December 2026.", when the last word names something else.
     pub(in crate::http::pages) goes: Option<String>,
 }
@@ -52,7 +55,7 @@ pub(in crate::http::pages) async fn paid_bills(
         }
         let how = &of.item.how_paid;
         let autopay = autopay_now(how);
-        let last = how.paid_from.waiting.last();
+        let last = card_changes(how).pop();
         let goes = last.filter(|last| !is_account(last.value.as_ref(), account));
         let goes = goes.and_then(|last| {
             let on = day(last.from?);
@@ -61,9 +64,11 @@ pub(in crate::http::pages) async fn paid_bills(
                 |card| format!("{} goes to {} on {on}.", item.name, card_in_sentence(card)),
             ))
         });
+        let mut late = Late::default();
+        late.add(&item.name, &Dues::of(of, read.today));
         let row = BillRow {
             item,
-            bills: Some(of),
+            bills: Some((of, read.today)),
             says_card: !is_account(card_now(how), account),
             month: (autopay == Some(false)).then_some(names.this_month),
             planned_later: waiting::lines(item, &names),
@@ -75,6 +80,7 @@ pub(in crate::http::pages) async fn paid_bills(
             is_over: is_over(item, of, read.today),
             autopay,
             autopay_stays: how.autopay.waiting.iter().all(|word| word.value == autopay),
+            late,
             goes,
         })
     });

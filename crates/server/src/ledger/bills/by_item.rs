@@ -26,8 +26,8 @@ pub(crate) struct BillsOfItem {
     pub(crate) latest: Option<BillView>,
     /// Whether it has bills this month and all of them are paid.
     pub(crate) is_month_paid: bool,
-    /// Whether one that was due is still open, however long ago.
-    pub(crate) has_open: bool,
+    /// Those due today or earlier that nothing closed, however long ago, soonest first.
+    pub(crate) open: Vec<BillView>,
 }
 
 /// The bills of every item with some, on a day of the household.
@@ -85,13 +85,14 @@ fn in_short(
     let has_any = of_month.peek().is_some();
     let is_month_paid = has_any && of_month.all(|bill| bill.state == BillState::Paid);
     let mut to_come = later.iter().filter(|bill| bill.state == BillState::ToCome);
+    let open = past.iter().filter(|bill| bill.state == BillState::Open);
     let view = |bill| shown.ways.say(shown.bill(bill));
     Ok(BillsOfItem {
         item: shown.item(item)?,
         next: to_come.next().map(|bill| view(bill)),
         latest: past.last().map(|bill| view(bill)),
         is_month_paid,
-        has_open: past.iter().any(|bill| bill.state == BillState::Open),
+        open: open.map(|bill| view(bill)).collect(),
     })
 }
 

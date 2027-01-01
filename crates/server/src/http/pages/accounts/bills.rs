@@ -19,7 +19,7 @@ use super::{LIST, Notice, account_path, page_error};
 use crate::http::AppState;
 use crate::http::pages::amounts::day;
 use crate::http::pages::layout::csrf_field;
-use crate::http::pages::plan::{PaidBill, bills_over, card_in_sentence, listed, paid_bills};
+use crate::http::pages::plan::{Late, PaidBill, bills_over, card_in_sentence, listed, paid_bills};
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
@@ -167,26 +167,36 @@ fn names<'a>(bills: impl IntoIterator<Item = &'a PaidBill>) -> Vec<&'a str> {
     bills.into_iter().map(|one| one.name.as_str()).collect()
 }
 
-/// What is left to do for `bills`: nothing, which bills somebody has to pay, and of which nobody
-/// knows.
+/// What is left to do for `bills`: nothing, which of those on autopay are late, which bills
+/// somebody has to pay, and of which nobody knows.
 fn to_do(bills: &[&PaidBill]) -> Option<String> {
     let of = |autopay| {
         let bills = bills.iter().copied();
         names(bills.filter(|one| one.autopay == autopay))
     };
     let (yours, unsaid) = (of(Some(false)), of(None));
+    let on_autopay = bills.iter().filter(|one| one.autopay == Some(true));
+    let late = Late::clause(on_autopay.map(|one| &one.late));
     if yours.is_empty() && unsaid.is_empty() {
-        // One that waits to be paid by hand says so on its row.
-        let all = match bills.len() {
-            _ if !bills.iter().all(|one| one.autopay_stays) => return None,
+        let (all, are) = match bills.len() {
             0 => return None,
-            1 => "it is".to_owned(),
-            2 => "both are".to_owned(),
-            count => format!("all {count} are"),
+            1 => ("it".to_owned(), "is"),
+            2 => ("both".to_owned(), "are"),
+            count => (format!("all {count}"), "are"),
         };
-        return Some(format!("Nothing here is for you to pay: {all} on autopay."));
+        if let Some(late) = late {
+            let mut all = all;
+            all.get_mut(..1).map(str::make_ascii_uppercase);
+            return Some(format!("{all} {are} on autopay, but {late}."));
+        }
+        // One that waits to be paid by hand says so on its row.
+        let stay = bills.iter().all(|one| one.autopay_stays);
+        return stay.then(|| format!("Nothing here is for you to pay: {all} {are} on autopay."));
     }
     let mut parts = Vec::new();
+    if let Some(late) = late {
+        parts.push(format!("On autopay, but {late}."));
+    }
     if !yours.is_empty() {
         parts.push(format!("You pay {} yourself.", listed(&yours)));
     }
