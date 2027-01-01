@@ -185,8 +185,8 @@ async fn a_late_autopay_bill_is_said_outside_the_fold_from_five_days_on() {
     let rent = json!({"autopay": false, "paid_from": {"account": blue}});
     bill(&mut plan, "Rent", "2026-11-21", ("2026-11-01", rent)).await;
     let listed = words(&account_page(&mut plan, &blue).await, "bills-it-pays");
-    let late = "On autopay, but no payment was seen yet for Internet (10 November).";
-    assert!(listed.contains("You pay Rent yourself."));
+    let late = "You pay Rent yourself. Of those on autopay, no payment was seen yet for Internet \
+                (10 November).";
     assert!(
         listed.contains(late),
         "one to pay hides no late one: {listed}"

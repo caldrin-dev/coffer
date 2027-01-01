@@ -194,11 +194,11 @@ fn to_do(bills: &[&PaidBill]) -> Option<String> {
         return stay.then(|| format!("Nothing here is for you to pay: {all} {are} on autopay."));
     }
     let mut parts = Vec::new();
-    if let Some(late) = late {
-        parts.push(format!("On autopay, but {late}."));
-    }
     if !yours.is_empty() {
         parts.push(format!("You pay {} yourself.", listed(&yours)));
+    }
+    if let Some(late) = late {
+        parts.push(format!("Of those on autopay, {late}."));
     }
     if !unsaid.is_empty() {
         let (names, are) = (listed(&unsaid), are(unsaid.len()));
