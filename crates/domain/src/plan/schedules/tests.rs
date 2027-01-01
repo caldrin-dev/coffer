@@ -422,6 +422,46 @@ fn the_dates_before_a_change_are_the_earlier_schedules() {
 }
 
 #[test]
+fn an_item_falls_from_any_day_up_to_its_last_date() {
+    let of_old = monthly(date(2026, 1, 5));
+    let ends = |end| {
+        changed(
+            of_old,
+            &[("2026-11", ending(quarterly(date(2026, 11, 20)), end))],
+        )
+    };
+    let replaced_by_none = ending(monthly(date(2026, 11, 20)), date(2026, 11, 10));
+    let once = PlanSchedule::OneOff {
+        on: date(2026, 11, 3),
+    };
+    let last = date(2027, 2, 20);
+    for (schedules, last, what) in [
+        (ends(last), last, "a new rhythm that ends on its last date"),
+        (
+            ends(date(2027, 5, 19)),
+            last,
+            "one that ends before the next",
+        ),
+        (
+            changed(of_old, &[("2026-11", replaced_by_none)]),
+            date(2026, 10, 5),
+            "the old rhythm, when the new one has no date",
+        ),
+        (PlanSchedules::always(once), date(2026, 11, 3), "a one-off"),
+    ] {
+        let after = last.tomorrow().unwrap();
+        assert!(
+            schedules.falls_from(date(2026, 1, 1)),
+            "{what}: long before"
+        );
+        assert!(schedules.falls_from(last), "{what}: on its last date");
+        assert!(!schedules.falls_from(after), "{what}: the day after");
+    }
+    let endless = changed(of_old, &[("2026-11", quarterly(date(2026, 11, 20)))]);
+    assert!(endless.falls_from(date(2100, 1, 1)), "without an end");
+}
+
+#[test]
 fn only_a_recurring_schedule_changes_by_month() {
     let once = PlanSchedule::OneOff {
         on: date(2026, 11, 3),

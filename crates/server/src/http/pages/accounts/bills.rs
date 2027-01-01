@@ -19,13 +19,13 @@ use super::{LIST, Notice, account_path, page_error};
 use crate::http::AppState;
 use crate::http::pages::amounts::day;
 use crate::http::pages::layout::csrf_field;
-use crate::http::pages::plan::{PaidBill, bills_over, listed, paid_bills, paid_from_words};
+use crate::http::pages::plan::{PaidBill, bills_over, card_in_sentence, listed, paid_bills};
 use crate::http::pages::{PageError, PageForm, PageSession};
 use crate::ledger::LedgerError;
 use crate::ledger::accounts::AccountView;
 use crate::ledger::bill_answers::{
-    AccountBills, LIST_CHANGED, MoveBills, NO_ACCOUNT, NONE_MOVES, PaidHere, SAME_ACCOUNT, Stays,
-    TOO_FAR, UNREADABLE_BILL,
+    AccountBills, LIST_CHANGED, MoveBills, NO_ACCOUNT, NONE_MOVES, OTHERS_MOVE, PaidHere,
+    SAME_ACCOUNT, Stays, TOO_FAR, UNREADABLE_BILL,
 };
 
 const NOT_CHOSEN: &str = "Choose the account that will pay them.";
@@ -40,6 +40,9 @@ pub(super) struct MoveForm {
     /// The digest of the bills that the page showed.
     #[serde(default)]
     shown: String,
+    /// The digest of which of them it showed to move.
+    #[serde(default)]
+    moving: String,
     #[serde(default)]
     to: String,
     #[serde(default)]
@@ -125,6 +128,11 @@ impl Bills {
                 }
             }
         }
+    }
+
+    /// Whether the page has the form, which says why it came back.
+    pub(super) fn has_form(&self) -> bool {
+        matches!(self, Self::Read(paid) if paid.has_form())
     }
 
     /// What is still to be paid from an open account, for the card that closes it.
@@ -249,8 +257,8 @@ impl Paid {
                 Stays::Once(on) => format!("{name} is for {}, before that day.", day(on)),
                 Stays::Done => format!("{name} is paid or skipped already."),
                 Stays::Ended => format!("{name} has no bill on that day or later."),
-                Stays::NoBill(month) => {
-                    let month = month.first_day().strftime("%B %Y");
+                Stays::NoBill(on) => {
+                    let month = on.strftime("%B %Y");
                     format!("{name} is a budget or income in {month}, so nothing pays it then.")
                 }
                 Stays::AnotherPays => {
@@ -266,11 +274,13 @@ impl Paid {
         let words = self.listed_to_come().into_iter().flat_map(|one| {
             one.goes.iter().map(|(on, value)| {
                 let (name, on) = (&one.name, day(*on));
-                if value.is_none() {
-                    return format!("from {on}, it isn't known what pays {name}");
+                match value {
+                    None => format!("from {on}, it isn't known what pays {name}"),
+                    Some(card) => {
+                        let card = card_in_sentence(card);
+                        format!("from {on}, {name} is paid from {card}")
+                    }
                 }
-                let card = paid_from_words(value.as_ref());
-                format!("from {on}, {name} is paid from {card}")
             })
         });
         words.collect()
@@ -308,6 +318,7 @@ impl Paid {
                     form method="post" action={ (account_path(view)) "/bills#move-bills" } {
                         (csrf_field(csrf))
                         input type="hidden" name="shown" value=(self.of.shown);
+                        input type="hidden" name="moving" value=(self.of.moving);
                         label.field {
                             (label) " will be paid from"
                             select.input name="to" required {
@@ -370,8 +381,12 @@ fn to_put_right(err: &LedgerError) -> Option<Notice> {
     let (status, why) = match err {
         LedgerError::Conflict(_, LIST_CHANGED) => (
             StatusCode::CONFLICT,
-            "The bills this account pays changed after the page opened, so nothing was moved. Look \
-             at them again, then move them.",
+            "The bills this account pays changed after the page opened. Look at them again.",
+        ),
+        LedgerError::Conflict(_, OTHERS_MOVE) => (
+            StatusCode::CONFLICT,
+            "From that day, other bills move than the page showed. Look at them again, then move \
+             them.",
         ),
         LedgerError::Conflict(_, UNREADABLE_BILL) => (
             StatusCode::CONFLICT,
@@ -383,7 +398,7 @@ fn to_put_right(err: &LedgerError) -> Option<Notice> {
                 SAME_ACCOUNT => "They are paid from this account already. Choose another one.",
                 NO_ACCOUNT => "That account is closed. Choose an open one.",
                 TOO_FAR => "Choose a day from the first of last month to the last of next month.",
-                NONE_MOVES => "No bill moves from that day. Choose an earlier one.",
+                NONE_MOVES => "No bill moves from that day. Choose another day.",
                 _ => return None,
             };
             (StatusCode::UNPROCESSABLE_ENTITY, why)
@@ -419,8 +434,13 @@ pub(super) async fn move_all(
         (None, _) => invalid(NOT_CHOSEN),
         (_, None) => invalid(NO_DAY),
         (Some(to), Some(from)) => {
-            let shown = form.shown;
-            let asked = MoveBills { to, from, shown };
+            let (shown, moving) = (form.shown, form.moving);
+            let asked = MoveBills {
+                to,
+                from,
+                shown,
+                moving,
+            };
             match state.ledger.move_bills(&actor, id, &asked).await {
                 Ok(()) => {
                     let page = format!("{LIST}/{to}#bills-it-pays");

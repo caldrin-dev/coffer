@@ -45,7 +45,8 @@ pub use how_paid::{HowPaidInput, PaidFromInput};
 pub(crate) use how_paid::{IS_AN_ACCOUNT, NO_ACCOUNT, NO_BILL_THEN, TOO_FAR};
 pub use moving::MoveBills;
 pub(crate) use moving::{
-    AccountBills, LIST_CHANGED, NONE_MOVES, PaidHere, SAME_ACCOUNT, Stays, UNREADABLE_BILL,
+    AccountBills, LIST_CHANGED, NONE_MOVES, OTHERS_MOVE, PaidHere, SAME_ACCOUNT, Stays,
+    UNREADABLE_BILL,
 };
 use of_item::OfItem;
 use outcome::closes_none_for_less;

@@ -32,7 +32,15 @@ pub(super) fn card_now(how: &HowPaid) -> Option<&PaidFromView> {
         .and_then(|word| word.value.as_ref())
 }
 
-/// What pays a bill, by name.
+/// What pays a bill, by name, inside a sentence: what goes on after it isn't said of the card.
+pub(in crate::http::pages) fn card_in_sentence(card: &PaidFromView) -> String {
+    match card {
+        PaidFromView::Account(_) => card_words(card),
+        PaidFromView::Other(label) => format!("{label} (not in coffer)"),
+    }
+}
+
+/// What pays a bill, by name, on a row or at the end of a line.
 pub(super) fn card_words(card: &PaidFromView) -> String {
     match card {
         PaidFromView::Account(account) if account.closed => format!("{} (closed)", account.name),
@@ -51,7 +59,7 @@ pub(super) fn autopay_words(value: Option<bool>) -> &'static str {
 }
 
 /// What a word about the account or card says.
-pub(in crate::http::pages) fn paid_from_words(value: Option<&PaidFromView>) -> String {
+pub(super) fn paid_from_words(value: Option<&PaidFromView>) -> String {
     value.map_or_else(|| "Not known what pays it".to_owned(), card_words)
 }
 
@@ -59,8 +67,8 @@ pub(in crate::http::pages) fn paid_from_words(value: Option<&PaidFromView>) -> S
 pub(super) struct Later {
     on: Date,
     pub(super) words: String,
-    /// Whether it names what will pay.
-    names_card: bool,
+    /// What will pay, as a sentence names it, if the word names it.
+    card: Option<String>,
     pub(super) by_agent: bool,
 }
 
@@ -72,10 +80,10 @@ impl Later {
 
     /// The whole line of the bill called `name`, where the bill itself isn't shown.
     pub(super) fn sentence(&self, name: &str) -> String {
-        if self.names_card {
-            format!("{name} goes to {} on {}.", self.words, day(self.on))
-        } else {
-            format!("{name}, from {}: {}.", day(self.on), self.words)
+        let on = day(self.on);
+        match &self.card {
+            Some(card) => format!("{name} goes to {card} on {on}."),
+            None => format!("{name}, from {on}: {}.", self.words),
         }
     }
 }
@@ -86,7 +94,7 @@ pub(super) fn later(how: &HowPaid) -> Vec<Later> {
         Some(Later {
             on: word.from?,
             words: autopay_words(word.value).to_owned(),
-            names_card: false,
+            card: None,
             by_agent: word.said_by.agent.is_some(),
         })
     });
@@ -94,7 +102,7 @@ pub(super) fn later(how: &HowPaid) -> Vec<Later> {
         Some(Later {
             on: word.from?,
             words: paid_from_words(word.value.as_ref()),
-            names_card: word.value.is_some(),
+            card: word.value.as_ref().map(card_in_sentence),
             by_agent: word.said_by.agent.is_some(),
         })
     });

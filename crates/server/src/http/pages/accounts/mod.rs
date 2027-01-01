@@ -60,6 +60,7 @@ fn account_path(account: &AccountView) -> String {
 
 /// A form that didn't go through, said above the page with the response's status. Its words
 /// are fixed: they never hold what was sent.
+#[derive(Clone)]
 struct Notice {
     status: StatusCode,
     message: String,

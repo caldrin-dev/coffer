@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::super::{audited, post};
 use super::{NEXT_MONTH, PAGE, Plan, chosen, section, value_of, words};
+use crate::pages::forecast::text_of;
 
 const SOON: &str = "2026-11-20";
 
@@ -51,10 +52,35 @@ impl Cards {
 
     /// Sends the form of Blue card's page as `opened` has it, with these answers.
     async fn moves(&mut self, opened: &str, to: &str, from: &str) -> Reply {
-        let shown = value_of(&section(opened, "move-bills"), "shown");
+        let form = section(opened, "move-bills");
+        let drawn = ["shown", "moving"].map(|name| (name, value_of(&form, name)));
+        let mut fields = vec![("to", to), ("from", from)];
+        fields.extend(drawn.iter().map(|(name, value)| (*name, value.as_str())));
         let path = format!("/accounts/{}/bills", self.blue);
-        let fields = [("shown", shown.as_str()), ("to", to), ("from", from)];
         post(&mut self.plan.browser, &path, &fields).await
+    }
+
+    /// Sends it for a day from which other bills move than it says: nothing is written, and the form
+    /// that came back moves them.
+    async fn moves_once_seen(&mut self, opened: &str, to: &str, from: &str) -> String {
+        let before = self.answers().await;
+        let refused = self.moves(opened, to, from).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT);
+        assert_eq!(self.answers().await, before, "nothing was written");
+        let form = section(&refused.body, "move-bills");
+        assert!(text_of(&form).contains("From that day, other bills move than the page showed."));
+        assert_eq!(value_of(&form, "from"), from);
+        assert_eq!(chosen(&form, "to"), to);
+        let reply = self.moves(&refused.body, to, from).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "now they were seen");
+        words(&refused.body, "move-bills")
+    }
+
+    /// Changes the plan of an item.
+    async fn plans(&self, id: &str, change: Value) {
+        let uri = format!("/api/v1/plan-items/{id}");
+        let world = &self.plan.world;
+        world.admin_send(Method::PATCH, &uri, &change).await;
     }
 
     /// Every word of what pays the item that holds today or waits.
@@ -175,9 +201,184 @@ async fn the_last_bill_of_this_month_or_an_open_one_of_last_month_can_still_move
     let moved = ["Green card from its day by a member"];
     assert_eq!(cards.said(&fence).await, moved);
     let opened = cards.blue_page().await;
-    let reply = cards.moves(&opened, &green, "2026-10-01").await;
-    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let form = cards.moves_once_seen(&opened, &green, "2026-10-01").await;
+    assert!(form.contains("Move this bill"));
     assert_eq!(cards.said(&roof).await, moved);
+}
+
+/// The page is drawn for 1 December, when Club is a budget. From an earlier day it is a bill, and
+/// moves as well.
+#[tokio::test]
+async fn bills_that_move_from_another_day_are_shown_before_they_do() {
+    let mut cards = Cards::new().await;
+    cards.bill("Rent", &[], true).await;
+    let club = cards.bill("Club", &[], true).await;
+    let budget = json!({"spending": "budget", "effective_from": "next_month"});
+    cards.plans(&club, budget).await;
+    let opened = cards.blue_page().await;
+    let form = words(&opened, "move-bills");
+    let stays = "Club is a budget or income in December 2026, so nothing pays it then.";
+    assert!(form.contains(stays) && form.contains("Move this bill"));
+    let green = cards.green.clone();
+
+    let form = cards.moves_once_seen(&opened, &green, SOON).await;
+
+    assert!(form.contains("Move these 2 bills") && !form.contains("Club is a budget"));
+    let moved = [
+        "Blue card from 2026-11-01 by an agent",
+        "Green card from 2026-11-20 by a member",
+    ];
+    assert_eq!(cards.said(&club).await, moved);
+}
+
+/// Club is a budget this month and a bill from the next: an earlier day is no help.
+#[tokio::test]
+async fn a_day_from_which_nothing_moves_asks_for_another_be_it_later() {
+    let mut cards = Cards::new().await;
+    let club = cards.bill("Club", &[], true).await;
+    for (spending, month) in [("budget", "this_month"), ("bill", "next_month")] {
+        let change = json!({"spending": spending, "effective_from": month});
+        cards.plans(&club, change).await;
+    }
+    let opened = cards.blue_page().await;
+    let form = section(&opened, "move-bills");
+    assert_eq!(value_of(&form, "from"), NEXT_MONTH);
+    let green = cards.green.clone();
+
+    let reply = cards.moves(&opened, &green, SOON).await;
+
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let form = words(&reply.body, "move-bills");
+    assert!(form.contains("No bill moves from that day. Choose another day."));
+    assert!(form.contains("Club is a budget or income in November 2026"));
+    let said = ["Blue card from 2026-11-01 by an agent"];
+    assert_eq!(cards.said(&club).await, said);
+}
+
+/// Club is a bill on the day of the move and a budget on that of its later word.
+#[tokio::test]
+async fn a_later_word_of_a_month_without_a_bill_stays() {
+    let mut cards = Cards::new().await;
+    let red = card(&cards.plan, "Red card").await;
+    let club = cards.bill("Club", &[], true).await;
+    let blue = cards.blue.clone();
+    for (card, from) in [(&red, NEXT_MONTH), (&blue, "2026-12-10")] {
+        let said = [("paid_from", card.as_str()), ("from", from)];
+        cards.plan.saves(&club, &said).await;
+    }
+    let budget = json!({"spending": "budget", "effective_from": "next_month"});
+    cards.plans(&club, budget).await;
+    let opened = cards.blue_page().await;
+    let green = cards.green.clone();
+
+    let reply = cards.moves(&opened, &green, SOON).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let said = [
+        "Blue card from 2026-11-01 by an agent",
+        "Green card from 2026-11-20 by a member",
+        "Red card from 2026-12-01 by a member",
+        "Blue card from 2026-12-10 by a member",
+    ];
+    assert_eq!(cards.said(&club).await, said);
+}
+
+/// Its card was said while it was a bill: what comes in now is paid from no card.
+#[tokio::test]
+async fn a_one_off_that_became_income_stays() {
+    let mut cards = Cards::new().await;
+    cards.bill("Rent", &[], true).await;
+    let once = [("type", "one_off"), ("on", "2026-12-03")];
+    let refund = cards.bill("Refund", &once, true).await;
+    let gifts = cards.plan.world.category("Gifts", "income").await;
+    let income = json!({"direction": "inflow", "category": gifts});
+    cards.plans(&refund, income).await;
+    let opened = cards.blue_page().await;
+    let form = words(&opened, "move-bills");
+    assert!(form.contains("This bill will be paid from"), "the rent");
+    let before = cards.answers().await;
+    let green = cards.green.clone();
+
+    let reply = cards.moves(&opened, &green, NEXT_MONTH).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let said = ["Blue card from its day by an agent"];
+    assert_eq!(cards.said(&refund).await, said);
+    assert_eq!(cards.answers().await, before + 1, "the rent alone");
+}
+
+/// The first of the two did move them, so the page has no form to say it on.
+#[tokio::test]
+async fn a_form_sent_twice_says_why_the_second_moved_nothing() {
+    let mut cards = Cards::new().await;
+    cards.bill("Rent", &[], true).await;
+    let opened = cards.blue_page().await;
+    let green = cards.green.clone();
+    let first = cards.moves(&opened, &green, "2026-11-01").await;
+    assert_eq!(first.status, StatusCode::SEE_OTHER);
+    let before = cards.answers().await;
+
+    let second = cards.moves(&opened, &green, "2026-11-01").await;
+
+    assert_eq!(second.status, StatusCode::CONFLICT);
+    assert!(!second.body.contains("id=\"move-bills\""));
+    let why = "The bills this account pays changed after the page opened. Look at them again.";
+    assert_eq!(second.body.matches(why).count(), 1);
+    assert_eq!(cards.answers().await, before);
+}
+
+/// One entry for the item, with each word it lost and each it got.
+#[tokio::test]
+async fn the_audit_entry_of_a_move_lists_every_word() {
+    let mut cards = Cards::new().await;
+    let phone = cards.bill("Phone", &[], true).await;
+    let harbour = json!({"paid_from": {"other": "Harbour card"}, "from": NEXT_MONTH});
+    cards.plan.agent_says(&phone, harbour).await;
+    let (blue, green) = (cards.blue.clone(), cards.green.clone());
+    let back = [("paid_from", blue.as_str()), ("from", "2026-12-10")];
+    cards.plan.saves(&phone, &back).await;
+    let opened = cards.blue_page().await;
+
+    let reply = cards.moves(&opened, &green, SOON).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let world = &cards.plan.world;
+    let uri = "/api/v1/audit?limit=200";
+    let (_, audit) = world.send(Method::GET, uri, &world.admin, None).await;
+    let audit: Value = serde_json::from_str(&audit).unwrap();
+    let mut entries = audit["items"].as_array().unwrap().iter();
+    let entry = entries.find(|one| one["action"] == "bills.answer").unwrap();
+    assert_eq!(entry["entity_id"], *phone);
+    let changes = entry["changes"].as_object().unwrap();
+    assert_eq!(changes.keys().collect::<Vec<_>>(), ["bill_paid_from"]);
+    let listed = |side: &str| -> Vec<String> {
+        let text = changes["bill_paid_from"][side].as_str().unwrap();
+        let words: Vec<Value> = serde_json::from_str(text).unwrap();
+        let words = words.iter().map(|word| {
+            let value = word["value"].to_string();
+            let cards = [(&blue, "Blue"), (&green, "Green")];
+            let named = cards.iter().find(|(id, _)| value.contains(id.as_str()));
+            let other = value.contains("Harbour card").then_some("Harbour");
+            let card = named.map(|(_, name)| *name).or(other).unwrap();
+            let by = if word["by_agent"] == true {
+                "an agent"
+            } else {
+                "a member"
+            };
+            format!("{card} from {} by {by}", word["from"].as_str().unwrap())
+        });
+        words.collect()
+    };
+    let lost = [
+        "Harbour from 2026-12-01 by an agent",
+        "Blue from 2026-12-10 by a member",
+    ];
+    assert_eq!(listed("before"), lost);
+    let got = [
+        "Green from 2026-11-20 by a member",
+        "Green from 2026-12-10 by a member",
+    ];
+    assert_eq!(listed("after"), got);
 }
 
 #[tokio::test]
@@ -190,20 +391,45 @@ async fn an_agents_later_word_is_announced_and_goes() {
     let opened = cards.blue_page().await;
     let form = words(&opened, "move-bills");
     assert!(form.contains(
-        "An agent said: from 1 December 2026, Phone is paid from Harbour card, not in coffer. Moving \
+        "An agent said: from 1 December 2026, Phone is paid from Harbour card (not in coffer). Moving \
          the bills from an earlier day takes that away."
     ));
     assert!(form.contains("Phone isn't paid from Blue card any more by then."));
+    let goes = "Phone goes to Harbour card (not in coffer) on 1 December 2026.";
+    assert!(words(&opened, "closing").contains(goes));
+    assert!(words(&cards.plan.list().await, "on-autopay").contains(goes));
     let green = cards.green.clone();
 
-    let reply = cards.moves(&opened, &green, SOON).await;
+    let form = cards.moves_once_seen(&opened, &green, SOON).await;
 
-    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(form.contains("Move these 2 bills"));
     let said = [
         "Blue card from 2026-11-01 by an agent",
         "Green card from 2026-11-20 by a member",
     ];
     assert_eq!(cards.said(&phone).await, said);
+}
+
+/// Club was a budget last month, so a move from then says nothing of it, but one from this month does.
+#[tokio::test]
+async fn what_goes_is_announced_for_a_bill_that_was_none_last_month() {
+    let mut cards = Cards::new().await;
+    let clock = std::sync::Arc::clone(&cards.plan.world.server.clock);
+    clock.set("2026-10-15T12:00:00Z".parse().unwrap());
+    let club = cards.bill("Club", &[], true).await;
+    for (spending, month) in [("budget", "this_month"), ("bill", "next_month")] {
+        let change = json!({"spending": spending, "effective_from": month});
+        cards.plans(&club, change).await;
+    }
+    clock.set("2026-11-15T12:00:00Z".parse().unwrap());
+    let harbour = json!({"paid_from": {"other": "Harbour card"}, "from": NEXT_MONTH});
+    cards.plan.agent_says(&club, harbour).await;
+
+    let form = words(&cards.blue_page().await, "move-bills");
+
+    let goes =
+        "An agent said: from 1 December 2026, Club is paid from Harbour card (not in coffer).";
+    assert!(form.contains(goes));
 }
 
 /// It names the account as well, but what the member says first takes it away: nothing is left to
@@ -373,7 +599,7 @@ async fn a_list_that_changed_since_moves_nothing_until_it_was_seen() {
 
     assert_eq!(refused.status, StatusCode::CONFLICT);
     let form = section(&refused.body, "move-bills");
-    assert!(form.contains("changed after the page opened, so nothing was moved."));
+    assert!(form.contains("changed after the page opened. Look at them again."));
     assert_eq!(value_of(&form, "from"), SOON);
     assert_eq!(chosen(&form, "to"), green);
     for id in [&rent, &phone] {
@@ -429,6 +655,7 @@ async fn an_agents_token_moves_nothing() {
         to: cards.green.parse().unwrap(),
         from: NEXT_MONTH.parse().unwrap(),
         shown: value_of(&section(&opened, "move-bills"), "shown"),
+        moving: value_of(&section(&opened, "move-bills"), "moving"),
     };
     let blue = cards.blue.parse().unwrap();
 

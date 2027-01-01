@@ -117,7 +117,10 @@ async fn draw(
     } else {
         None
     };
+    let why = returned.as_ref().map(|returned| returned.why.clone());
     let bills = Bills::load(state, session, id, returned).await?;
+    // A move refused for an account that pays no bill any more has no form to say so on.
+    let notice = notice.or(why.filter(|_| !bills.has_form()));
     let viewer = viewer(state, session).await;
     let look = session.look(state).await;
     let content = html! {

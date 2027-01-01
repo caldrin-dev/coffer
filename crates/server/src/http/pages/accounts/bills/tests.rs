@@ -33,6 +33,7 @@ fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
             day: date(2026, 12, 1),
             days: (date(2026, 10, 1), date(2026, 12, 31)),
             shown: String::new(),
+            moving: String::new(),
         },
         bills: vec![bill],
         accounts,

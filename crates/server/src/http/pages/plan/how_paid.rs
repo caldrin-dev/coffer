@@ -21,7 +21,8 @@ use serde::Deserialize;
 use super::change::Refusal;
 use super::edit::{item_id, item_page, may_write};
 use super::how::{
-    autopay_now, autopay_words, card_now, card_words, is_bill, later, paid_from_words,
+    autopay_now, autopay_words, card_in_sentence, card_now, card_words, is_bill, later,
+    paid_from_words,
 };
 use super::list::{month_paid, unpaid_since};
 use super::{Names, PAGE, refused};
@@ -444,7 +445,10 @@ fn taken_away(how: &HowPaid) -> Markup {
         autopay.filter_map(|word| Some((autopay_words(word.value).to_owned(), word.from?)));
     let card = how.paid_from.waiting.iter();
     let card = card.filter(|word| word.said_by.agent.is_some());
-    let card = card.filter_map(|word| Some((paid_from_words(word.value.as_ref()), word.from?)));
+    let card = card.filter_map(|word| {
+        let card = word.value.as_ref().map(card_in_sentence);
+        Some((card.unwrap_or_else(|| paid_from_words(None)), word.from?))
+    });
     let list = |words: Vec<(String, Date)>| {
         let words = words.iter();
         let words = words.map(|(what, from)| format!("{what} from {}", day(*from)));

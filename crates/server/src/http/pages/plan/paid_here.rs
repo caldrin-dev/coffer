@@ -4,7 +4,7 @@
 use coffer_domain::ids::{AccountId, PlannedItemId};
 use maud::Markup;
 
-use super::how::{autopay_now, card_now, card_words, is_bill};
+use super::how::{autopay_now, card_in_sentence, card_now, is_bill};
 use super::list::{BillRow, is_over};
 use super::{Loaded, Names, refused, this_month, waiting};
 use crate::http::AppState;
@@ -58,7 +58,7 @@ pub(in crate::http::pages) async fn paid_bills(
             let on = day(last.from?);
             Some(last.value.as_ref().map_or_else(
                 || format!("From {on} it isn't known what pays {}.", item.name),
-                |card| format!("{} goes to {} on {on}.", item.name, card_words(card)),
+                |card| format!("{} goes to {} on {on}.", item.name, card_in_sentence(card)),
             ))
         });
         let row = BillRow {

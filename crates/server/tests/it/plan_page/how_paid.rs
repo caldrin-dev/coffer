@@ -373,7 +373,7 @@ async fn an_agents_later_word_goes_only_after_a_warning() {
     let waits = "From 1 December 2026: Green card, not in coffer An agent said it";
     assert!(words(&page, "how-paid").contains(waits));
     let warning = "If you save another answer to “Paid from” for an earlier day, this goes too: \
-                   Green card, not in coffer from 1 December 2026, which an agent said.";
+                   Green card (not in coffer) from 1 December 2026, which an agent said.";
     assert!(words(&page, "correct").contains(warning));
     assert!(!words(&page, "correct").contains("another answer to “Who pays it”"));
 

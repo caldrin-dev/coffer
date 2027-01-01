@@ -17,7 +17,7 @@ mod paid_here;
 mod waiting;
 mod words;
 
-pub(super) use how::{listed, paid_from_words};
+pub(super) use how::{card_in_sentence, listed};
 pub(super) use list::bills_over;
 pub(super) use paid_here::{PaidBill, paid_bills};
 
