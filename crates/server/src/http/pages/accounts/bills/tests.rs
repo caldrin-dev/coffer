@@ -1,11 +1,18 @@
 //! What someone who may read the bills but not change the plan sees of them, and someone who may not
 //! read them. Every signed-in member may do both today, so the router can't show these.
 
+use coffer_domain::identity::{Actor, Role, Scope, TokenName, Via};
 use coffer_domain::ids::PlannedItemId;
+use coffer_domain::money::Currency;
+use coffer_domain::policy::{AccountLevel, GrantTarget, TokenGrant};
 use jiff::civil::date;
+use secrecy::ExposeSecret as _;
 
 use super::*;
+use crate::auth::{Check, NewToken};
+use crate::ledger::accounts::NewAccountInput;
 use crate::ledger::bills::BillsByItem;
+use crate::testkit::{TestServer, session_of, unlimited_areas};
 
 /// Rent, paid from the account, with a form that came back for whoever may send one.
 fn rent(accounts: Option<Vec<AccountView>>) -> Paid {
@@ -57,6 +64,69 @@ fn a_viewer_sees_the_bills_but_no_form_to_move_them() {
             .into_string()
             .contains("#move-bills")
     );
+}
+
+/// What a bill is paid from tells of every account, so seeing this one isn't enough.
+#[tokio::test]
+async fn a_viewer_who_may_not_read_the_forecast_gets_neither_card() {
+    let server = TestServer::new().await;
+    let link = server.identity.bootstrap_link().await.unwrap().unwrap();
+    let member = server.authenticator().enroll(&link, "alice", "Alice").await;
+    let alice = Actor {
+        member,
+        role: Role::Admin,
+        via: Via::Session(session_of(member)),
+    };
+    let card = NewAccountInput {
+        name: "Blue card".to_owned(),
+        kind: AccountKind::CreditCard,
+        currency: Currency::parse("USD").unwrap(),
+        liquidity: None,
+        include_in_net_worth: None,
+        include_in_forecast: None,
+        belongs_to: None,
+        beneficiary: None,
+        opening_balance: None,
+    };
+    let card = server.ledger.create_account(&alice, card, None);
+    let card = card.await.unwrap();
+    let new = NewToken {
+        name: TokenName::parse("blue card alone").unwrap(),
+        scope: Scope::Write,
+        lifetime: None,
+        grants: vec![TokenGrant {
+            target: GrantTarget::Account(card.id),
+            level: AccountLevel::Write,
+        }],
+        areas: unlimited_areas(Scope::Write),
+    };
+    let tokens = &server.agent_tokens;
+    let (_, token) = tokens
+        .create(&alice, Check::AssumedForTests, new)
+        .await
+        .unwrap();
+    let narrow = tokens.resolve(token.expose_secret()).await.unwrap();
+    let state = server.app_state();
+    let load = async |actor| {
+        let session = PageSession {
+            actor,
+            member: server.store.get_member(member).await.unwrap(),
+            cookie: String::new(),
+        };
+        let why = Notice::new(StatusCode::UNPROCESSABLE_ENTITY, NOT_CHOSEN);
+        let (to, from) = (String::new(), String::new());
+        let returned = Returned { to, from, why };
+        Bills::load(&state, &session, card.id, Some(returned))
+            .await
+            .unwrap()
+    };
+    assert!(server.ledger.get_account(&narrow, card.id).await.is_ok());
+
+    let (hers, narrow) = (load(alice).await, load(narrow).await);
+
+    assert!(matches!(hers, Bills::Read(_)));
+    assert!(matches!(narrow, Bills::Hidden));
+    assert_eq!(narrow.cards(&card, "").into_string(), "");
 }
 
 #[test]

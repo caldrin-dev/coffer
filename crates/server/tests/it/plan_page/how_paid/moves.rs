@@ -259,6 +259,34 @@ async fn what_is_over_or_no_bill_by_then_stays_and_a_paused_bill_moves() {
     assert_eq!(cards.answers().await, before + 2);
 }
 
+/// What was paid never changes, be it paid before its day.
+#[tokio::test]
+async fn a_paid_one_off_stays_even_when_its_day_is_still_to_come() {
+    let mut cards = Cards::new().await;
+    cards.bill("Rent", &[], true).await;
+    let once = [("type", "one_off"), ("on", "2026-12-03")];
+    let tax = cards.bill("Tax", &once, true).await;
+    let revision = cards.plan.bills_of(&tax).await["revision"].clone();
+    let paid = json!([{"due_on": "2026-12-03", "said": "paid_another_way"}]);
+    let body = json!({"revision": revision, "answers": paid});
+    let uri = format!("/api/v1/plan-items/{tax}/bills");
+    let world = &cards.plan.world;
+    world.admin_send(Method::PUT, &uri, &body).await;
+    let opened = cards.blue_page().await;
+    let form = words(&opened, "move-bills");
+    assert!(form.contains("This bill will be paid from"));
+    assert!(form.contains("Tax is paid or skipped already."));
+    let before = cards.answers().await;
+    let green = cards.green.clone();
+
+    let reply = cards.moves(&opened, &green, NEXT_MONTH).await;
+
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let said = ["Blue card from its day by an agent"];
+    assert_eq!(cards.said(&tax).await, said);
+    assert_eq!(cards.answers().await, before + 1, "the rent alone");
+}
+
 #[tokio::test]
 async fn a_refused_move_writes_nothing_and_comes_back_as_typed() {
     let mut cards = Cards::new().await;
