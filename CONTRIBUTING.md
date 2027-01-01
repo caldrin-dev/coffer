@@ -111,8 +111,9 @@ configuration and the egress rules, and logic and edge cases stay there. A serve
 panics or logs a mock credential fails the test using it.
 
 The UI tests sign in with Chromium's virtual authenticator, holding either a new passkey or
-the seed's. They set up a first admin on an empty server, make a token, bind an account, and
-look at the forecast and net worth at phone and desktop widths, in light and dark. Any console
+the seed's. They set up a first admin on an empty server, make a token, bind an account, say how
+bills are paid and move a card's to another account, and look at the forecast and net worth at
+phone and desktop widths, in light and dark. Any console
 error, uncaught script error or browser report in the server's log, a content security
 policy violation included, fails the test it happened in.
 
